@@ -638,6 +638,91 @@ class WebViewJsEngine implements JsEngine {
     parseBodyFragment: function(html){ return __parseHtml(html); },
     connect: function(url){ return { get: function(){ return __parseHtml(__ajaxBody(url, null)); }, post: function(){ return __parseHtml(__ajaxBody(url, {method:'POST'})); }, header: function(){ return this; }, data: function(){ return this; }, timeout: function(){ return this; }, userAgent: function(){ return this; }, ignoreContentType: function(){ return this; } }; }
   }, nodes: {}, select: {} }, mozilla: { javascript: {} } };
+  // ---- Synchronous AES (ECB/CBC/GCM) for Legado crypto APIs ----
+  var __aesSbox=null,__aesInvSbox=null;
+  function __gfMul(a,b){ var p=0; for(var i=0;i<8;i++){ if(b&1)p^=a; var hi=a&0x80; a=(a<<1)&255; if(hi)a^=0x1b; b>>=1; } return p; }
+  function __aesInit(){ if(__aesSbox)return; __aesSbox=new Uint8Array(256); __aesInvSbox=new Uint8Array(256);
+    for(var i=0;i<256;i++){ var inv=0; if(i){ inv=1; var base=i,exp=254; var r=1; while(exp){ if(exp&1)r=__gfMul(r,base); base=__gfMul(base,base); exp>>=1; } inv=r; }
+      var s=inv; s^=((inv<<1)|(inv>>7))&255; s^=((inv<<2)|(inv>>6))&255; s^=((inv<<3)|(inv>>5))&255; s^=((inv<<4)|(inv>>4))&255; s=(s^0x63)&255;
+      __aesSbox[i]=s; __aesInvSbox[s]=i; } }
+  function __aesExpand(key){ __aesInit(); var Nk=key.length/4,Nr=Nk+6,w=new Uint8Array(16*(Nr+1)); w.set(key);
+    var rcon=1; for(var i=Nk;i<4*(Nr+1);i++){ var t=[w[(i-1)*4],w[(i-1)*4+1],w[(i-1)*4+2],w[(i-1)*4+3]];
+      if(i%Nk===0){ t=[__aesSbox[t[1]]^rcon,__aesSbox[t[2]],__aesSbox[t[3]],__aesSbox[t[0]]]; rcon=__gfMul(rcon,2); }
+      else if(Nk>6&&i%Nk===4){ t=[__aesSbox[t[0]],__aesSbox[t[1]],__aesSbox[t[2]],__aesSbox[t[3]]]; }
+      for(var j=0;j<4;j++) w[i*4+j]=w[(i-Nk)*4+j]^t[j]; }
+    return {w:w,Nr:Nr}; }
+  function __aesBlock(input,exp,decrypt){ var s=new Uint8Array(16); for(var i=0;i<16;i++)s[i]=input[i];
+    function addRk(r){ for(var i=0;i<16;i++)s[i]^=exp.w[r*16+i]; }
+    function sub(inv){ for(var i=0;i<16;i++)s[i]=inv?__aesInvSbox[s[i]]:__aesSbox[s[i]]; }
+    function shift(inv){ var t=new Uint8Array(s); for(var r=0;r<4;r++)for(var c=0;c<4;c++){ var src=inv?(c-r+4)%4:(c+r)%4; s[c*4+r]=t[src*4+r]; } }
+    function mix(inv){ for(var c=0;c<4;c++){ var a=[s[c*4],s[c*4+1],s[c*4+2],s[c*4+3]];
+      if(!inv){ s[c*4]=__gfMul(a[0],2)^__gfMul(a[1],3)^a[2]^a[3]; s[c*4+1]=a[0]^__gfMul(a[1],2)^__gfMul(a[2],3)^a[3];
+        s[c*4+2]=a[0]^a[1]^__gfMul(a[2],2)^__gfMul(a[3],3); s[c*4+3]=__gfMul(a[0],3)^a[1]^a[2]^__gfMul(a[3],2); }
+      else { s[c*4]=__gfMul(a[0],14)^__gfMul(a[1],11)^__gfMul(a[2],13)^__gfMul(a[3],9);
+        s[c*4+1]=__gfMul(a[0],9)^__gfMul(a[1],14)^__gfMul(a[2],11)^__gfMul(a[3],13);
+        s[c*4+2]=__gfMul(a[0],13)^__gfMul(a[1],9)^__gfMul(a[2],14)^__gfMul(a[3],11);
+        s[c*4+3]=__gfMul(a[0],11)^__gfMul(a[1],13)^__gfMul(a[2],9)^__gfMul(a[3],14); } } }
+    if(!decrypt){ addRk(0); for(var r=1;r<exp.Nr;r++){ sub(false); shift(false); mix(false); addRk(r); } sub(false); shift(false); addRk(exp.Nr); }
+    else { addRk(exp.Nr); for(var r=exp.Nr-1;r>=1;r--){ shift(true); sub(true); addRk(r); mix(true); } shift(true); sub(true); addRk(0); }
+    return s; }
+  function __pkcsPad(data){ var pad=16-(data.length%16),out=new Uint8Array(data.length+pad); out.set(data); for(var i=data.length;i<out.length;i++)out[i]=pad; return out; }
+  function __pkcsUnpad(data){ if(!data.length)return data; var pad=data[data.length-1]; if(pad<1||pad>16||pad>data.length)throw new Error('bad padding'); return data.slice(0,data.length-pad); }
+  function __ghash(h,data){ // returns 16-byte GHASH
+    function mul(x,y){ var z=new Uint8Array(16),v=new Uint8Array(y);
+      for(var i=0;i<128;i++){ if((x[i>>3]>>(7-(i&7)))&1){ for(var j=0;j<16;j++)z[j]^=v[j]; }
+        var lsb=v[15]&1; for(var j=15;j>0;j--)v[j]=(v[j]>>1)|((v[j-1]&1)<<7); v[0]>>=1; if(lsb)v[0]^=0xe1; }
+      return z; }
+    var y=new Uint8Array(16);
+    for(var off=0;off<data.length;off+=16){ for(var i=0;i<16&&off+i<data.length;i++)y[i]^=data[off+i]; y=mul(y,h); }
+    return y; }
+  function __aesGcm(key,iv,data,decrypt,aad,tagBits){
+    var exp=__aesExpand(key),H=__aesBlock(new Uint8Array(16),exp,false);
+    var J0; if(iv.length===12){ J0=new Uint8Array(16); J0.set(iv); J0[15]=1; }
+    else { var padLen=(16-(iv.length%16))%16,buf=new Uint8Array(iv.length+padLen+16); buf.set(iv);
+      var bits=iv.length*8; for(var i=0;i<8;i++)buf[buf.length-1-i]=Math.floor(bits/Math.pow(2,i*8))%256; J0=__ghash(H,buf); }
+    var tagLen=Math.ceil((tagBits||128)/8),cipher=data,tag=null;
+    if(decrypt){ if(data.length<tagLen)throw new Error('GCM data too short'); cipher=data.slice(0,data.length-tagLen); tag=data.slice(data.length-tagLen); }
+    var out=new Uint8Array(cipher.length),counter=new Uint8Array(J0);
+    function inc32(){ var n=((counter[12]<<24)|(counter[13]<<16)|(counter[14]<<8)|counter[15])>>>0; n=(n+1)>>>0;
+      counter[12]=(n>>>24)&255;counter[13]=(n>>>16)&255;counter[14]=(n>>>8)&255;counter[15]=n&255; }
+    for(var off=0;off<cipher.length;off+=16){ inc32(); var ks=__aesBlock(counter,exp,false);
+      for(var i=0;i<16&&off+i<cipher.length;i++)out[off+i]=cipher[off+i]^ks[i]; }
+    var ctForHash=decrypt?cipher:out,a=aad||new Uint8Array(0);
+    var aPad=(16-(a.length%16))%16,cPad=(16-(ctForHash.length%16))%16;
+    var buf2=new Uint8Array(a.length+aPad+ctForHash.length+cPad+16); buf2.set(a); buf2.set(ctForHash,a.length+aPad);
+    var ab=a.length*8,cb=ctForHash.length*8;
+    for(var i=0;i<8;i++){ buf2[buf2.length-9-i]=Math.floor(ab/Math.pow(2,i*8))%256; buf2[buf2.length-1-i]=Math.floor(cb/Math.pow(2,i*8))%256; }
+    var S=__ghash(H,buf2),EJ0=__aesBlock(J0,exp,false),fullTag=new Uint8Array(16);
+    for(var i=0;i<16;i++)fullTag[i]=S[i]^EJ0[i];
+    if(decrypt){ for(var i=0;i<tagLen;i++) if(tag[i]!==fullTag[i]) throw new Error('GCM tag mismatch'); return out; }
+    var res=new Uint8Array(out.length+tagLen); res.set(out); res.set(fullTag.slice(0,tagLen),out.length); return res; }
+  function __cipherRun(transformation,key,iv,data,decrypt,aad,tagBits){
+    var parts=String(transformation||'AES').toUpperCase().split('/');
+    var algo=parts[0],mode=parts[1]||'ECB',pad=parts[2]||'PKCS5PADDING';
+    if(algo!=='AES') throw new Error('暂不支持的算法: '+transformation);
+    key=__bytes(key); iv=iv==null?new Uint8Array(16):__bytes(iv); data=__bytes(data);
+    if([16,24,32].indexOf(key.length)<0) throw new Error('AES key length '+key.length);
+    if(mode==='GCM') return __aesGcm(key,iv,data,decrypt,aad,tagBits);
+    var exp=__aesExpand(key),input=data;
+    if(!decrypt&&pad!=='NOPADDING') input=__pkcsPad(input);
+    if(input.length%16!==0) throw new Error('data length not multiple of 16');
+    var out=new Uint8Array(input.length),prev=iv;
+    for(var off=0;off<input.length;off+=16){ var block=input.slice(off,off+16),res;
+      if(mode==='CBC'&&!decrypt){ for(var i=0;i<16;i++)block[i]^=prev[i]; res=__aesBlock(block,exp,false); prev=res; }
+      else if(mode==='CBC'&&decrypt){ res=__aesBlock(block,exp,true); for(var i=0;i<16;i++)res[i]^=prev[i]; prev=block; }
+      else if(mode==='ECB'){ res=__aesBlock(block,exp,decrypt); }
+      else throw new Error('暂不支持的模式: '+transformation);
+      out.set(res,off); }
+    if(decrypt&&pad!=='NOPADDING') out=__pkcsUnpad(out);
+    return out; }
+  function __makeCipher(transformation){
+    var c={_t:transformation,_mode:1,_key:null,_iv:null,_aad:null,_tagBits:128,ENCRYPT_MODE:1,DECRYPT_MODE:2,
+      init:function(mode,key,spec){ c._mode=mode; c._key=key&&(key.key!==undefined?key.key:key);
+        if(spec){ if(spec.iv!==undefined)c._iv=spec.iv; if(spec.n!==undefined)c._tagBits=spec.n; } return c; },
+      updateAAD:function(a){ c._aad=__bytes(a); },
+      update:function(d){ return c.doFinal(d); },
+      doFinal:function(d){ return __cipherRun(c._t,c._key,c._iv,d,c._mode===2,c._aad,c._tagBits); } };
+    return c; }
   // Java package shims
   function __javaString(bytes, charset){ return __str(bytes); }
   __javaString.valueOf = function(v){ return String(v); };
@@ -655,7 +740,7 @@ class WebViewJsEngine implements JsEngine {
       security: { MessageDigest: __MessageDigest, spec: {} },
       io: {}, net: { URLEncoder: { encode: function(s){ return encodeURIComponent(String(s)); } }, URLDecoder: { decode: function(s){ return decodeURIComponent(String(s)); } } }
     },
-    javax: { crypto: { Cipher: { getInstance: function(){ throw new Error('javax.crypto.Cipher 暂不支持(同步 AES-GCM)'); } }, spec: { SecretKeySpec: function(k,a){ return {key:k,algo:a}; }, IvParameterSpec: function(iv){ return {iv:iv}; }, GCMParameterSpec: function(n,iv){ return {n:n,iv:iv}; } } } },
+    javax: { crypto: { Cipher: { getInstance: function(t){ return __makeCipher(t); }, ENCRYPT_MODE: 1, DECRYPT_MODE: 2 }, spec: { SecretKeySpec: function(k,a){ return {key:k,algo:a}; }, IvParameterSpec: function(iv){ return {iv:iv}; }, GCMParameterSpec: function(n,iv){ return {n:n,iv:iv}; } } } },
     android: { util: { Base64: { decode: function(s){ return __b64dec(s); }, encodeToString: function(b){ return __b64enc(b); }, DEFAULT: 0, NO_WRAP: 2 } } },
     org: org,
     cn: { hutool: { crypto: { digest: { DigestUtil: { md5Hex: function(s){ return __hex(__md5(s)); } } } } } },
@@ -803,9 +888,17 @@ class WebViewJsEngine implements JsEngine {
     return els.map(function(e){ return /@href\$/.test(r)?e.attr('href'):/@src\$/.test(r)?e.attr('src'):/@html\$/.test(r)?e.html():e.text(); });
   };
   java.createSymmetricCrypto = function(transformation, key, iv){
-    // Synchronous AES/DES not available in WebView without a bundled
-    // cipher; surface a clear error instead of silent wrong output.
-    throw new Error('createSymmetricCrypto 暂不支持: ' + transformation);
+    return {
+      encrypt: function(d){ return __cipherRun(transformation, key, iv, d, false); },
+      decrypt: function(d){ return __cipherRun(transformation, key, iv, d, true); },
+      encryptBase64: function(d){ return __b64enc(__cipherRun(transformation, key, iv, d, false)); },
+      decryptStr: function(d){
+        var bytes = (typeof d === 'string' && /^[A-Za-z0-9+/=\\s]+$/.test(d) && d.length % 4 === 0)
+          ? __b64dec(d) : __bytes(d);
+        return __str(__cipherRun(transformation, key, iv, bytes, true));
+      },
+      decryptBase64: function(d){ return __str(__cipherRun(transformation, key, iv, __b64dec(d), true)); }
+    };
   };
   java.createAsymmetricCrypto = function(){ throw new Error('createAsymmetricCrypto 暂不支持'); };
   java.toNumChapter = function(s){ return String(s); };

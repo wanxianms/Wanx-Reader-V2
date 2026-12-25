@@ -101,52 +101,23 @@ class DownloadForegroundService : Service() {
     }
 
     private fun refresh() {
-        val running = tasks.values.filter { it.state == STATE_RUNNING }
-        // Per-task notifications (paused ones stay as regular notifications).
+        // Single resident (ongoing) notification: cancel any legacy
+        // per-task notifications so only one entry is ever shown.
         for (task in tasks.values) {
-            notificationManager().notify(notificationId(task.key), buildNotification(task))
+            notificationManager().cancel(notificationId(task.key))
         }
-        if (running.isEmpty()) {
-            // If we were started via startForegroundService we must call
-            // startForeground promptly even when there is nothing to show.
-            if (!foregroundStarted) {
-                try {
-                    val dummy = Notification.Builder(this, CHANNEL_ID)
-                        .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                        .setContentTitle("下载")
-                        .build()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        startForeground(
-                            SUMMARY_ID, dummy,
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-                        )
-                    } else {
-                        startForeground(SUMMARY_ID, dummy)
-                    }
-                    foregroundStarted = true
-                } catch (e: Exception) {
-                    // Started as a plain service (notification action):
-                    // no foreground obligation to satisfy.
-                }
-            }
+        if (tasks.isEmpty()) {
             if (foregroundStarted) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 foregroundStarted = false
             }
-            if (tasks.isEmpty()) stopSelf()
+            notificationManager().cancel(SUMMARY_ID)
+            stopSelf()
             return
         }
-        val summary = if (running.size == 1) {
-            buildNotification(running.first())
-        } else {
-            Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("正在下载 ${running.size} 本书")
-                .setContentText(running.joinToString("、") { it.title })
-                .setOngoing(true)
-                .setContentIntent(openAppIntent())
-                .build()
-        }
+        val primary = tasks.values.firstOrNull { it.state == STATE_RUNNING }
+            ?: tasks.values.first()
+        val summary = buildNotification(primary, tasks.size)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -158,13 +129,12 @@ class DownloadForegroundService : Service() {
             }
             foregroundStarted = true
         } catch (e: Exception) {
-            // Background start restrictions etc.: per-task notifications
-            // above still inform the user; Dart state remains truthful.
+            notificationManager().notify(SUMMARY_ID, summary)
             foregroundStarted = false
         }
     }
 
-    private fun buildNotification(task: TaskNotif): Notification {
+    private fun buildNotification(task: TaskNotif, taskCount: Int = 1): Notification {
         val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(
                 if (task.state == STATE_PAUSED) {
@@ -173,9 +143,10 @@ class DownloadForegroundService : Service() {
                     android.R.drawable.stat_sys_download
                 },
             )
-            .setContentTitle(task.title)
+            .setContentTitle(if (taskCount > 1) "${task.title} 等 $taskCount 本" else task.title)
             .setContentText(task.text)
-            .setOngoing(task.state == STATE_RUNNING)
+            .setOngoing(true)
+            .setAutoCancel(false)
             .setOnlyAlertOnce(true)
             .setContentIntent(openAppIntent())
         if (task.total > 0) {

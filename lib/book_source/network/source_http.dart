@@ -1,8 +1,10 @@
 // [book-source] HTTP layer: dio + per-source headers/cookies, GBK decode,
 // per-host rate limiting, retry with backoff.
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
 import 'package:fast_gbk/fast_gbk.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../engine/analyze_url.dart';
@@ -17,6 +19,7 @@ class SourceResponse {
 
 class SourceHttp {
   final Dio _dio;
+  Dio? _fallbackDio;
   final Duration minInterval;
   final Map<String, DateTime> _lastByHost = {};
   final Map<String, Future<void>> _throttleChains = {};
@@ -114,6 +117,9 @@ class SourceHttp {
       'Accept': '*/*',
       'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
       'Connection': 'keep-alive',
+      'Accept-Encoding': 'gzip',
+      if (Uri.tryParse(target.url) != null)
+        'Referer': '${Uri.parse(target.url).scheme}://${Uri.parse(target.url).host}/',
       ...source.headerMap,
       ...target.headers,
     };
@@ -129,11 +135,17 @@ class SourceHttp {
     for (var attempt = 0; attempt <= retries; attempt++) {
       try {
         await _throttle(target.url);
-        final resp = await _dio.request<List<int>>(
+        final useFallback = attempt >= 2;
+        final resp = await (useFallback ? _getFallbackDio() : _dio)
+            .request<List<int>>(
           target.url,
           data: target.body,
           cancelToken: cancelToken,
-          options: Options(method: target.method, headers: headers),
+          options: Options(
+              method: target.method,
+              headers: useFallback
+                  ? {...headers, 'Connection': 'close'}
+                  : headers),
         );
         final bytes = Uint8List.fromList(resp.data ?? []);
         _saveCookies(host, resp.headers['set-cookie']);
@@ -159,6 +171,29 @@ class SourceHttp {
       throw Exception('网络连接失败(${source.bookSourceName})，握手被中断，请重试');
     }
     throw Exception('请求失败(${source.bookSourceName}): $lastError');
+  }
+
+  Dio _getFallbackDio() {
+    return _fallbackDio ??= Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 20),
+      sendTimeout: const Duration(seconds: 20),
+      receiveTimeout: const Duration(seconds: 30),
+      followRedirects: true,
+      maxRedirects: 5,
+      responseType: ResponseType.bytes,
+      validateStatus: (s) => s != null && s < 500,
+    ))
+      ..httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () {
+          final client = HttpClient();
+          client.userAgent = defaultUa;
+          client.connectionTimeout = const Duration(seconds: 20);
+          // Some source hosts reset TLS handshakes / present chains the
+          // platform rejects; only this retry path relaxes verification.
+          client.badCertificateCallback = (cert, host, port) => true;
+          return client;
+        },
+      );
   }
 
   /// Cookie header string for [url]'s host ('' when none). For the JS
