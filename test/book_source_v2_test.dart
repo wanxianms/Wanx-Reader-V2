@@ -6,6 +6,9 @@ import 'package:anx_reader/service/download_notification.dart';
 import 'package:anx_reader/service/import_format.dart';
 import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
 import 'package:anx_reader/service/orphan_files.dart';
+import 'package:anx_reader/service/reading_progress_backup.dart';
+import 'package:anx_reader/service/book_batch.dart';
+import 'package:anx_reader/models/book.dart';
 import 'package:charset/charset.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -271,6 +274,78 @@ void main() {
       expect(paths, isNot(contains('random.bin')));
       expect(await scanner.cleanup(report), report.count);
       expect(await keep.exists(), isTrue);
+    });
+  });
+  group('download complete text', () {
+    test('complete / partial / failed wording', () {
+      expect(DownloadNotification.completeText(total: 10, failed: 0),
+          contains('全部 10 章'));
+      expect(DownloadNotification.completeText(total: 10, failed: 2),
+          contains('2 章下载失败'));
+      expect(
+          DownloadNotification.completeText(
+              total: 10, failed: 0, error: '断网'),
+          contains('下载失败'));
+    });
+  });
+
+  group('reading progress backup validation', () {
+    test('valid rows pass, corrupt rows rejected', () {
+      final ok = validateReadingProgressRows([
+        {'id': 1, 'last_read_position': 'epubcfi(/6/4)', 'reading_percentage': 0.5},
+        {'id': 2, 'last_read_position': null, 'reading_percentage': 0},
+      ], normalize: false);
+      expect(ok.ok, isTrue);
+      final bad = validateReadingProgressRows([
+        {'id': 3, 'last_read_position': 42, 'reading_percentage': 'x'},
+      ], normalize: true);
+      expect(bad.ok, isFalse);
+      expect(bad.issues.length, 2);
+    });
+    test('normalize repairs null and out-of-range', () {
+      final r = validateReadingProgressRows([
+        {'id': 1, 'last_read_position': null, 'reading_percentage': null},
+        {'id': 2, 'last_read_position': null, 'reading_percentage': 1.7},
+        {'id': 3, 'last_read_position': null, 'reading_percentage': -0.2},
+      ], normalize: true);
+      expect(r.ok, isTrue);
+      expect(r.repairs, {1: 0.0, 2: 1.0, 3: 0.0});
+      final strict = validateReadingProgressRows([
+        {'id': 2, 'last_read_position': null, 'reading_percentage': 1.7},
+      ], normalize: false);
+      expect(strict.ok, isFalse);
+    });
+  });
+
+  group('batch export', () {
+    test('entry name sanitized, missing files reported', () async {
+      final dir = await Directory.systemTemp.createTemp('wanx_batch_');
+      addTearDown(() => dir.delete(recursive: true));
+      Book makeBook(int id, String title, String filePath) => Book(
+            id: id,
+            title: title,
+            coverPath: '',
+            filePath: filePath,
+            lastReadPosition: '',
+            readingPercentage: 0,
+            author: '作者',
+            isDeleted: false,
+            rating: 0,
+            createTime: DateTime.now(),
+            updateTime: DateTime.now(),
+          );
+      final present = File('${dir.path}/a.epub');
+      await present.writeAsString('epub-bytes');
+      final books = [
+        makeBook(1, '书/名', present.path),
+        makeBook(2, '缺失书', '${dir.path}/nope.epub'),
+      ];
+      expect(batchExportEntryName(books.first), '书_名 - 作者.epub');
+      final result =
+          await exportBooksToZip(books, '${dir.path}/out.zip');
+      expect(result.exported, 1);
+      expect(result.missingTitles, ['缺失书']);
+      expect(await result.file.length(), greaterThan(0));
     });
   });
 }

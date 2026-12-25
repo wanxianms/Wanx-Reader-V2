@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import 'package:anx_reader/service/reading_progress_backup.dart';
+
 const backupPreferencesName = 'anx_shared_prefs.json';
 const backupDatabaseName = 'app_database.db';
 const backupSourceDatabaseName = 'source.db';
@@ -290,6 +292,25 @@ class BackupRestore {
           ['tb_books', 'tb_notes', 'tb_groups', 'tb_reading_time'])) {
         throw const FormatException(
             'This database is not an Wanx Reader library');
+      }
+      // Reading progress must survive restore intact: reject corrupt
+      // values, repair null/out-of-range percentages while staging.
+      final progressRows = await db.query('tb_books',
+          columns: ['id', 'last_read_position', 'reading_percentage']);
+      final progress =
+          validateReadingProgressRows(progressRows, normalize: normalize);
+      if (!progress.ok) {
+        throw FormatException(
+            'Backup reading progress is corrupt: ${progress.issues.first}');
+      }
+      if (normalize && progress.repairs.isNotEmpty) {
+        for (final entry in progress.repairs.entries) {
+          await db.update(
+              'tb_books', {'reading_percentage': entry.value},
+              where: 'id = ?', whereArgs: [entry.key]);
+        }
+        debugPrint(
+            'Repaired reading progress for ${progress.repairs.length} books');
       }
       if (normalize) {
         // Older exports sometimes included a WAL file. Let SQLite replay it

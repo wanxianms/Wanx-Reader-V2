@@ -33,7 +33,7 @@ class AzureTtsProvider extends TtsServiceProvider {
         label: L10n.of(context).translateTip,
         type: ConfigItemType.tip,
         defaultValue: L10n.of(context).settingsNarrateAzureHelpText,
-        link: 'https://github.com/wanxianms/Wanx-Reader/tts/azure',
+        link: 'https://github.com/wanxianms/Wanx-Reader-V2/tts/azure',
       ),
       ConfigItem(
         key: 'key',

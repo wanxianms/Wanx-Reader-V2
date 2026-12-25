@@ -221,5 +221,46 @@ class DownloadForegroundService : Service() {
         const val EXTRA_STATE = "state"
 
         fun notificationId(key: String): Int = 10000 + (key.hashCode() and 0x3FFF)
+
+        private const val COMPLETE_CHANNEL_ID = "wanx_download_complete"
+
+        /**
+         * One-shot completion notification (not ongoing, swipeable,
+         * tap opens the app). Posted directly via NotificationManager
+         * so no foreground-service start is needed just to announce
+         * completion.
+         */
+        fun showComplete(context: Context, key: String, title: String, text: String) {
+            val manager = context.getSystemService(
+                Context.NOTIFICATION_SERVICE,
+            ) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        COMPLETE_CHANNEL_ID, "下载完成",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply { description = "整本下载完成或失败提醒" },
+                )
+            }
+            val open = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pending = PendingIntent.getActivity(
+                context, notificationId(key), open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = Notification.Builder(context, COMPLETE_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build()
+            try {
+                manager.notify(notificationId(key), notification)
+            } catch (e: SecurityException) {
+                // No notification permission; in-app toast already shown.
+            }
+        }
     }
 }

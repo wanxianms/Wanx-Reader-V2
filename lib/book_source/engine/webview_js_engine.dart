@@ -14,6 +14,13 @@
 //   inside jsLib functions `this` is that scope, so `this.java`,
 //   `const {java, cache} = this` and `this.<jsLibFunction>` all work
 //   (top-level function declarations alone never land on window).
+// Round 2 compat (same additive approach, one block before globals are
+// exposed): real SHA-1/SHA-256/HMAC + MessageDigest/Mac, java.lang.String
+// constructor + String.getBytes, pure-JS Inflater, richer getString /
+// getStringList / getElements (JSONPath $..key/[-1]/[*], @@ chains with
+// indexes/:contains/suffixes, basic XPath), source/book/chapter fields
+// from context, header Map-like, cache files, CryptoJS subset,
+// loginCheck result wrapping, setContent/result return fallback.
 import 'dart:async';
 import 'dart:convert';
 
@@ -927,6 +934,1192 @@ class WebViewJsEngine implements JsEngine {
   cache.getFile = function(){ return ''; };
   cookie.setWebCookie = function(url, c){ java.setCookie(url, c); };
   cookie.getKey = function(url){ return java.getCookie(url); };
+  // ---- Incremental compat round 2 (additive; existing paths kept) ----
+  // Pure-JS SHA-1 / SHA-256 / HMAC, Inflater, CryptoJS subset, richer
+  // rule parsing, book/chapter/source fields, Map-like headers, etc.
+  function __decodeBytes(b, charset){
+    var u = b instanceof Uint8Array ? b : new Uint8Array(b || []);
+    var cs = String(charset || 'utf-8').toLowerCase().replace('_', '-');
+    if (cs === 'utf8') cs = 'utf-8';
+    if (cs === 'gb2312' || cs === 'gb-2312') cs = 'gbk';
+    if (cs !== 'utf-8' && typeof TextDecoder !== 'undefined') {
+      try { return new TextDecoder(cs).decode(u); } catch (e) {}
+    }
+    return __str(u);
+  }
+  function __encodeString(s, charset){
+    // TextEncoder only does UTF-8; GBK etc. degrade to UTF-8 bytes.
+    return __bytes(String(s == null ? '' : s));
+  }
+  function __sha1(input){
+    var bytes = __bytes(input), origLen = bytes.length;
+    var msg = Array.prototype.slice.call(bytes); msg.push(0x80);
+    while (msg.length % 64 !== 56) msg.push(0);
+    var bitLen = origLen * 8;
+    for (var i = 7; i >= 0; i--) msg.push(Math.floor(bitLen / Math.pow(2, i * 8)) % 256);
+    var h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
+    var w = new Array(80);
+    for (var off = 0; off < msg.length; off += 64) {
+      for (var t = 0; t < 16; t++)
+        w[t] = (msg[off + t * 4] << 24) | (msg[off + t * 4 + 1] << 16) | (msg[off + t * 4 + 2] << 8) | msg[off + t * 4 + 3];
+      for (var t2 = 16; t2 < 80; t2++) {
+        var x = w[t2 - 3] ^ w[t2 - 8] ^ w[t2 - 14] ^ w[t2 - 16];
+        w[t2] = (x << 1) | (x >>> 31);
+      }
+      var a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (var t3 = 0; t3 < 80; t3++) {
+        var f, k;
+        if (t3 < 20) { f = (b & c) | (~b & d); k = 0x5A827999; }
+        else if (t3 < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1; }
+        else if (t3 < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDC; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6; }
+        var tmp = (((a << 5) | (a >>> 27)) + f + e + k + w[t3]) | 0;
+        e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = tmp;
+      }
+      h0 = (h0 + a) | 0; h1 = (h1 + b) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0; h4 = (h4 + e) | 0;
+    }
+    var out = new Uint8Array(20), hs = [h0, h1, h2, h3, h4];
+    for (var i2 = 0; i2 < 5; i2++) for (var j = 0; j < 4; j++) out[i2 * 4 + j] = (hs[i2] >>> (24 - j * 8)) & 255;
+    return out;
+  }
+  function __sha256(input){
+    var K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+      0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+      0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+      0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+      0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+      0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+      0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+      0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+    var bytes = __bytes(input), origLen = bytes.length;
+    var msg = Array.prototype.slice.call(bytes); msg.push(0x80);
+    while (msg.length % 64 !== 56) msg.push(0);
+    var bitLen = origLen * 8;
+    for (var i = 7; i >= 0; i--) msg.push(Math.floor(bitLen / Math.pow(2, i * 8)) % 256);
+    var H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    var w = new Array(64);
+    function rr(x, n){ return (x >>> n) | (x << (32 - n)); }
+    for (var off = 0; off < msg.length; off += 64) {
+      for (var t = 0; t < 16; t++)
+        w[t] = (msg[off + t * 4] << 24) | (msg[off + t * 4 + 1] << 16) | (msg[off + t * 4 + 2] << 8) | msg[off + t * 4 + 3];
+      for (var t2 = 16; t2 < 64; t2++) {
+        var s0 = rr(w[t2 - 15], 7) ^ rr(w[t2 - 15], 18) ^ (w[t2 - 15] >>> 3);
+        var s1 = rr(w[t2 - 2], 17) ^ rr(w[t2 - 2], 19) ^ (w[t2 - 2] >>> 10);
+        w[t2] = (w[t2 - 16] + s0 + w[t2 - 7] + s1) | 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (var t3 = 0; t3 < 64; t3++) {
+        var S1 = rr(e, 6) ^ rr(e, 11) ^ rr(e, 25);
+        var ch = (e & f) ^ (~e & g);
+        var t1 = (h + S1 + ch + K[t3] + w[t3]) | 0;
+        var S0 = rr(a, 2) ^ rr(a, 13) ^ rr(a, 22);
+        var maj = (a & b) ^ (a & c) ^ (b & c);
+        var t2v = (S0 + maj) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2v) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+    }
+    var out = new Uint8Array(32);
+    for (var i2 = 0; i2 < 8; i2++) for (var j = 0; j < 4; j++) out[i2 * 4 + j] = (H[i2] >>> (24 - j * 8)) & 255;
+    return out;
+  }
+  function __digestBytes(algo, data){
+    var a = String(algo || '').toUpperCase().replace(/[-_ ]/g, '');
+    if (a === 'MD5') return __md5(data);
+    if (a === 'SHA1') return __sha1(data);
+    if (a === 'SHA256') return __sha256(data);
+    throw new Error('暂不支持的摘要算法: ' + algo);
+  }
+  function __hmacBytes(algo, key, data){
+    var a = String(algo || '').toUpperCase().replace(/[-_ ]/g, '');
+    var hash = a === 'HMACMD5' || a === 'MD5' ? __md5
+      : a === 'HMACSHA1' || a === 'SHA1' ? __sha1
+      : a === 'HMACSHA256' || a === 'SHA256' ? __sha256 : null;
+    if (!hash) throw new Error('暂不支持的 Mac 算法: ' + algo);
+    var k = __bytes(key);
+    if (k.length > 64) k = hash(k);
+    var ipad = new Uint8Array(64), opad = new Uint8Array(64);
+    for (var i = 0; i < 64; i++) {
+      var kb = i < k.length ? k[i] : 0;
+      ipad[i] = kb ^ 0x36; opad[i] = kb ^ 0x5c;
+    }
+    var inner = new Uint8Array(64 + __bytes(data).length);
+    inner.set(ipad); inner.set(__bytes(data), 64);
+    var innerHash = hash(inner);
+    var outer = new Uint8Array(64 + innerHash.length);
+    outer.set(opad); outer.set(innerHash, 64);
+    return hash(outer);
+  }
+  function __mapLike(obj){
+    var target = {};
+    if (obj) for (var k in obj) target[k] = obj[k];
+    var methods = {
+      get: function(k){ return Object.prototype.hasOwnProperty.call(target, k) ? target[k] : null; },
+      put: function(k, v){ var old = Object.prototype.hasOwnProperty.call(target, k) ? target[k] : null; target[k] = v; return old; },
+      containsKey: function(k){ return Object.prototype.hasOwnProperty.call(target, k); },
+      remove: function(k){ var old = Object.prototype.hasOwnProperty.call(target, k) ? target[k] : null; delete target[k]; return old; },
+      size: function(){ return Object.keys(target).length; },
+      isEmpty: function(){ return Object.keys(target).length === 0; },
+      keySet: function(){ return Object.keys(target); },
+      values: function(){ return Object.keys(target).map(function(k){ return target[k]; }); },
+      clear: function(){ for (var k2 in target) delete target[k2]; },
+      putAll: function(m){ if (m) for (var k3 in m) target[k3] = m[k3]; }
+    };
+    if (typeof Proxy === 'undefined') {
+      for (var m in methods) Object.defineProperty(target, m, { value: methods[m], enumerable: false });
+      return target;
+    }
+    return new Proxy(target, {
+      get: function(t, p){ if (p in methods) return methods[p]; return t[p]; },
+      set: function(t, p, v){ t[p] = v; return true; },
+      has: function(t, p){ return (p in t) || (p in methods); }
+    });
+  }
+  // ---- java.util.zip.Inflater: pure-JS inflate (RFC 1951) ----
+  function __inflateBytes(input, nowrap){
+    var data = input instanceof Uint8Array ? input : new Uint8Array(input || []);
+    var pos = 0;
+    if (!nowrap) {
+      if (data.length < 2) throw new Error('Inflater: zlib 数据太短');
+      pos = 2; // zlib header; adler32 trailer is ignored
+    }
+    var bitBuf = 0, bitCnt = 0;
+    function bits(n){
+      while (bitCnt < n) {
+        if (pos >= data.length) throw new Error('Inflater: 数据不完整');
+        bitBuf |= data[pos++] << bitCnt; bitCnt += 8;
+      }
+      var v = bitBuf & ((1 << n) - 1);
+      bitBuf >>= n; bitCnt -= n;
+      return v;
+    }
+    function buildHuff(lengths){
+      var counts = [], i;
+      for (i = 0; i <= 15; i++) counts[i] = 0;
+      for (i = 0; i < lengths.length; i++) counts[lengths[i]]++;
+      counts[0] = 0;
+      var next = [], code = 0;
+      for (i = 1; i <= 15; i++) { code = (code + counts[i - 1]) << 1; next[i] = code; }
+      var table = {};
+      for (i = 0; i < lengths.length; i++) {
+        if (lengths[i]) { table[(lengths[i] << 16) | next[lengths[i]]++] = i; }
+      }
+      return table;
+    }
+    function decode(table){
+      var code = 0;
+      for (var len = 1; len <= 15; len++) {
+        code = (code << 1) | bits(1);
+        var sym = table[(len << 16) | code];
+        if (sym !== undefined) return sym;
+      }
+      throw new Error('Inflater: 无效的 Huffman 编码');
+    }
+    var LEN_BASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+    var LEN_EXTRA = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+    var DIST_BASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+    var DIST_EXTRA = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+    var out = [];
+    var finalBlock = false;
+    while (!finalBlock) {
+      finalBlock = bits(1) === 1;
+      var type = bits(2);
+      if (type === 0) {
+        bitBuf = 0; bitCnt = 0;
+        if (pos + 4 > data.length) throw new Error('Inflater: 数据不完整');
+        var slen = data[pos] | (data[pos + 1] << 8); pos += 4;
+        for (var i = 0; i < slen; i++) {
+          if (pos >= data.length) throw new Error('Inflater: 数据不完整');
+          out.push(data[pos++]);
+        }
+      } else if (type === 1 || type === 2) {
+        var litLens, distLens;
+        if (type === 1) {
+          litLens = []; distLens = [];
+          for (var i2 = 0; i2 < 288; i2++) litLens.push(i2 < 144 ? 8 : i2 < 256 ? 9 : i2 < 280 ? 7 : 8);
+          for (var i3 = 0; i3 < 30; i3++) distLens.push(5);
+        } else {
+          var hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+          var order = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+          var clLens = [];
+          for (var i4 = 0; i4 < 19; i4++) clLens.push(0);
+          for (var i5 = 0; i5 < hclen; i5++) clLens[order[i5]] = bits(3);
+          var clTable = buildHuff(clLens);
+          var lens = [];
+          while (lens.length < hlit + hdist) {
+            var sym = decode(clTable);
+            if (sym < 16) lens.push(sym);
+            else if (sym === 16) {
+              if (!lens.length) throw new Error('Inflater: 无效的重复长度');
+              var prev = lens[lens.length - 1], rep = 3 + bits(2);
+              for (var r = 0; r < rep; r++) lens.push(prev);
+            } else if (sym === 17) {
+              var rep2 = 3 + bits(3);
+              for (var r2 = 0; r2 < rep2; r2++) lens.push(0);
+            } else {
+              var rep3 = 11 + bits(7);
+              for (var r3 = 0; r3 < rep3; r3++) lens.push(0);
+            }
+          }
+          litLens = lens.slice(0, hlit);
+          distLens = lens.slice(hlit, hlit + hdist);
+        }
+        var litTable = buildHuff(litLens), distTable = buildHuff(distLens);
+        for (;;) {
+          var s = decode(litTable);
+          if (s < 256) { out.push(s); continue; }
+          if (s === 256) break;
+          var li = s - 257;
+          if (li >= LEN_BASE.length) throw new Error('Inflater: 无效的长度码');
+          var length = LEN_BASE[li] + (LEN_EXTRA[li] ? bits(LEN_EXTRA[li]) : 0);
+          var ds = decode(distTable);
+          if (ds >= DIST_BASE.length) throw new Error('Inflater: 无效的距离码');
+          var dist = DIST_BASE[ds] + (DIST_EXTRA[ds] ? bits(DIST_EXTRA[ds]) : 0);
+          if (dist > out.length) throw new Error('Inflater: 距离超出已解压数据');
+          var start = out.length - dist;
+          for (var k = 0; k < length; k++) out.push(out[start + k]);
+        }
+      } else {
+        throw new Error('Inflater: 无效的块类型');
+      }
+    }
+    return new Uint8Array(out);
+  }
+  function __Inflater(nowrap){
+    var self = {
+      _nowrap: !!nowrap, _input: null, _out: null, _pos: 0, _finished: false,
+      setInput: function(bytes, off, len){
+        var u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+        var o = off || 0;
+        self._input = u.slice(o, len == null ? u.length : o + len);
+        self._out = null; self._pos = 0; self._finished = false;
+      },
+      setDictionary: function(){ /* preset dictionaries unsupported */ },
+      inflate: function(outArr, off, len){
+        if (!outArr || outArr.length === 0) return 0;
+        if (self._out === null) {
+          if (self._input === null) return 0;
+          self._out = __inflateBytes(self._input, self._nowrap);
+        }
+        var o = off || 0;
+        var cap = len == null ? outArr.length - o : len;
+        var n = Math.min(cap, self._out.length - self._pos);
+        for (var i = 0; i < n; i++) outArr[o + i] = self._out[self._pos + i];
+        self._pos += n;
+        if (self._pos >= self._out.length) self._finished = true;
+        return n;
+      },
+      finished: function(){ return self._finished; },
+      needsInput: function(){
+        if (self._input === null) return true;
+        if (self._out === null) return false;
+        return self._pos >= self._out.length;
+      },
+      needsDictionary: function(){ return false; },
+      getTotalOut: function(){ return self._pos; },
+      getTotalIn: function(){ return self._finished && self._input ? self._input.length : 0; },
+      reset: function(){ self._input = null; self._out = null; self._pos = 0; self._finished = false; },
+      end: function(){}
+    };
+    return self;
+  }
+  // ---- java.lang.String constructor + String.prototype.getBytes ----
+  function __JavaString(){
+    var args = arguments, str = '';
+    if (args.length === 0) str = '';
+    else if (typeof args[0] === 'string' || args[0] instanceof String) str = String(args[0]);
+    else if (args[0] instanceof Uint8Array || Array.isArray(args[0])) {
+      var arr = args[0];
+      if (Array.isArray(arr) && arr.length && typeof arr[0] === 'string') {
+        str = arr.join('');
+      } else {
+        var u = arr instanceof Uint8Array ? arr : new Uint8Array(arr);
+        var charset = 'utf-8';
+        if (typeof args[1] === 'number') {
+          var off = args[1], len = typeof args[2] === 'number' ? args[2] : u.length - off;
+          u = u.slice(off, off + len);
+          if (args[3]) charset = args[3];
+        } else if (args[1]) charset = args[1];
+        str = __decodeBytes(u, charset);
+      }
+    } else str = String(args[0]);
+    var obj = new String(str);
+    Object.defineProperty(obj, 'getBytes', {
+      value: function(charset){ return __encodeString(String(obj), charset); },
+      enumerable: false, writable: true, configurable: true
+    });
+    return obj;
+  }
+  __JavaString.valueOf = function(v){ return String(v == null ? '' : v); };
+  __JavaString.format = function(){ return String(arguments[0]); };
+  __JavaString.copyValueOf = function(a){ return Array.isArray(a) ? a.join('') : String(a); };
+  try {
+    if (!String.prototype.getBytes) {
+      Object.defineProperty(String.prototype, 'getBytes', {
+        value: function(charset){ return __encodeString(String(this), charset); },
+        enumerable: false, writable: true, configurable: true
+      });
+    }
+  } catch (e) {}
+  Packages.java.lang.String = __JavaString;
+  // ---- MessageDigest / Mac with correct algorithms ----
+  Packages.java.security.MessageDigest = {
+    getInstance: function(algo){
+      var norm = String(algo || '').toUpperCase().replace(/[-_ ]/g, '');
+      if (norm !== 'MD5' && norm !== 'SHA1' && norm !== 'SHA256')
+        throw new Error('暂不支持的摘要算法: ' + algo);
+      var buf = [];
+      var md = {
+        update: function(input, off, len){
+          var u = __bytes(input);
+          if (typeof off === 'number') u = u.slice(off, len == null ? u.length : off + len);
+          for (var i = 0; i < u.length; i++) buf.push(u[i]);
+        },
+        digest: function(input){
+          if (input !== undefined) md.update(input);
+          var out = __digestBytes(algo, new Uint8Array(buf));
+          buf = [];
+          return out;
+        },
+        reset: function(){ buf = []; },
+        getAlgorithm: function(){ return String(algo); },
+        clone: function(){ return Packages.java.security.MessageDigest.getInstance(algo); }
+      };
+      return md;
+    },
+    isEqual: function(a, b){
+      var x = __bytes(a), y = __bytes(b);
+      if (x.length !== y.length) return false;
+      for (var i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+      return true;
+    }
+  };
+  Packages.javax.crypto.Mac = {
+    getInstance: function(algo){
+      var key = null, buf = [];
+      var mac = {
+        init: function(keySpec){
+          key = keySpec && keySpec.key !== undefined ? keySpec.key : keySpec;
+          buf = [];
+          return mac;
+        },
+        update: function(input){
+          var u = __bytes(input);
+          for (var i = 0; i < u.length; i++) buf.push(u[i]);
+        },
+        doFinal: function(input){
+          if (input !== undefined) mac.update(input);
+          var out = __hmacBytes(algo, key, new Uint8Array(buf));
+          buf = [];
+          return out;
+        },
+        reset: function(){ buf = []; },
+        getAlgorithm: function(){ return String(algo); },
+        getMacLength: function(){ return __hmacBytes(algo, key || '', '').length; }
+      };
+      return mac;
+    }
+  };
+  Packages.java.util.zip.Inflater = __Inflater;
+  // ---- java.* crypto / misc extras ----
+  java.sha1Encode = function(s){ return __hex(__sha1(s)); };
+  java.sha256Encode = function(s){ return __hex(__sha256(s)); };
+  java.digestHex = function(data, algo){ return __hex(__digestBytes(algo || 'MD5', data)); };
+  java.aesBase64DecodeToString = function(data, key, transformation, iv){
+    return __str(__cipherRun(transformation || 'AES/CBC/PKCS5Padding', key, iv, __b64dec(data), true));
+  };
+  java.aesBase64EncodeToString = function(data, key, transformation, iv){
+    return __b64enc(__cipherRun(transformation || 'AES/CBC/PKCS5Padding', key, iv, data, false));
+  };
+  java.toNumChapter = function(s){
+    var digits = {'零':0,'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+    var small = {'十':10,'百':100,'千':1000};
+    var big = {'万':10000,'亿':100000000};
+    return String(s == null ? '' : s).replace(/[零一二两三四五六七八九十百千万亿]+/g, function(seq){
+      if (seq === '万' || seq === '亿') return seq;
+      var total = 0, section = 0, num = 0, hasNum = false;
+      for (var i = 0; i < seq.length; i++) {
+        var ch = seq[i];
+        if (ch in digits) { num = digits[ch]; hasNum = true; }
+        else if (ch in small) {
+          if (!hasNum) num = 1;
+          section += num * small[ch]; num = 0; hasNum = false;
+        } else {
+          section += num;
+          if (section === 0) section = 1;
+          total += section * big[ch]; section = 0; num = 0; hasNum = false;
+        }
+      }
+      return String(total + section + num);
+    });
+  };
+  // ---- Rule parsing: JSONPath / default chain / XPath ----
+  function __contentStr(content){
+    var c = content === undefined ? result : content;
+    if (c == null) return '';
+    if (typeof c === 'string') return c;
+    if (c instanceof String) return String(c);
+    if (typeof c === 'object' && typeof c.body === 'function') return String(c.body());
+    return String(c);
+  }
+  function __jsonValueStr(v){
+    if (v == null) return '';
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
+  }
+  function __jsonPathAll(data, rule){
+    var cur = [data], rest = String(rule).substring(1), m;
+    function recursive(node, key, out){
+      if (Array.isArray(node)) {
+        for (var i = 0; i < node.length; i++) recursive(node[i], key, out);
+      } else if (node && typeof node === 'object') {
+        if (key === '*') { for (var k in node) out.push(node[k]); }
+        else if (key in node) out.push(node[key]);
+        for (var k2 in node) recursive(node[k2], key, out);
+      }
+    }
+    while (rest) {
+      if (rest.indexOf('..') === 0) {
+        rest = rest.substring(2);
+        m = /^([A-Za-z0-9_]+|\\*)|^\\['([^']+)'\\]|^\\["([^"]+)"\\]/.exec(rest);
+        if (!m) break;
+        rest = rest.substring(m[0].length);
+        var key = m[1] || m[2] || m[3], out = [];
+        cur.forEach(function(n){ recursive(n, key, out); });
+        cur = out;
+      } else if ((m = /^\\.([A-Za-z0-9_]+|\\*)/.exec(rest))) {
+        rest = rest.substring(m[0].length);
+        var nx = [], k3 = m[1];
+        cur.forEach(function(n){
+          if (k3 === '*') {
+            if (Array.isArray(n)) nx = nx.concat(n);
+            else if (n && typeof n === 'object') for (var kk in n) nx.push(n[kk]);
+          } else if (n && typeof n === 'object' && k3 in n) nx.push(n[k3]);
+        });
+        cur = nx;
+      } else if ((m = /^\\[\\s*([^\\]]+)\\]/.exec(rest))) {
+        rest = rest.substring(m[0].length);
+        var inner = m[1].trim(), nx2 = [];
+        var q = /^'([^']+)'\$/.exec(inner) || /^"([^"]+)"\$/.exec(inner);
+        if (inner === '*') {
+          cur.forEach(function(n){
+            if (Array.isArray(n)) nx2 = nx2.concat(n);
+            else if (n && typeof n === 'object') for (var kk2 in n) nx2.push(n[kk2]);
+          });
+        } else if (q) {
+          cur.forEach(function(n){ if (n && typeof n === 'object' && q[1] in n) nx2.push(n[q[1]]); });
+        } else if (inner.indexOf(':') >= 0) {
+          var sp = inner.split(':'), from = sp[0].trim(), to = sp[1].trim();
+          cur.forEach(function(n){
+            if (!Array.isArray(n)) return;
+            var a = from === '' ? 0 : (+from < 0 ? n.length + (+from) : +from);
+            var b = to === '' ? n.length : (+to < 0 ? n.length + (+to) : +to);
+            nx2 = nx2.concat(n.slice(a, b));
+          });
+        } else {
+          inner.split(',').forEach(function(part){
+            var idx = parseInt(part.trim(), 10);
+            if (isNaN(idx)) return;
+            cur.forEach(function(n){
+              if (Array.isArray(n)) {
+                var j = idx < 0 ? n.length + idx : idx;
+                if (j >= 0 && j < n.length) nx2.push(n[j]);
+              }
+            });
+          });
+        }
+        cur = nx2;
+      } else break;
+    }
+    return cur;
+  }
+  var __tagNames = {};
+  ('html head body title meta link script style div span p a img ul ol li table thead tbody tr td th ' +
+   'form input button select option textarea label h1 h2 h3 h4 h5 h6 br hr em strong i b u s small ' +
+   'section article header footer nav main aside figure figcaption video audio source canvas svg ' +
+   'path iframe dl dt dd pre code blockquote').split(' ').forEach(function(t){ __tagNames[t] = 1; });
+  function __splitSuffix(r){
+    var m = /@(ownText|textNodes|all|html|text|href|src)\$/.exec(r);
+    if (m && r.length > m[0].length) return { chain: r.substring(0, r.length - m[0].length), suffix: m[1] };
+    var idx = r.lastIndexOf('@');
+    if (idx > 1) {
+      var seg = r.substring(idx + 1);
+      if (/^[A-Za-z][\\w-]*\$/.test(seg) && !__tagNames[seg.toLowerCase()] &&
+          seg !== 'class' && seg !== 'id' && seg !== 'tag' && seg !== 'children' && seg !== 'css') {
+        return { chain: r.substring(0, idx), suffix: seg };
+      }
+    }
+    return { chain: r, suffix: null };
+  }
+  function __extractSuffix(el, suffix){
+    if (!el) return '';
+    if (!suffix || suffix === 'text') return el.text();
+    if (suffix === 'ownText') return el.ownText();
+    if (suffix === 'html') return el.html();
+    if (suffix === 'all') return el.outerHtml();
+    if (suffix === 'textNodes') {
+      var parts = [], node = el._node;
+      for (var i = 0; i < node.childNodes.length; i++) {
+        if (node.childNodes[i].nodeType === 3) {
+          var t = String(node.childNodes[i].textContent || '').trim();
+          if (t) parts.push(t);
+        }
+      }
+      return parts.join('\\n');
+    }
+    return el.attr(suffix);
+  }
+  function __applyIndex(nodes, index){
+    if (index === null || index === undefined) return nodes;
+    var j = index < 0 ? nodes.length + index : index;
+    return (j >= 0 && j < nodes.length) ? [nodes[j]] : [];
+  }
+  function __resolveStep(cur, step){
+    var containsText = null, containsOwn = false;
+    var cm = /:contains(Own)?\\(([^)]*)\\)/.exec(step);
+    if (cm) {
+      containsOwn = !!cm[1];
+      containsText = cm[2].replace(/^['"]|['"]\$/g, '');
+      step = (step.substring(0, cm.index) + step.substring(cm.index + cm[0].length)).trim();
+    }
+    var index = null, nodes = [];
+    function collect(fn){
+      cur.forEach(function(node){
+        var found = fn(node) || [];
+        for (var i = 0; i < found.length; i++) nodes.push(found[i]);
+      });
+    }
+    var pm = /^(class|id|tag)\\.(.+)\$/.exec(step);
+    if (pm) {
+      var kind = pm[1], rest = pm[2], segs = rest.split('.');
+      if (segs.length > 1 && /^-?\\d+\$/.test(segs[segs.length - 1])) {
+        index = parseInt(segs[segs.length - 1], 10);
+        segs = segs.slice(0, segs.length - 1);
+      }
+      var name = kind === 'class' ? segs.join(' ') : segs.join('.');
+      collect(function(node){
+        if (kind === 'class') return node.getElementsByClassName ? node.getElementsByClassName(name) : [];
+        if (kind === 'tag') return node.getElementsByTagName ? node.getElementsByTagName(name) : [];
+        var all = node.querySelectorAll ? node.querySelectorAll('[id="' + name.replace(/"/g, '') + '"]') : [];
+        return all;
+      });
+    } else if (step === 'children' || /^children\\.-?\\d+\$/.test(step)) {
+      if (step !== 'children') index = parseInt(step.split('.')[1], 10);
+      collect(function(node){ return node.children || []; });
+    } else if (/^([.#][\\w-]+)\\.(-?\\d+)\$/.test(step)) {
+      var bm = /^([.#][\\w-]+)\\.(-?\\d+)\$/.exec(step);
+      index = parseInt(bm[2], 10);
+      collect(function(node){
+        try { return node.querySelectorAll ? node.querySelectorAll(bm[1]) : []; } catch (e) { return []; }
+      });
+    } else if (step === '') {
+      collect(function(node){
+        try { return node.querySelectorAll ? node.querySelectorAll('*') : []; } catch (e) { return []; }
+      });
+    } else if (/^[a-zA-Z][\\w-]*\$/.test(step)) {
+      collect(function(node){ return node.getElementsByTagName ? node.getElementsByTagName(step) : []; });
+    } else {
+      collect(function(node){
+        try { return node.querySelectorAll ? node.querySelectorAll(step) : []; } catch (e) { return []; }
+      });
+    }
+    if (containsText !== null) {
+      nodes = nodes.filter(function(node){
+        var t;
+        if (containsOwn) {
+          t = '';
+          for (var i = 0; i < node.childNodes.length; i++)
+            if (node.childNodes[i].nodeType === 3) t += node.childNodes[i].textContent;
+        } else t = node.textContent || '';
+        return String(t).indexOf(containsText) >= 0;
+      });
+    }
+    return __applyIndex(nodes, index);
+  }
+  function __xpathNodes(rootNode, rule){
+    var r = rule, suffix = null;
+    var sm0 = /@(ownText|textNodes|all|html|text|href|src)\$/.exec(r);
+    if (sm0 && r.length > sm0[0].length && /[\\w\\])]/.test(r[r.length - sm0[0].length - 1])) {
+      suffix = sm0[1]; r = r.substring(0, r.length - sm0[0].length);
+    }
+    var tm = /\\/text\\(\\)\$/.exec(r);
+    if (tm) { suffix = 'text'; r = r.substring(0, r.length - tm[0].length); }
+    else {
+      var am = /\\/@([\\w-]+)\$/.exec(r);
+      if (am) { suffix = am[1]; r = r.substring(0, r.length - am[0].length); }
+    }
+    var steps = [], i = 0;
+    while (i < r.length) {
+      var axis;
+      if (r.substring(i, i + 3) === './/') { axis = 'desc'; i += 3; }
+      else if (r.substring(i, i + 2) === '//') { axis = 'desc'; i += 2; }
+      else if (r[i] === '/') { axis = 'child'; i += 1; }
+      else if (r.substring(i, i + 2) === './') { axis = 'child'; i += 2; }
+      else axis = steps.length ? 'child' : 'desc';
+      var depth = 0, start = i, quote = null;
+      while (i < r.length) {
+        var ch = r[i];
+        if (quote) { if (ch === quote) quote = null; }
+        else if (ch === "'" || ch === '"') quote = ch;
+        else if (ch === '[') depth++;
+        else if (ch === ']') depth--;
+        else if (ch === '/' && depth === 0) break;
+        i++;
+      }
+      var stepText = r.substring(start, i).trim();
+      if (stepText) steps.push({ axis: axis, text: stepText });
+    }
+    var cur = [rootNode];
+    steps.forEach(function(step, stepIdx){
+      var sm = /^([\\w*-]+)((?:\\[[^\\]]*\\])*)\$/.exec(step.text);
+      if (!sm) { cur = []; return; }
+      var tag = sm[1].toLowerCase(), preds = [];
+      var pre = /\\[([^\\]]*)\\]/g, pm2;
+      while ((pm2 = pre.exec(sm[2]))) preds.push(pm2[1].trim());
+      var next = [];
+      cur.forEach(function(node){
+        var cands = [];
+        if (step.axis === 'desc') {
+          if (stepIdx === 0 && (tag === '*' || (node.tagName || '').toLowerCase() === tag)) cands.push(node);
+          var found = node.getElementsByTagName ? node.getElementsByTagName(tag) : [];
+          for (var j = 0; j < found.length; j++) cands.push(found[j]);
+        } else {
+          var kids = node.children || [];
+          for (var j2 = 0; j2 < kids.length; j2++)
+            if (tag === '*' || (kids[j2].tagName || '').toLowerCase() === tag) cands.push(kids[j2]);
+        }
+        preds.forEach(function(pred){
+          var m1 = /^@([\\w-]+)\\s*=\\s*'([^']*)'\$/.exec(pred) || /^@([\\w-]+)\\s*=\\s*"([^"]*)"\$/.exec(pred);
+          var m2 = /^@([\\w-]+)\$/.exec(pred);
+          var m3 = /^contains\\(\\s*@([\\w-]+)\\s*,\\s*'([^']*)'\\)\$/.exec(pred) || /^contains\\(\\s*@([\\w-]+)\\s*,\\s*"([^"]*)"\\)\$/.exec(pred);
+          var m4 = /^contains\\(\\s*text\\(\\)\\s*,\\s*'([^']*)'\\)\$/.exec(pred) || /^contains\\(\\s*text\\(\\)\\s*,\\s*"([^"]*)"\\)\$/.exec(pred);
+          if (m1) cands = cands.filter(function(n){ return n.getAttribute && n.getAttribute(m1[1]) === m1[2]; });
+          else if (m3) cands = cands.filter(function(n){ return n.getAttribute && String(n.getAttribute(m3[1]) || '').indexOf(m3[2]) >= 0; });
+          else if (m4) cands = cands.filter(function(n){ return String(n.textContent || '').indexOf(m4[1]) >= 0; });
+          else if (m2) cands = cands.filter(function(n){ return n.hasAttribute && n.hasAttribute(m2[1]); });
+          else if (/^\\d+\$/.test(pred) && step.axis === 'child') {
+            var idx = parseInt(pred, 10) - 1;
+            cands = (idx >= 0 && idx < cands.length) ? [cands[idx]] : [];
+          }
+        });
+        next = next.concat(cands);
+      });
+      var numPred = null;
+      preds.forEach(function(p){ if (/^\\d+\$/.test(p)) numPred = parseInt(p, 10); });
+      if (numPred !== null && step.axis === 'desc') {
+        next = (numPred >= 1 && numPred <= next.length) ? [next[numPred - 1]] : [];
+      }
+      cur = next;
+    });
+    return { nodes: cur, suffix: suffix };
+  }
+  function __ruleElements(rule, content){
+    var r = String(rule || '').trim();
+    var doc = __parseHtml(__contentStr(content));
+    if (r.indexOf('@css:') === 0) {
+      var sp = __splitSuffix(r.substring(5));
+      try { return { els: doc.select(sp.chain), suffix: sp.suffix }; }
+      catch (e) { return { els: __els([]), suffix: sp.suffix }; }
+    }
+    if (/^@xpath:/i.test(r)) {
+      var xp = __xpathNodes(doc._node, r.substring(7));
+      return { els: __els(xp.nodes), suffix: xp.suffix };
+    }
+    if (r.indexOf('//') === 0 || r.indexOf('/') === 0 || r.indexOf('.//') === 0) {
+      var xp2 = __xpathNodes(doc._node, r);
+      return { els: __els(xp2.nodes), suffix: xp2.suffix };
+    }
+    if (r.indexOf('@@') === 0) r = r.substring(2);
+    var sp2 = __splitSuffix(r);
+    var parts = sp2.chain.split('@'), cur = [doc._node];
+    for (var i = 0; i < parts.length; i++) {
+      var step = parts[i].trim();
+      if (!step) continue;
+      cur = __resolveStep(cur, step);
+      if (!cur.length) break;
+    }
+    return { els: __els(cur), suffix: sp2.suffix };
+  }
+  function __applyReplace(v, parts){
+    for (var i = 1; i < parts.length; i += 2) {
+      try { v = v.replace(new RegExp(parts[i], 'g'), parts[i + 1] || ''); } catch (e) {}
+    }
+    return v;
+  }
+  java.getElements = function(rule, content){ return __ruleElements(rule, content).els; };
+  java.getElement = function(rule, content){
+    var els = java.getElements(rule, content);
+    return els.length ? els[0] : null;
+  };
+  java.getString = function(rule, content){
+    var r = String(rule || '').trim();
+    if (r.indexOf('##') >= 0) {
+      var p = r.split('##');
+      return __applyReplace(java.getString(p[0], content), p);
+    }
+    var jr = r.indexOf('@json:') === 0 ? r.substring(6) : r;
+    if (jr.charAt(0) === '\$') {
+      try {
+        var raw = __contentStr(content);
+        var data = raw ? JSON.parse(raw) : null;
+        var vals = __jsonPathAll(data, jr);
+        return vals.length ? __jsonValueStr(vals[0]) : '';
+      } catch (e) { return ''; }
+    }
+    var res = __ruleElements(r, content);
+    if (!res.els.length) return '';
+    return __extractSuffix(res.els[0], res.suffix);
+  };
+  java.getStringList = function(rule, content){
+    var r = String(rule || '').trim();
+    if (r.indexOf('##') >= 0) {
+      var p = r.split('##');
+      return java.getStringList(p[0], content).map(function(v){ return __applyReplace(v, p); });
+    }
+    var jr = r.indexOf('@json:') === 0 ? r.substring(6) : r;
+    if (jr.charAt(0) === '\$') {
+      try {
+        var raw = __contentStr(content);
+        var data = raw ? JSON.parse(raw) : null;
+        return __jsonPathAll(data, jr).map(__jsonValueStr);
+      } catch (e) { return []; }
+    }
+    var res = __ruleElements(r, content);
+    return res.els.map(function(e){ return __extractSuffix(e, res.suffix); });
+  };
+  // ---- CryptoJS minimal subset (only if not already defined) ----
+  function __wordArray(bytes){
+    var u = bytes instanceof Uint8Array ? bytes : __bytes(bytes);
+    var words = [];
+    for (var i = 0; i < u.length; i++) {
+      var wi = i >> 2;
+      if (words[wi] === undefined) words[wi] = 0;
+      words[wi] |= u[i] << (24 - (i % 4) * 8);
+    }
+    var wa = { words: words, sigBytes: u.length };
+    Object.defineProperty(wa, '__wanxWordArray', { value: true, enumerable: false });
+    wa.toString = function(enc){
+      if (enc && typeof enc.stringify === 'function') return enc.stringify(wa);
+      return __hex(__waBytes(wa));
+    };
+    wa.concat = function(other){
+      var merged = new Uint8Array(wa.sigBytes + other.sigBytes);
+      merged.set(__waBytes(wa)); merged.set(__waBytes(other), wa.sigBytes);
+      var nw = __wordArray(merged);
+      wa.words = nw.words; wa.sigBytes = nw.sigBytes;
+      return wa;
+    };
+    wa.clone = function(){ return __wordArray(__waBytes(wa)); };
+    return wa;
+  }
+  function __waBytes(wa){
+    if (wa == null) return new Uint8Array(0);
+    if (wa instanceof Uint8Array) return wa;
+    if (typeof wa === 'string') return __bytes(wa);
+    if (wa.__wanxWordArray || (wa.words && typeof wa.sigBytes === 'number')) {
+      var out = new Uint8Array(wa.sigBytes);
+      for (var i = 0; i < wa.sigBytes; i++)
+        out[i] = (wa.words[i >> 2] >>> (24 - (i % 4) * 8)) & 255;
+      return out;
+    }
+    return __bytes(wa);
+  }
+  var __CryptoJS = (function(){
+    var enc = {
+      Utf8: {
+        parse: function(s){ return __wordArray(__bytes(String(s))); },
+        stringify: function(wa){ return __str(__waBytes(wa)); }
+      },
+      Hex: {
+        parse: function(s){ return __wordArray(__unhex(s)); },
+        stringify: function(wa){ return __hex(__waBytes(wa)); }
+      },
+      Base64: {
+        parse: function(s){ return __wordArray(__b64dec(s)); },
+        stringify: function(wa){ return __b64enc(__waBytes(wa)); }
+      },
+      Latin1: {
+        parse: function(s){
+          var u = new Uint8Array(String(s).length);
+          for (var i = 0; i < u.length; i++) u[i] = String(s).charCodeAt(i) & 255;
+          return __wordArray(u);
+        },
+        stringify: function(wa){
+          var u = __waBytes(wa), s = '';
+          for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+          return s;
+        }
+      }
+    };
+    function evpBytes(password, salt, keyLen, ivLen){
+      var out = [], prev = new Uint8Array(0);
+      while (out.length < keyLen + ivLen) {
+        var buf = new Uint8Array(prev.length + password.length + salt.length);
+        buf.set(prev); buf.set(password, prev.length); buf.set(salt, prev.length + password.length);
+        prev = __md5(buf);
+        for (var i = 0; i < prev.length; i++) out.push(prev[i]);
+      }
+      return new Uint8Array(out);
+    }
+    function cipherParams(ciphertextBytes, ivBytes, keyBytes){
+      var cp = {
+        ciphertext: __wordArray(ciphertextBytes),
+        iv: ivBytes ? __wordArray(ivBytes) : undefined,
+        key: keyBytes ? __wordArray(keyBytes) : undefined
+      };
+      Object.defineProperty(cp, '__wanxCipherParams', { value: true, enumerable: false });
+      cp.toString = function(enc2){
+        if (enc2 && typeof enc2.stringify === 'function') return enc2.stringify(cp.ciphertext);
+        return __b64enc(ciphertextBytes);
+      };
+      return cp;
+    }
+    function runAes(dataBytes, keyBytes, ivBytes, cfg, decrypt){
+      var mode = 'CBC';
+      if (cfg && cfg.mode) mode = typeof cfg.mode === 'string' ? cfg.mode.toUpperCase() : (cfg.mode.__mode || 'CBC');
+      var padName = 'PKCS5Padding', zeroPad = false;
+      if (cfg && cfg.padding) {
+        var pn = typeof cfg.padding === 'string' ? cfg.padding : (cfg.padding.__pad || '');
+        if (/nopadding/i.test(pn)) padName = 'NoPadding';
+        else if (/zero/i.test(pn)) { padName = 'NoPadding'; zeroPad = true; }
+      }
+      var input = dataBytes;
+      if (!decrypt && zeroPad) {
+        var rem = input.length % 16;
+        if (rem) { var padded = new Uint8Array(input.length + 16 - rem); padded.set(input); input = padded; }
+      }
+      var out = __cipherRun('AES/' + mode + '/' + padName, keyBytes, ivBytes, input, decrypt);
+      if (decrypt && zeroPad) {
+        var end = out.length;
+        while (end > 0 && out[end - 1] === 0) end--;
+        out = out.slice(0, end);
+      }
+      return out;
+    }
+    var AES = {
+      encrypt: function(message, key, cfg){
+        cfg = cfg || {};
+        var data = __waBytes(message);
+        if (typeof key === 'string' && !cfg.iv) {
+          var salt = new Uint8Array(8);
+          for (var i = 0; i < 8; i++) salt[i] = Math.floor(Math.random() * 256);
+          var derived = evpBytes(__bytes(key), salt, 32, 16);
+          var ct = runAes(data, derived.slice(0, 32), derived.slice(32, 48), cfg, false);
+          var full = new Uint8Array(16 + ct.length);
+          full.set(__bytes('Salted__')); full.set(salt, 8); full.set(ct, 16);
+          return cipherParams(full, derived.slice(32, 48), derived.slice(0, 32));
+        }
+        var keyBytes = __waBytes(key);
+        var ivBytes = cfg.iv ? __waBytes(cfg.iv) : new Uint8Array(16);
+        return cipherParams(runAes(data, keyBytes, ivBytes, cfg, false), ivBytes, keyBytes);
+      },
+      decrypt: function(cipher, key, cfg){
+        cfg = cfg || {};
+        var ctBytes;
+        if (cipher && cipher.__wanxCipherParams) ctBytes = __waBytes(cipher.ciphertext);
+        else if (typeof cipher === 'string') ctBytes = __b64dec(cipher);
+        else ctBytes = __waBytes(cipher);
+        var isSalted = ctBytes.length > 16 && __str(ctBytes.slice(0, 8)) === 'Salted__';
+        if (typeof key === 'string' && isSalted) {
+          var salt = ctBytes.slice(8, 16);
+          var derived = evpBytes(__bytes(key), salt, 32, 16);
+          return __wordArray(runAes(ctBytes.slice(16), derived.slice(0, 32), derived.slice(32, 48), cfg, true));
+        }
+        var keyBytes = __waBytes(key);
+        var ivBytes = cfg.iv ? __waBytes(cfg.iv) : new Uint8Array(16);
+        return __wordArray(runAes(ctBytes, keyBytes, ivBytes, cfg, true));
+      }
+    };
+    return {
+      enc: enc,
+      mode: { CBC: { __mode: 'CBC' }, ECB: { __mode: 'ECB' } },
+      pad: { Pkcs7: { __pad: 'Pkcs7' }, NoPadding: { __pad: 'NoPadding' }, ZeroPadding: { __pad: 'ZeroPadding' } },
+      lib: { WordArray: { create: function(b){ return __wordArray(__waBytes(b)); } } },
+      AES: AES,
+      MD5: function(m){ return __wordArray(__md5(__waBytes(m))); },
+      SHA1: function(m){ return __wordArray(__sha1(__waBytes(m))); },
+      SHA256: function(m){ return __wordArray(__sha256(__waBytes(m))); }
+    };
+  })();
+  try {
+    var __g0 = (typeof window !== 'undefined') ? window : this;
+    if (!__g0.CryptoJS) __g0.CryptoJS = __CryptoJS;
+  } catch (e) {}
+  // ---- Response object + ajax options normalization ----
+  __response = function(body, url){
+    var text = body == null ? '' : String(body);
+    var urlStr = String(url || '');
+    var r = {
+      body: function(){ return text; },
+      code: function(){ return 200; },
+      message: function(){ return 'OK'; },
+      headers: function(){ return __mapLike({}); },
+      url: function(){ return urlStr; },
+      isSuccessful: function(){ return true; },
+      raw: function(){
+        return {
+          request: function(){
+            return {
+              url: function(){ return urlStr; },
+              method: function(){ return 'GET'; }
+            };
+          },
+          code: function(){ return 200; },
+          message: function(){ return 'OK'; },
+          headers: function(){ return __mapLike({}); }
+        };
+      },
+      toString: function(){ return text; }
+    };
+    Object.defineProperty(r, '__wanxResponse', { value: true, enumerable: false });
+    return r;
+  };
+  function __normOptions(options){
+    if (options == null) return null;
+    if (typeof options === 'string') {
+      var s = options.trim();
+      if (!s) return null;
+      try { options = JSON.parse(s); } catch (e) { return null; }
+    }
+    if (options && typeof options === 'object' && !Array.isArray(options)) {
+      var hasOpt = ('method' in options) || ('body' in options) ||
+        ('headers' in options) || ('charset' in options) || ('webView' in options);
+      if (!hasOpt) return { headers: options };
+      var out = {};
+      for (var k in options) out[k] = options[k];
+      if (out.body != null && typeof out.body === 'object') out.body = JSON.stringify(out.body);
+      if (typeof out.headers === 'string') {
+        try { out.headers = JSON.parse(out.headers); } catch (e) {}
+      }
+      return out;
+    }
+    return null;
+  }
+  java.ajax = function(url, options){ return __ajaxBody(url, __normOptions(options)); };
+  java.connect = function(url, options){
+    return __response(__ajaxBody(url, __normOptions(options)), url);
+  };
+  java.get = function(a, b){
+    if (typeof a === 'string' && /^https?:\\/\\//.test(a)) {
+      return __response(__ajaxBody(a, __normOptions(b)), a);
+    }
+    return __get('java', a);
+  };
+  java.post = function(url, body, headers){
+    var opts = {
+      method: 'POST',
+      body: body == null ? '' : (typeof body === 'object' ? JSON.stringify(body) : String(body))
+    };
+    var h = __normOptions(headers);
+    if (h) opts.headers = h.headers ? h.headers : h;
+    return __response(__ajaxBody(url, opts), url);
+  };
+  java.ajaxAll = function(urls){
+    var missing = [], out = [];
+    for (var i = 0; i < urls.length; i++) {
+      var item = urls[i], u, opts = null;
+      if (item && typeof item === 'object') {
+        u = String(item.url || '');
+        opts = __normOptions(item.options);
+      } else u = String(item);
+      var k = __ajaxKey(u, opts);
+      if (Object.prototype.hasOwnProperty.call(__ajaxCache, k)) {
+        out.push(__response(__ajaxCache[k], u));
+      } else {
+        missing.push({ key: k, url: u, options: opts });
+        out.push(null);
+      }
+    }
+    if (missing.length) throw { __wanxAjax: missing };
+    return out;
+  };
+  // ---- Context variables: book / chapter / source fields / header ----
+  var __vars = ${jsonEncode(context.variables)};
+  var __sourceHeader = ${jsonEncode(context.source.header)};
+  function __asObj(v){
+    if (v && typeof v === 'object') return v;
+    if (typeof v === 'string' && v) { try { var o = JSON.parse(v); if (o && typeof o === 'object') return o; } catch (e) {} }
+    return null;
+  }
+  function __pickStr(obj, keys, def){
+    for (var i = 0; i < keys.length; i++) {
+      var v = obj ? obj[keys[i]] : null;
+      if (v != null && v !== '') return String(v);
+    }
+    return def || '';
+  }
+  function __pickNum(obj, keys, def){
+    for (var i = 0; i < keys.length; i++) {
+      var v = obj ? obj[keys[i]] : null;
+      if (v != null && v !== '' && !isNaN(Number(v))) return Number(v);
+    }
+    return def || 0;
+  }
+  var __bookVars = __asObj(__vars && __vars.book) || __vars || {};
+  var __chapterVars = __asObj(__vars && __vars.chapter) || __vars || {};
+  book.bookUrl = __pickStr(__bookVars, ['bookUrl']);
+  book.name = __pickStr(__bookVars, ['name', 'bookName']);
+  book.author = __pickStr(__bookVars, ['author']);
+  book.tocUrl = __pickStr(__bookVars, ['tocUrl']);
+  book.intro = __pickStr(__bookVars, ['intro']);
+  book.kind = __pickStr(__bookVars, ['kind']);
+  book.coverUrl = __pickStr(__bookVars, ['coverUrl']);
+  book.lastChapter = __pickStr(__bookVars, ['lastChapter']);
+  book.durChapterIndex = __pickNum(__bookVars, ['durChapterIndex'], 0);
+  book.durChapterTitle = __pickStr(__bookVars, ['durChapterTitle']);
+  chapter.title = __pickStr(__chapterVars, ['title', 'chapterTitle']);
+  chapter.url = __pickStr(__chapterVars, ['url', 'chapterUrl'], baseUrl);
+  chapter.index = __pickNum(__chapterVars, ['index', 'chapterIndex'], 0);
+  chapter.baseUrl = __pickStr(__chapterVars, ['baseUrl'], baseUrl);
+  function __customVar(ns){
+    return {
+      put: function(k, v){
+        if (v === undefined) return __put(ns, '__custom', k);
+        return __put(ns, k, v);
+      },
+      get: function(k){
+        if (k === undefined) return __get(ns, '__custom');
+        return __get(ns, k);
+      }
+    };
+  }
+  var __bookCustom = __customVar('bookCustom');
+  book.putCustomVariable = __bookCustom.put;
+  book.getCustomVariable = __bookCustom.get;
+  var __chapterCustom = __customVar('chapterCustom');
+  chapter.putCustomVariable = __chapterCustom.put;
+  chapter.getCustomVariable = __chapterCustom.get;
+  source.key = ${jsonEncode(context.source.bookSourceUrl)};
+  source.bookSourceComment = ${jsonEncode(context.source.bookSourceComment)};
+  source.loginUrl = ${jsonEncode(context.source.loginUrl)};
+  source.loginUi = ${jsonEncode(context.source.loginUi)};
+  source.header = __sourceHeader;
+  source.lastUpdateTime = ${jsonEncode(context.source.lastUpdateTime)};
+  source.removeLoginHeader = function(){ delete __ns('source')['__loginHeader']; };
+  var __headerMap = (function(){
+    try {
+      var s = String(__sourceHeader || '').trim();
+      if (s.charAt(0) !== '{') return __mapLike({});
+      var o = JSON.parse(s);
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return __mapLike({});
+      var out = {};
+      for (var k in o) out[k] = String(o[k]);
+      return __mapLike(out);
+    } catch (e) { return __mapLike({}); }
+  })();
+  source.headerMap = __headerMap;
+  source.getHeaderMap = function(){ return __headerMap; };
+  java.getHeaderMap = function(){ return __headerMap; };
+  java.getMap = function(){ return __headerMap; };
+  // ---- infoMap Map-like methods (non-enumerable) ----
+  if (infoMap && typeof infoMap === 'object' && !Array.isArray(infoMap)) {
+    var __infoMethods = {
+      get: function(k){ return Object.prototype.hasOwnProperty.call(infoMap, k) ? infoMap[k] : null; },
+      put: function(k, v){
+        var old = Object.prototype.hasOwnProperty.call(infoMap, k) ? infoMap[k] : null;
+        infoMap[k] = v; return old;
+      },
+      remove: function(k){
+        var old = Object.prototype.hasOwnProperty.call(infoMap, k) ? infoMap[k] : null;
+        delete infoMap[k]; return old;
+      },
+      containsKey: function(k){ return Object.prototype.hasOwnProperty.call(infoMap, k); },
+      size: function(){ return Object.keys(infoMap).length; },
+      saveNow: function(){ return infoMap; }
+    };
+    for (var __im in __infoMethods) {
+      if (!Object.prototype.hasOwnProperty.call(infoMap, __im)) {
+        try {
+          Object.defineProperty(infoMap, __im, {
+            value: __infoMethods[__im], enumerable: false, writable: true, configurable: true
+          });
+        } catch (e) {}
+      }
+    }
+  }
+  // ---- cache files / cookie extras ----
+  cache.putFile = function(k, content){
+    var v = content == null ? ''
+      : content instanceof Uint8Array ? __str(content)
+      : typeof content === 'object' ? JSON.stringify(content) : String(content);
+    __put('cacheFile', k, v);
+    return content;
+  };
+  cache.getFile = function(k){
+    var v = __ns('cacheFile')[String(k)];
+    return v === undefined ? '' : v;
+  };
+  cache.deleteFile = function(k){ delete __ns('cacheFile')[String(k)]; };
+  cookie.getCookie = function(url, k){ return java.getCookie(url, k); };
+  java.clearCookie = function(url){
+    __put('cookie', __host(url), '');
+    delete __cookies[__host(url)];
+  };
+  java.removeCookie = java.clearCookie;
+  cookie.clearCookie = function(url){ java.clearCookie(url); };
+  // ---- java.* misc properties / safe degradations ----
+  java.ruleUrl = baseUrl;
+  java.ajaxTestAll = java.ajaxAll;
+  java.startBrowserAwaitAwait = java.startBrowserAwait;
+  java.refreshToc = function(){};
+  java.refreshTocUrl = function(){};
+  java.reUiView = function(){};
+  java.showBrowser = function(url, title){ return java.startBrowserAwait(url, title || ''); };
+  java.showPhoto = function(){};
+  java.openVideoPlayer = function(){};
+  java.startBrowserDp = function(url, title){ return java.startBrowserAwait(url, title || ''); };
+  java.getThemeConfig = function(){ return '{}'; };
+  java.getThemeConfigMap = function(){ return __mapLike({}); };
+  java.getReadBookConfigMap = function(){ return __mapLike({}); };
+  java.getReadBookConfig = function(){ return {}; };
+  java.readBookConfig = {};
+  // ---- loginCheck result wrapping + setContent/result fallback ----
+  var __loginCheck = !!(__vars && (__vars.loginCheck === true ||
+    __vars.loginCheck === 'true' || __vars.loginCheck === 1));
+  function __wrapLoginResult(text){
+    var r = new String(String(text == null ? '' : text));
+    var methods = {
+      body: function(){ return String(r); },
+      code: function(){ return 200; },
+      message: function(){ return 'OK'; },
+      url: function(){ return baseUrl; },
+      headers: function(){ return __mapLike({}); },
+      raw: function(){
+        return {
+          request: function(){ return { url: function(){ return baseUrl; } }; },
+          code: function(){ return 200; },
+          headers: function(){ return __mapLike({}); }
+        };
+      }
+    };
+    for (var m in methods) {
+      Object.defineProperty(r, m, {
+        value: methods[m], enumerable: false, writable: true, configurable: true
+      });
+    }
+    return r;
+  }
+  if (__loginCheck) result = __wrapLoginResult(result);
+  var __resultInitial = result;
+  var __setContentSet = false;
+  var __setContentValue = '';
+  java.setContent = function(c){
+    __setContentValue = c == null ? '' : String(c);
+    __setContentSet = true;
+    result = __loginCheck ? __wrapLoginResult(__setContentValue) : __setContentValue;
+  };
+  function __outToString(v){
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    if (v instanceof String) return String(v);
+    if (v instanceof Uint8Array) return __str(v);
+    if (typeof v === 'object') {
+      if (v.__wanxWordArray || v.__wanxCipherParams || v.__wanxResponse) return String(v);
+      return JSON.stringify(v);
+    }
+    return String(v);
+  }
   // Expose globals so `const {java, cache} = this` and bare references work.
   // Each assignment is guarded: some WebView window properties may be
   // read-only, and one failing must not kill the whole script (this code
@@ -950,7 +2143,7 @@ class WebViewJsEngine implements JsEngine {
   __scope.window = __g; __scope.self = __g; __scope.globalThis = __g;
   Object.defineProperty(__scope, 'result', {
     get: function(){ return result; },
-    set: function(v){ result = v; },
+    set: function(v){ result = v; __setContentSet = false; },
     enumerable: true, configurable: true
   });
   try {
@@ -1004,8 +2197,14 @@ class WebViewJsEngine implements JsEngine {
         }
       }
     }
-    var __value = __out == null ? ''
-        : (typeof __out === 'object' ? JSON.stringify(__out) : String(__out));
+    var __value;
+    if (__out == null) {
+      if (__setContentSet) __value = __setContentValue;
+      else if (result !== __resultInitial) __value = __outToString(result);
+      else __value = '';
+    } else {
+      __value = __outToString(__out);
+    }
     return JSON.stringify({ok: true, value: __value, store: __store});
   } catch (e) {
     if (e && e.__wanxAjax) {

@@ -91,7 +91,7 @@ class GoogleApiTranslateProvider extends TranslateServiceProvider {
         label: L10n.of(context).translateTip,
         type: ConfigItemType.tip,
         defaultValue: L10n.of(context).translateGoogleHelpText,
-        link: 'https://github.com/wanxianms/Wanx-Reader/translate/google',
+        link: 'https://github.com/wanxianms/Wanx-Reader-V2/translate/google',
       ),
       ConfigItem(
         key: 'api_key',

@@ -12,7 +12,7 @@ void showDonateDialog(BuildContext context) {
         TextButton(
           onPressed: () {
             launchUrl(
-              Uri.parse('https://github.com/wanxianms/Wanx-Reader'),
+              Uri.parse('https://github.com/wanxianms/Wanx-Reader-V2'),
               mode: LaunchMode.externalApplication,
             );
           },

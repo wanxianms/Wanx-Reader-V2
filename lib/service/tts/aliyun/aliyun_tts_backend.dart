@@ -48,7 +48,7 @@ class AliyunTtsProvider extends TtsServiceProvider {
         label: L10n.of(context).translateTip,
         type: ConfigItemType.tip,
         defaultValue: L10n.of(context).settingsNarrateAliyunHelpText,
-        link: 'https://github.com/wanxianms/Wanx-Reader/tts/aliyun',
+        link: 'https://github.com/wanxianms/Wanx-Reader-V2/tts/aliyun',
       ),
       ConfigItem(
         key: 'appkey',

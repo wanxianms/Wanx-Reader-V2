@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:anx_reader/dao/database.dart';
@@ -7,6 +8,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/home_page/ai_page.dart';
 import 'package:anx_reader/service/initialization_check.dart';
 import 'package:anx_reader/page/book_source/book_source_home_page.dart';
+import 'package:anx_reader/page/book_source/download_manager.dart';
 import 'package:anx_reader/page/home_page/bookshelf_page.dart';
 import 'package:anx_reader/page/home_page/notes_page.dart';
 import 'package:anx_reader/page/home_page/settings_page.dart';
@@ -126,6 +128,9 @@ class _HomePageState extends ConsumerState<HomePage> {
       await Sync().syncData(SyncDirection.both, ref, trigger: SyncTrigger.auto);
     }
     loadDefaultFont();
+    // V2: resume interrupted downloads at startup (WorkManager
+    // recovery notification also lands here).
+    unawaited(bookDownloadManager.recoverInterrupted());
 
     if (AnxPlatform.isWindows) {
       await _checkWindowsWebview();

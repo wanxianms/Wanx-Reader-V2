@@ -94,7 +94,7 @@ class MicrosoftApiTranslateProvider extends TranslateServiceProvider {
         label: L10n.of(context).translateTip,
         type: ConfigItemType.tip,
         defaultValue: L10n.of(context).translateAzureHelpText,
-        link: 'https://github.com/wanxianms/Wanx-Reader/translate/azure',
+        link: 'https://github.com/wanxianms/Wanx-Reader-V2/translate/azure',
       ),
       ConfigItem(
         key: 'api_key',

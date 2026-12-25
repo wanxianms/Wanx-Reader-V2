@@ -13,6 +13,8 @@ import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/book_filters.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/service/book.dart';
+import 'package:anx_reader/service/book_batch.dart';
+import 'package:anx_reader/utils/share_file.dart';
 import 'package:anx_reader/page/book_source/book_source_home_page.dart';
 import 'package:anx_reader/page/search/search_page.dart';
 import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
@@ -50,6 +52,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
   late final _scrollController = widget.controller ?? ScrollController();
   final _gridViewKey = GlobalKey();
   bool _dragging = false;
+  bool _selecting = false;
+  final Set<int> _selectedBookIds = {};
   final GlobalKey _tagButtonKey = GlobalKey();
   final TextEditingController _editTagController = TextEditingController();
 
@@ -107,6 +111,71 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
     }
 
     importBookList(fileList, context, ref);
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selecting = false;
+      _selectedBookIds.clear();
+    });
+  }
+
+  Future<List<Book>> _selectedBooks() async {
+    final all = await ref.read(bookListProvider.future);
+    return [
+      for (final group in all)
+        for (final book in group)
+          if (_selectedBookIds.contains(book.id)) book,
+    ];
+  }
+
+  Future<void> _exportSelected() async {
+    final books = await _selectedBooks();
+    if (books.isEmpty || !mounted) return;
+    try {
+      final tempDir = await getAnxTempDir();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final result = await exportBooksToZip(
+          books, p.join(tempDir.path, 'wanx-books-$stamp.zip'));
+      if (!mounted) return;
+      if (result.exported == 0) {
+        AnxToast.show('所选书籍文件都不存在，无法导出');
+        return;
+      }
+      if (result.missingTitles.isNotEmpty) {
+        AnxToast.show(
+            '${result.missingTitles.length} 本文件缺失未导出，其余 ${result.exported} 本已打包');
+      }
+      await shareFile(file: result.file, title: '导出书籍');
+      _exitSelection();
+    } catch (e) {
+      if (mounted) AnxToast.show('导出失败：$e');
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    final books = await _selectedBooks();
+    if (books.isEmpty || !mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('批量删除'),
+        content: Text('确定删除所选 ${books.length} 本书？本地文件将一并删除。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final deleted = await deleteBooksBatch(books);
+    ref.read(bookListProvider.notifier).refresh();
+    _exitSelection();
+    AnxToast.show('已删除 $deleted 本书');
   }
 
   @override
@@ -437,7 +506,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                           final topLevelKey = ValueKey<String>(
                             book.first.id.toString(),
                           );
-                          return book.length == 1
+                          final child = book.length == 1
                               ? CustomDraggable(
                                   key: topLevelKey,
                                   data: book.first,
@@ -447,6 +516,44 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                                   key: topLevelKey,
                                   books: book,
                                 );
+                          if (!_selecting) return child;
+                          final ids = book.map((b) => b.id).toSet();
+                          final selected = ids.every(_selectedBookIds.contains);
+                          return Stack(
+                            key: ValueKey<String>('select-${book.first.id}'),
+                            children: [
+                              child,
+                              Positioned.fill(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => setState(() {
+                                    if (selected) {
+                                      _selectedBookIds.removeAll(ids);
+                                    } else {
+                                      _selectedBookIds.addAll(ids);
+                                    }
+                                  }),
+                                  child: Container(
+                                    color: selected
+                                        ? Theme.of(context)
+                                            .colorScheme
+                                            .primary
+                                            .withAlpha(40)
+                                        : Colors.transparent,
+                                    alignment: Alignment.topRight,
+                                    child: Icon(
+                                      selected
+                                          ? Icons.check_circle
+                                          : Icons.circle_outlined,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          );
                         },
                       ),
                     ],
@@ -578,6 +685,13 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
             ),
           )),
       actions: [
+        IconButton(
+          icon: Icon(_selecting ? Icons.close : Icons.checklist),
+          tooltip: _selecting ? '退出多选' : '批量管理',
+          onPressed: () => _selecting
+              ? _exitSelection()
+              : setState(() => _selecting = true),
+        ),
         const SyncButton(),
         IconButton(
           icon: const Icon(Icons.add),
@@ -661,6 +775,28 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
           backgroundColor: Colors.transparent,
           appBar: appBar,
           body: body,
+          bottomNavigationBar: _selecting
+              ? SafeArea(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      Text('已选 ${_selectedBookIds.length} 本'),
+                      TextButton.icon(
+                        icon: const Icon(Icons.ios_share),
+                        label: const Text('导出'),
+                        onPressed:
+                            _selectedBookIds.isEmpty ? null : _exportSelected,
+                      ),
+                      TextButton.icon(
+                        icon: const Icon(Icons.delete_outline),
+                        label: const Text('删除'),
+                        onPressed:
+                            _selectedBookIds.isEmpty ? null : _deleteSelected,
+                      ),
+                    ],
+                  ),
+                )
+              : null,
         ));
   }
 }

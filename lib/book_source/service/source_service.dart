@@ -35,14 +35,56 @@ class SourceService {
   SourceService({SourceHttp? http, this.jsEngine = const StubJsEngine()})
       : http = http ?? SourceHttp();
 
+  /// @put/@get variables, per source (Legado book variables set by
+  /// rules like `title@put:{bid:id}` and read via `@get:{bid}`).
+  final Map<String, Map<String, String>> _putVars = {};
+
   JsContext _ctx(BookSource source,
-          {String? result, String? baseUrl, String key = '', int page = 1}) =>
+          {String? result,
+          String? baseUrl,
+          String key = '',
+          int page = 1,
+          Map<String, dynamic> extra = const {}}) =>
       JsContext(
         source: source,
         result: result,
         baseUrl: baseUrl,
-        variables: {'key': key, 'page': page},
+        variables: {'key': key, 'page': page, ...extra},
       );
+
+  /// Substitute @get:{name} with values stored by earlier @put rules.
+  String _applyGet(BookSource source, String rule) {
+    if (!rule.contains('@get:')) return rule;
+    final vars = _putVars[source.bookSourceUrl] ?? const {};
+    return rule.replaceAllMapped(
+        RegExp(r'@get:\{([A-Za-z0-9_]+)\}'), (m) => vars[m.group(1)] ?? '');
+  }
+
+  /// Strip a trailing @put:{...} from [rule], evaluate each value rule
+  /// against [node] and store it. Returns the remaining rule.
+  Future<String> _applyPut(
+      BookSource source, AnalyzeRule node, String rule) async {
+    final idx = rule.indexOf('@put:');
+    if (idx < 0) return rule;
+    final rest = rule.substring(idx + 5).trim();
+    final main = rule.substring(0, idx).trim();
+    // Pairs look like {bid:id}, {"bid":"$.id"}, {n:"[name$=x]@content"}.
+    final pairRe = RegExp(
+        r'''["']?([A-Za-z0-9_]+)["']?\s*:\s*("[^"]*"|'[^']*'|[^,}]+)''');
+    final vars = _putVars.putIfAbsent(source.bookSourceUrl, () => {});
+    for (final m in pairRe.allMatches(rest)) {
+      var valueRule = m.group(2)!.trim();
+      if (valueRule.length >= 2 &&
+          ((valueRule.startsWith('"') && valueRule.endsWith('"')) ||
+              (valueRule.startsWith("'") && valueRule.endsWith("'")))) {
+        valueRule = valueRule.substring(1, valueRule.length - 1);
+      }
+      try {
+        vars[m.group(1)!] = await getValue(source, node, valueRule);
+      } catch (_) {}
+    }
+    return main;
+  }
 
   /// Evaluate one rule against [node], handling `base@js:script`,
   /// `@js:script` (result = node content), `<js>...</js>` (optionally
@@ -53,6 +95,14 @@ class SourceService {
       BookSource source, AnalyzeRule node, String rule) async {
     rule = rule.trim();
     if (rule.isEmpty) return '';
+    // ### marks a list result (next-page URLs); the list itself is
+    // parsed by callers, here it is just stripped.
+    if (rule.endsWith('###')) rule = rule.substring(0, rule.length - 3).trim();
+    rule = _applyGet(source, rule);
+    if (rule.contains('@put:') && !ruleNeedsJs(rule)) {
+      rule = await _applyPut(source, node, rule);
+      if (rule.isEmpty) return '';
+    }
     if (!ruleNeedsJs(rule)) return node.getString(rule);
 
     for (final sep in ['||', '&&', '%%']) {
@@ -147,8 +197,15 @@ class SourceService {
   /// newline-separated entries) becomes the child node list.
   Future<List<AnalyzeRule>> _getElements(
       BookSource source, AnalyzeRule rule, String listRule) async {
-    final trimmed = listRule.trim();
+    var trimmed = listRule.trim();
     if (trimmed.isEmpty) return [];
+    if (trimmed.endsWith('###')) {
+      trimmed = trimmed.substring(0, trimmed.length - 3).trim();
+    }
+    trimmed = _applyGet(source, trimmed);
+    if (trimmed.contains('@put:') && !ruleNeedsJs(trimmed)) {
+      trimmed = await _applyPut(source, rule, trimmed);
+    }
     if (!ruleNeedsJs(trimmed)) return rule.getElements(trimmed);
     final out = await getValue(source, rule, trimmed);
     return _nodesFromJsOutput(out, rule.baseUrl);
@@ -188,29 +245,83 @@ class SourceService {
   /// (JS expressions like {{fqFilter(source.getLoginInfo())}}).
   Future<String> _fillJsTemplates(
       BookSource source, String text, String key, int page) async {
-    final matches =
-        RegExp(r'\{\{(.*?)\}\}', dotAll: true).allMatches(text).toList();
+    // Balance-scan {{...}} so nested braces in JS expressions
+    // (objects, template literals) do not end the template early.
+    final spans = <(int, int, String)>[]; // start, end, expr
+    var i = 0;
+    while (i < text.length - 1) {
+      final start = text.indexOf('{{', i);
+      if (start < 0) break;
+      var depth = 1;
+      var j = start + 2;
+      while (j < text.length - 1 && depth > 0) {
+        if (text.startsWith('{{', j)) {
+          depth++;
+          j += 2;
+        } else if (text.startsWith('}}', j)) {
+          depth--;
+          if (depth == 0) break;
+          j += 2;
+        } else {
+          j++;
+        }
+      }
+      if (depth != 0) break;
+      spans.add((start, j + 2, text.substring(start + 2, j)));
+      i = j + 2;
+    }
     var out = text;
-    for (final m in matches) {
-      final expr = m.group(1)!.trim();
+    // Replace back to front so earlier offsets stay valid.
+    for (final (start, end, rawExpr) in spans.reversed) {
+      final expr = rawExpr.trim();
       if (expr == 'key' ||
           expr == 'page' ||
           RegExp(r'^[\d\s+\-*/().page]+$').hasMatch(expr) ||
-          expr.startsWith(r'$.')) {
+          expr.startsWith(r'$.') ||
+          expr.startsWith('@')) {
         continue;
       }
-      final value = await jsEngine.eval(
-          expr, _ctx(source, key: key, page: page));
-      out = out.replaceFirst(m.group(0)!, value);
+      final value =
+          await jsEngine.eval(expr, _ctx(source, key: key, page: page));
+      out = out.replaceRange(start, end, value);
     }
     return out;
   }
 
+  /// Evaluate a script `header` (<js>...</js> / @js:...) into request
+  /// headers. Plain JSON headers are handled by BookSource.headerMap.
+  Future<void> _evalHeaderJs(BookSource source) async {
+    final header = source.header.trim();
+    String? script;
+    if (header.startsWith('<js>')) {
+      final end = header.indexOf('</js>');
+      script = end < 0 ? header.substring(4) : header.substring(4, end);
+    } else if (header.startsWith('@js:')) {
+      script = header.substring(4);
+    }
+    if (script == null || script.trim().isEmpty) return;
+    try {
+      final out = await jsEngine.eval(script, _ctx(source));
+      final decoded = jsonDecode(out);
+      if (decoded is Map) {
+        http.dynamicHeaders[source.bookSourceUrl] =
+            decoded.map((k, v) => MapEntry('$k', '$v'));
+      }
+    } catch (_) {
+      // Keep previously evaluated headers; a header script failure
+      // should not block the request itself.
+    }
+  }
+
   Future<AnalyzeRule> _fetchRule(
       BookSource source, String urlRule, String stage,
-      {String key = '', int page = 1, CancelToken? cancelToken}) async {
+      {String key = '',
+      int page = 1,
+      CancelToken? cancelToken,
+      Map<String, dynamic> extra = const {}}) async {
     try {
-      var text = urlRule.trim();
+      await _evalHeaderJs(source);
+      var text = _applyGet(source, urlRule.trim());
       if (text.contains('<js>')) {
         final tagIdx = text.indexOf('<js>');
         final tagEnd = text.indexOf('</js>', tagIdx);
@@ -230,8 +341,46 @@ class SourceService {
         analyzed = AnalyzeUrl.parse(text,
             key: key, page: page, baseUrl: source.bookSourceUrl);
       }
+      // URL option "js": evaluated with result=url; a non-empty
+      // return value replaces the URL (toast-only scripts return '').
+      final jsOption = analyzed.jsOption;
+      if (jsOption != null && jsOption.trim().isNotEmpty) {
+        try {
+          final out = await jsEngine.eval(jsOption,
+              _ctx(source, result: analyzed.url, key: key, page: page));
+          if (out.trim().isNotEmpty && out.trim() != analyzed.url) {
+            analyzed = AnalyzeUrl.parse(out.trim(),
+                key: key, page: page, baseUrl: source.bookSourceUrl);
+          }
+        } catch (_) {}
+      }
       final resp = await http.fetch(source, analyzed, cancelToken: cancelToken);
       var body = resp.bodyText;
+      // loginCheckJs runs on every response in Legado: it may open a
+      // browser for verification and return the (possibly new) body.
+      if (source.loginCheckJs.trim().isNotEmpty) {
+        try {
+          final out = await jsEngine.eval(
+              source.loginCheckJs,
+              _ctx(source,
+                  result: body,
+                  baseUrl: resp.finalUrl,
+                  key: key,
+                  page: page,
+                  extra: {...extra, 'loginCheck': true}));
+          // Only adopt the output when it plausibly is a response
+          // body; scripts ending in a headers/object expression
+          // stringify to small JSON and must not replace the page.
+          const junk = {'[object Object]', '{}', '[]', 'true', 'false', 'null', 'undefined'};
+          if (out.isNotEmpty &&
+              !junk.contains(out.trim()) &&
+              out.length >= body.length ~/ 4) {
+            body = out;
+          }
+        } catch (_) {
+          // A failing login check must not lose a good response.
+        }
+      }
       final bodyJs = analyzed.bodyJs;
       if (bodyJs != null && bodyJs.isNotEmpty) {
         body = await jsEngine.eval(
@@ -299,7 +448,7 @@ class SourceService {
     text = text.trim();
     if (text.startsWith('[')) {
       try {
-        final decoded = jsonDecode(text);
+        final decoded = _looseJsonDecode(text);
         if (decoded is List) {
           return decoded
               .whereType<Map>()
@@ -325,7 +474,7 @@ class SourceService {
     }
     if (text.startsWith('{')) {
       try {
-        final decoded = jsonDecode(text);
+        final decoded = _looseJsonDecode(text);
         if (decoded is Map) {
           return decoded.entries
               .map((e) => (
@@ -392,9 +541,72 @@ class SourceService {
             source: source, variables: {'infoMap': infoMap, 'page': 1}));
   }
 
+  /// JSON decode tolerating single-quoted strings and trailing
+  /// commas, as some sources write explore categories that way.
+  dynamic _looseJsonDecode(String text) {
+    try {
+      return jsonDecode(text);
+    } catch (_) {
+      final fixed = text
+          .replaceAllMapped(
+              RegExp(r"'([^'\\]*(?:\\.[^'\\]*)*)'"),
+              (m) => jsonEncode(m.group(1)!.replaceAll("\\'", "'")))
+          .replaceAll(RegExp(r',\s*([\]}])'), r'$1');
+      return jsonDecode(fixed);
+    }
+  }
+
+  /// Parse a next-page rule result: single URL, JSON array of URLs
+  /// (### list rules), or newline-separated URLs.
+  List<String> _nextUrls(String base, String value) {
+    final text = value.trim();
+    if (text.isEmpty) return [];
+    if (text.startsWith('[')) {
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is List) {
+          return decoded
+              .map((e) => AnalyzeUrl.resolve(base, '$e'.trim()))
+              .where((e) => e.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
+    }
+    if (text.contains('\n')) {
+      return text
+          .split('\n')
+          .map((e) => AnalyzeUrl.resolve(base, e.trim()))
+          .where((e) => e.isNotEmpty)
+          .toList();
+    }
+    return [AnalyzeUrl.resolve(base, text)];
+  }
+
   Future<SourceBookInfo> bookInfo(BookSource source, String bookUrl) async {
-    final rule = await _fetchRule(source, bookUrl, 'info');
+    var rule = await _fetchRule(source, bookUrl, 'info',
+        extra: {'bookUrl': bookUrl});
     final r = source.ruleBookInfo;
+    // ruleBookInfo.init transforms the response (or sets variables /
+    // content) before field rules run.
+    if (r.init.trim().isNotEmpty) {
+      try {
+        final script = r.init.contains('<js>')
+            ? r.init.substring(r.init.indexOf('<js>') + 4,
+                r.init.indexOf('</js>') < 0 ? null : r.init.indexOf('</js>'))
+            : r.init.replaceFirst(RegExp(r'^\s*@js:'), '');
+        final out = await jsEngine.eval(
+            script,
+            _ctx(source,
+                result: rule.content,
+                baseUrl: rule.baseUrl,
+                extra: {'bookUrl': bookUrl}));
+        if (out.isNotEmpty && out != rule.content) {
+          rule = AnalyzeRule(out, baseUrl: rule.baseUrl);
+        }
+      } catch (_) {
+        // Fall back to the raw response when init fails.
+      }
+    }
     Future<String> g(String x) =>
         x.isEmpty ? Future.value('') : getValue(source, rule, x);
     final toc = await g(r.tocUrl);
@@ -415,27 +627,52 @@ class SourceService {
   Future<List<SourceChapter>> toc(BookSource source, String tocUrl) async {
     final chapters = <SourceChapter>[];
     final seenUrls = <String>{};
-    var next = tocUrl;
+    final queue = <String>[tocUrl];
+    final r = source.ruleToc;
+    // preUpdateJs may refresh tokens / rewrite book.tocUrl.
+    if (r.preUpdateJs.trim().isNotEmpty) {
+      try {
+        await jsEngine.eval(
+            r.preUpdateJs,
+            _ctx(source,
+                baseUrl: tocUrl,
+                extra: {'bookUrl': tocUrl, 'tocUrl': tocUrl}));
+      } catch (_) {}
+    }
     var guard = 0;
-    while (next.isNotEmpty && guard++ < 50 && seenUrls.add(next)) {
-      final rule = await _fetchRule(source, next, 'toc');
-      final r = source.ruleToc;
+    while (queue.isNotEmpty && guard++ < 50) {
+      final next = queue.removeAt(0);
+      if (next.isEmpty || !seenUrls.add(next)) continue;
+      final rule = await _fetchRule(source, next, 'toc',
+          extra: {'bookUrl': tocUrl, 'tocUrl': next});
       for (final node in await _getElements(source, rule, r.chapterList)) {
         Future<String> g(String x) =>
             x.isEmpty ? Future.value('') : getValue(source, node, x);
-        final title = await g(r.chapterName);
+        var title = await g(r.chapterName);
         if (title.isEmpty) continue;
+        if (r.formatJs.trim().isNotEmpty) {
+          try {
+            final formatted = await jsEngine.eval(
+                r.formatJs,
+                _ctx(source,
+                    result: title,
+                    baseUrl: next,
+                    extra: {'title': title, 'chapterTitle': title}));
+            if (formatted.isNotEmpty) title = formatted;
+          } catch (_) {}
+        }
+        final vip = await g(r.isVip);
         chapters.add(SourceChapter(
           title: title,
           url: AnalyzeUrl.resolve(next, await g(r.chapterUrl)),
           isVolume: await g(r.isVolume) == 'true',
-          isVip: (await g(r.isVip)) == 'true' ||
-              (await g(r.isVip)) == '1',
+          isVip: vip == 'true' || vip == '1',
         ));
       }
-      next = r.nextTocUrl.isEmpty
-          ? ''
-          : AnalyzeUrl.resolve(next, await getValue(source, rule, r.nextTocUrl));
+      if (r.nextTocUrl.isNotEmpty) {
+        queue.addAll(
+            _nextUrls(next, await getValue(source, rule, r.nextTocUrl)));
+      }
     }
     return chapters;
   }
@@ -443,13 +680,30 @@ class SourceService {
   Future<String> content(BookSource source, String chapterUrl) async {
     final parts = <String>[];
     final seenUrls = <String>{};
-    var next = chapterUrl;
+    final queue = <String>[chapterUrl];
+    final r = source.ruleContent;
     var guard = 0;
-    while (next.isNotEmpty && guard++ < 20 && seenUrls.add(next)) {
-      final rule = await _fetchRule(source, next, 'content');
-      final r = source.ruleContent;
+    while (queue.isNotEmpty && guard++ < 20) {
+      final next = queue.removeAt(0);
+      if (next.isEmpty || !seenUrls.add(next)) continue;
+      final rule = await _fetchRule(source, next, 'content',
+          extra: {'chapterUrl': next});
       var text = await getValue(source, rule, r.content);
-      if (r.replaceRegex.contains('##')) {
+      if (r.replaceRegex.contains('<js>') || r.replaceRegex.contains('@js:')) {
+        // Script replaceRegex transforms the whole content.
+        try {
+          final script = r.replaceRegex.contains('<js>')
+              ? r.replaceRegex.substring(
+                  r.replaceRegex.indexOf('<js>') + 4,
+                  r.replaceRegex.indexOf('</js>') < 0
+                      ? null
+                      : r.replaceRegex.indexOf('</js>'))
+              : r.replaceRegex.replaceFirst(RegExp(r'^\s*@js:'), '');
+          final out = await jsEngine.eval(
+              script, _ctx(source, result: text, baseUrl: next));
+          if (out.isNotEmpty) text = out;
+        } catch (_) {}
+      } else if (r.replaceRegex.contains('##')) {
         final segs = r.replaceRegex.split('##');
         for (var i = 0; i + 1 < segs.length; i += 2) {
           try {
@@ -458,10 +712,10 @@ class SourceService {
         }
       }
       parts.add(_cleanContent(text, baseUrl: next));
-      next = r.nextContentUrl.isEmpty
-          ? ''
-          : AnalyzeUrl.resolve(
-              next, await getValue(source, rule, r.nextContentUrl));
+      if (r.nextContentUrl.isNotEmpty) {
+        queue.addAll(
+            _nextUrls(next, await getValue(source, rule, r.nextContentUrl)));
+      }
     }
     return parts.join('\n');
   }

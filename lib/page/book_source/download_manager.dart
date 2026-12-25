@@ -167,6 +167,7 @@ class BookDownloadManager {
       total: chapters.length,
     )..priority = priority;
     _tasks[key] = task;
+    _syncRecoverySchedule();
     _queue.add(_QueuedJob(
         task, () => _run(task, source, book, info, chapters, container),
         _jobSeq++));
@@ -376,6 +377,18 @@ class BookDownloadManager {
         DownloadTaskStatus.failed => '失败',
         DownloadTaskStatus.cancelled => '已取消',
       };
+
+  /// Keep the WorkManager recovery backstop in sync with the set of
+  /// unfinished runtime tasks.
+  void _syncRecoverySchedule() {
+    final unfinished =
+        _tasks.values.where((t) => t.running && !t.finished).toList();
+    unawaited(DownloadNotification.scheduleRecovery(
+      unfinished: unfinished.isNotEmpty,
+      title: unfinished.isEmpty ? null : '《${unfinished.first.name}》',
+      count: unfinished.length,
+    ));
+  }
 
   void _notifyTask(BookDownloadTask task, {bool paused = false}) {
     unawaited(DownloadNotification.show(
@@ -721,6 +734,12 @@ class BookDownloadManager {
         finalBookId: libraryBookId,
       );
       await DownloadNotification.remove(task.key);
+      unawaited(DownloadNotification.showComplete(
+        key: task.key,
+        title: '《${task.name}》${task.failed == 0 ? '下载完成' : '部分完成'}',
+        text: DownloadNotification.completeText(
+            total: task.total, failed: task.failed),
+      ));
       sourceToast(task.failed == 0
           ? '《${task.name}》已下载并加入书架'
           : '《${task.name}》已加入书架，${task.failed} 章下载失败');
@@ -738,10 +757,17 @@ class BookDownloadManager {
         task.status = record.status;
       }
       await DownloadNotification.remove(task.key);
+      unawaited(DownloadNotification.showComplete(
+        key: task.key,
+        title: '《${task.name}》下载失败',
+        text: DownloadNotification.completeText(
+            total: task.total, failed: task.failed, error: '$e'),
+      ));
       sourceToast('《${task.name}》下载失败：$e');
     } finally {
       task.running = false;
       task._tick(force: true);
+      _syncRecoverySchedule();
     }
   }
 

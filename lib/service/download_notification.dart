@@ -64,6 +64,41 @@ class DownloadNotification {
     } catch (_) {}
   }
 
+  /// One-shot completion/failure notification (swipeable, not the
+  /// resident progress notification).
+  static Future<void> showComplete({
+    required String key,
+    required String title,
+    required String text,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('showDownloadComplete', {
+        'key': key,
+        'title': title,
+        'text': text,
+      });
+    } catch (_) {}
+  }
+
+  /// WorkManager backstop: while unfinished downloads exist, Android
+  /// periodically checks and prompts to reopen the app so startup
+  /// recovery can resume them. Cleared when nothing is unfinished.
+  static Future<void> scheduleRecovery({
+    required bool unfinished,
+    String? title,
+    int count = 0,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('scheduleDownloadRecovery', {
+        'unfinished': unfinished,
+        'title': title,
+        'count': count,
+      });
+    } catch (_) {}
+  }
+
   static Future<void> remove(String key) async {
     if (!Platform.isAndroid) return;
     try {
@@ -81,5 +116,16 @@ class DownloadNotification {
     final percent = total == 0 ? 0 : (done * 100 ~/ total);
     final failPart = failed > 0 ? ' · $failed 章失败' : '';
     return '$statusLabel $done/$total 章（$percent%）$failPart';
+  }
+
+  /// Completion notification body; pure so it can be unit-tested.
+  static String completeText({
+    required int total,
+    required int failed,
+    String? error,
+  }) {
+    if (error != null && error.isNotEmpty) return '下载失败：$error';
+    if (failed > 0) return '已加入书架，$total 章中 $failed 章下载失败，可在下载中心重试';
+    return '已下载全部 $total 章并加入书架';
   }
 }

@@ -25,6 +25,11 @@ class SourceHttp {
   final Map<String, Future<void>> _throttleChains = {};
   final Map<String, Map<String, String>> _cookiesByHost = {};
 
+  /// Headers produced by evaluating a source's script `header`
+  /// (<js>/@js), keyed by bookSourceUrl. SourceService fills this in
+  /// before fetching; java.ajax fetches share the same instance.
+  final Map<String, Map<String, String>> dynamicHeaders = {};
+
   /// Hosts whose cookies came from an in-app WebView login; those are
   /// sent even when a source has its cookie jar toggle off.
   final Set<String> _loginHosts = {};
@@ -88,15 +93,32 @@ class SourceHttp {
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
+  /// Legado concurrentRate: "100" = one request per 100ms,
+  /// "30/5000" = 30 requests per 5000ms. Returns the minimum
+  /// start interval, never below the built-in [minInterval].
+  Duration _intervalFor(BookSource? source) {
+    final rate = source?.concurrentRate.trim() ?? '';
+    if (rate.isEmpty) return minInterval;
+    final parts = rate.split('/');
+    final n = int.tryParse(parts.first.trim());
+    if (n == null || n <= 0) return minInterval;
+    final ms = parts.length > 1
+        ? (int.tryParse(parts[1].trim()) ?? 0) ~/ n
+        : n;
+    final interval = Duration(milliseconds: ms);
+    return interval > minInterval ? interval : minInterval;
+  }
+
   /// Per-host start throttling, chained so concurrent downloads
   /// stagger request starts by [minInterval] while still overlapping.
-  Future<void> _throttle(String url) {
+  Future<void> _throttle(String url, [BookSource? source]) {
     final host = Uri.tryParse(url)?.host ?? '';
+    final interval = _intervalFor(source);
     final prev = _throttleChains[host] ?? Future<void>.value();
     final run = prev.then((_) async {
       final last = _lastByHost[host];
       if (last != null) {
-        final wait = minInterval - DateTime.now().difference(last);
+        final wait = interval - DateTime.now().difference(last);
         if (wait > Duration.zero) await Future.delayed(wait);
       }
       _lastByHost[host] = DateTime.now();
@@ -121,6 +143,7 @@ class SourceHttp {
       if (Uri.tryParse(target.url) != null)
         'Referer': '${Uri.parse(target.url).scheme}://${Uri.parse(target.url).host}/',
       ...source.headerMap,
+      ...?dynamicHeaders[source.bookSourceUrl],
       ...target.headers,
     };
     final host = Uri.tryParse(target.url)?.host ?? '';
@@ -134,7 +157,7 @@ class SourceHttp {
     Object? lastError;
     for (var attempt = 0; attempt <= retries; attempt++) {
       try {
-        await _throttle(target.url);
+        await _throttle(target.url, source);
         final useFallback = attempt >= 2;
         final resp = await (useFallback ? _getFallbackDio() : _dio)
             .request<List<int>>(

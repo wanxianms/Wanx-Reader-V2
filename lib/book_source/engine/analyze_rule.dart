@@ -1,8 +1,12 @@
 // [book-source] Legado AnalyzeRule subset.
-// Supported: JSONPath ($.a.b[*], $.a[*][*], $[0], $.a.b), default rules
-// (class/id/tag/text + index), @css:, @text/@html/@href/@src/attr suffixes,
+// Supported: JSONPath ($.a.b[*], $..key, $[-1], $[0,2], [?(@.f=='v')],
+// ["key"], hyphen keys), default rules (class/id/tag/text + index) and bare
+// CSS steps (#id, .class, [attr=v], combinators, :contains(), :eq(),
+// trailing .0/.-1 index), @css:/css:, @xpath:/xpath:, @json:/json: prefixes,
+// @text/@ownText/@textNodes/@html/@all/@href/@src/attr suffixes,
 // || (or), && (join), %% (interleave), ##regex##replace## purification,
-// @js: marker (delegated to JsEngine by callers). XPath: not yet.
+// trailing ### list marker (stripped here; list semantics live in callers),
+// @js: marker (delegated to JsEngine by callers).
 import 'dart:convert';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
@@ -67,7 +71,11 @@ class AnalyzeRule {
   /// values) yields JSON text instead of Dart's Map/List toString, so
   /// scripts can JSON.parse(result). Scalar matches are unchanged.
   String getJsResult(String rule) {
-    final r = rule.trim();
+    var r = _stripListMark(rule);
+    if (r.startsWith('@json:') || r.startsWith('json:')) {
+      r = _normalizeJsonPath(
+          r.substring(r.startsWith('@json:') ? 6 : 5).trim());
+    }
     if (isJson && (r.startsWith('\$.') || r.startsWith('\$[') || r == '\$')) {
       final values = _jsonPath(r);
       if (values.isEmpty) return '';
@@ -85,8 +93,15 @@ class AnalyzeRule {
     return list.isEmpty ? '' : list.first;
   }
 
+  /// Strip a trailing ### list marker. It only tells callers the result is
+  /// a list; it must not reach purification or selector parsing.
+  static String _stripListMark(String rule) {
+    final r = rule.trim();
+    return r.endsWith('###') ? r.substring(0, r.length - 3).trimRight() : r;
+  }
+
   List<String> getStringList(String rule) {
-    rule = rule.trim();
+    rule = _stripListMark(rule);
     if (rule.isEmpty) return [];
     if (ruleNeedsJs(rule)) {
       throw const JsNotSupported('规则含 @js，需 JS 引擎执行');
@@ -154,6 +169,14 @@ class AnalyzeRule {
             (m) => getString(m.group(1)!.trim()))
       ];
     }
+    if (rule.startsWith('@json:') || rule.startsWith('json:')) {
+      final path = _normalizeJsonPath(
+          rule.substring(rule.startsWith('@json:') ? 6 : 5).trim());
+      return _jsonPath(path).map((e) => e?.toString() ?? '').toList();
+    }
+    if (rule.startsWith('css:') || rule.startsWith('xpath:')) {
+      return _htmlRule(rule);
+    }
     if (rule.startsWith('\$.') || rule.startsWith('\$[') || rule == '\$') {
       return _jsonPath(rule).map((e) => e?.toString() ?? '').toList();
     }
@@ -168,19 +191,31 @@ class AnalyzeRule {
     return _htmlRule(rule);
   }
 
-  /// JSONPath subset: $.a.b, $.a[*].b, $.a[*][*], $.a[0], $.. not supported.
+  /// Accept a bare dot path (data.books) or bracket path ([0].name) where
+  /// a JSONPath is expected, e.g. after @json:/json: or as a bookList.
+  static String _normalizeJsonPath(String path) {
+    if (path.startsWith('\$')) return path;
+    if (path.startsWith('[')) return '\$$path';
+    return '\$.$path';
+  }
+
+  /// JSONPath subset: $.a.b, $.a[*].b, $.a[*][*], $.a[0], $.a[-1],
+  /// $.a[0,2], $.a[?(@.field=='v')], $.a[?(@.field>1)], $..key, .*,
+  /// ['key'] / ["key"], hyphenated keys ($.book-id).
   List<dynamic> _jsonPath(String path) {
     var current = <dynamic>[_jsonNode ?? _json];
-    var rest = path.substring(1); // drop $
-    final tokenRe = RegExp(r"^\.\.([A-Za-z0-9_]+)|^\.([A-Za-z0-9_]+)|^\[(\*|\d+)\]|^\['([^']+)'\]|^\.\*");
+    var rest = path.startsWith('\$') ? path.substring(1) : path;
+    final recursiveRe = RegExp(r'^\.\.([A-Za-z0-9_-]+)');
+    final wildcardRe = RegExp(r'^\.\*');
+    final keyRe = RegExp(r'^\.([A-Za-z0-9_-]+)');
+    final filterRe = RegExp(r'^\[\?\((.*?)\)\]');
+    final bracketRe = RegExp(r'^\[([^\]]+)\]');
     while (rest.isNotEmpty) {
-      final m = tokenRe.firstMatch(rest);
-      if (m == null) break;
-      rest = rest.substring(m.end);
       final next = <dynamic>[];
-      if (m.group(1) != null) {
+      Match? m;
+      if ((m = recursiveRe.firstMatch(rest)) != null) {
         // Recursive descent $..key
-        final key = m.group(1)!;
+        final key = m!.group(1)!;
         void walk(dynamic node) {
           if (node is Map) {
             if (node.containsKey(key)) next.add(node[key]);
@@ -191,34 +226,124 @@ class AnalyzeRule {
         }
 
         current.forEach(walk);
-      } else if (m.group(2) != null || m.group(4) != null) {
-        final key = (m.group(2) ?? m.group(4))!;
+      } else if ((m = wildcardRe.firstMatch(rest)) != null) {
         for (final node in current) {
-          if (node is Map && node.containsKey(key)) next.add(node[key]);
-          if (node is List) {
-            for (final e in node) {
-              if (e is Map && e.containsKey(key)) next.add(e[key]);
+          if (node is List) next.addAll(node);
+          if (node is Map) next.addAll(node.values);
+        }
+      } else if ((m = keyRe.firstMatch(rest)) != null) {
+        _jsonKeyInto(current, m!.group(1)!, next);
+      } else if ((m = filterRe.firstMatch(rest)) != null) {
+        final expr = m!.group(1)!.trim();
+        for (final node in current) {
+          // [?(...)] filters array elements; on a bare object it tests
+          // the object itself (e.g. after [*]).
+          final candidates = node is List ? node : [node];
+          for (final c in candidates) {
+            if (_jsonFilterMatches(c, expr)) next.add(c);
+          }
+        }
+      } else if ((m = bracketRe.firstMatch(rest)) != null) {
+        final inner = m!.group(1)!.trim();
+        if (inner == '*') {
+          for (final node in current) {
+            if (node is List) next.addAll(node);
+            if (node is Map) next.addAll(node.values);
+          }
+        } else {
+          // Single index/key or union: [0], [-1], [0,2], ['a'], ["a"].
+          for (final node in current) {
+            for (final part in inner.split(',')) {
+              final p = part.trim();
+              final quoted = RegExp(r"^'([^']*)'$|^\x22([^\x22]*)\x22$")
+                  .firstMatch(p);
+              if (quoted != null) {
+                _jsonKeyInto(
+                    [node], (quoted.group(1) ?? quoted.group(2))!, next);
+              } else {
+                final i = int.tryParse(p);
+                if (i != null && node is List) {
+                  final real = i < 0 ? node.length + i : i;
+                  if (real >= 0 && real < node.length) next.add(node[real]);
+                }
+              }
             }
           }
         }
       } else {
-        final idx = m.group(3);
-        for (final node in current) {
-          if (node is List) {
-            if (idx == null || idx == '*') {
-              next.addAll(node);
-            } else {
-              final i = int.parse(idx);
-              if (i < node.length) next.add(node[i]);
-            }
-          } else if (node is Map && (idx == null || idx == '*')) {
-            next.addAll(node.values);
-          }
-        }
+        break;
       }
+      rest = rest.substring(m!.end);
       current = next;
     }
     return current;
+  }
+
+  static void _jsonKeyInto(
+      List<dynamic> current, String key, List<dynamic> next) {
+    for (final node in current) {
+      if (node is Map && node.containsKey(key)) next.add(node[key]);
+      if (node is List) {
+        for (final e in node) {
+          if (e is Map && e.containsKey(key)) next.add(e[key]);
+        }
+      }
+    }
+  }
+
+  /// Basic filter form: @.field<op>'string' or @.field<op>number, with
+  /// op one of ==, !=, >, <, >=, <=. Field may be dotted (@.a.b).
+  static bool _jsonFilterMatches(dynamic node, String expr) {
+    final m = RegExp(
+            r"^@\.([A-Za-z0-9_.-]+)\s*(==|!=|>=|<=|>|<)\s*(?:'([^']*)'|\x22([^\x22]*)\x22|(-?\d+(?:\.\d+)?))$")
+        .firstMatch(expr);
+    if (m == null || node is! Map) return false;
+    dynamic value = node;
+    for (final seg in m.group(1)!.split('.')) {
+      if (value is Map && value.containsKey(seg)) {
+        value = value[seg];
+      } else {
+        return false;
+      }
+    }
+    final op = m.group(2)!;
+    final strVal = m.group(3) ?? m.group(4);
+    final numVal = m.group(5) == null ? null : num.tryParse(m.group(5)!);
+    if (numVal != null) {
+      final v = value is num ? value : num.tryParse('${value ?? ''}');
+      if (v == null) return op == '!=';
+      switch (op) {
+        case '==':
+          return v == numVal;
+        case '!=':
+          return v != numVal;
+        case '>':
+          return v > numVal;
+        case '<':
+          return v < numVal;
+        case '>=':
+          return v >= numVal;
+        case '<=':
+          return v <= numVal;
+      }
+      return false;
+    }
+    final cmp = '${value ?? ''}'.compareTo(strVal ?? '');
+    switch (op) {
+      case '==':
+        return cmp == 0;
+      case '!=':
+        return cmp != 0;
+      case '>':
+        return cmp > 0;
+      case '<':
+        return cmp < 0;
+      case '>=':
+        return cmp >= 0;
+      case '<=':
+        return cmp <= 0;
+    }
+    return false;
   }
 
   List<String> _htmlRule(String rule) {
@@ -235,8 +360,17 @@ class AnalyzeRule {
               .map((t) => t.text.trim())
               .where((t) => t.isNotEmpty)
               .join('\n');
+        case 'ownText':
+          // Only text nodes directly under the element (Jsoup ownText).
+          return el.nodes
+              .whereType<dom.Text>()
+              .map((t) => t.text.trim())
+              .where((t) => t.isNotEmpty)
+              .join(' ');
         case 'html':
           return el.innerHtml;
+        case 'all':
+          return el.outerHtml;
         case 'href':
         case 'src':
           final v = el.attributes[attr] ?? '';
@@ -251,8 +385,8 @@ class AnalyzeRule {
   (List<dom.Element>, String)? _selectElements(String rule) {
     var selector = rule;
     var attr = 'text';
-    if (selector.startsWith('@css:')) {
-      selector = selector.substring(5);
+    if (selector.startsWith('@css:') || selector.startsWith('css:')) {
+      selector = selector.substring(selector.startsWith('@css:') ? 5 : 4);
       final at = selector.lastIndexOf('@');
       if (at > 0) {
         attr = selector.substring(at + 1);
@@ -260,14 +394,11 @@ class AnalyzeRule {
       }
       final root = _element ?? _doc?.documentElement;
       if (root == null) return ([], attr);
-      try {
-        return (root.querySelectorAll(selector), attr);
-      } catch (_) {
-        return ([], attr);
-      }
+      return (_cssQuery([root], selector), attr);
     }
     if (selector.startsWith('//') ||
         selector.startsWith('@xpath:') ||
+        selector.startsWith('xpath:') ||
         selector.startsWith('.//')) {
       return _xpath(selector);
     }
@@ -288,31 +419,114 @@ class AnalyzeRule {
     return (current, attr);
   }
 
+  static bool _isIndexSeg(String seg) =>
+      RegExp(r'^-?\d+$').hasMatch(seg) ||
+      RegExp(r'^!\d+$').hasMatch(seg) ||
+      RegExp(r'^-?\d*:-?\d*$').hasMatch(seg);
+
+  static List<dom.Element> _pickIndex(List<dom.Element> found, int i) {
+    final real = i < 0 ? found.length + i : i;
+    return (real >= 0 && real < found.length) ? [found[real]] : [];
+  }
+
+  /// Pull Legado/jQuery pseudo-classes querySelectorAll cannot run
+  /// (:contains(text), :eq(n)) out of a selector.
+  /// Returns (cleanSelector, containsTexts, eqIndex).
+  static (String, List<String>, int?) _extractPseudos(String selector) {
+    final containsTexts = <String>[];
+    var sel = selector.replaceAllMapped(
+        RegExp(r":contains\(\s*(?:'([^']*)'|\x22([^\x22]*)\x22|([^)]*?))\s*\)"),
+        (m) {
+      containsTexts.add(m.group(1) ?? m.group(2) ?? m.group(3) ?? '');
+      return '';
+    });
+    int? eq;
+    sel = sel.replaceAllMapped(RegExp(r':eq\(\s*(-?\d+)\s*\)'), (m) {
+      eq = int.parse(m.group(1)!);
+      return '';
+    });
+    return (sel.trim(), containsTexts, eq);
+  }
+
+  static List<dom.Element> _applyPseudos(
+      List<dom.Element> found, List<String> containsTexts, int? eq) {
+    var result = found;
+    for (final text in containsTexts) {
+      result = result.where((e) => e.text.contains(text)).toList();
+    }
+    if (eq != null) result = _pickIndex(result, eq);
+    return result;
+  }
+
+  /// CSS query with Legado extras: trailing index (.page-link.-1,
+  /// .blue.0 — stripped before querying, applied after), :contains()
+  /// text filter and :eq(n). Invalid selectors yield no matches instead
+  /// of throwing, matching the old @css: behaviour.
+  List<dom.Element> _cssQuery(List<dom.Element> roots, String selector) {
+    var sel = selector.trim();
+    int? index;
+    final idxMatch = RegExp(r'\.(-?\d+)$').firstMatch(sel);
+    if (idxMatch != null && idxMatch.start > 0) {
+      index = int.parse(idxMatch.group(1)!);
+      sel = sel.substring(0, idxMatch.start);
+    }
+    final (clean, containsTexts, eq) = _extractPseudos(sel);
+    sel = clean;
+    if (sel.isEmpty) sel = '*';
+    if (RegExp(r'[>+~]$').hasMatch(sel)) sel = '$sel *';
+    var found = <dom.Element>[];
+    for (final root in roots) {
+      try {
+        found.addAll(root.querySelectorAll(sel));
+      } catch (_) {}
+    }
+    found = _applyPseudos(found, containsTexts, eq);
+    if (index != null) found = _pickIndex(found, index);
+    return found;
+  }
+
   List<dom.Element> _applyStep(List<dom.Element> roots, String step) {
     step = step.trim();
     if (step.startsWith('@@')) step = step.substring(2);
     if (step.isEmpty) return roots;
     final segs = step.split('.');
-    if (segs.length < 2) {
-      // Bare tag step, e.g. .book-img-text@ul@li
+    final kind = segs[0];
+    const kinds = {'class', 'id', 'tag', 'text'};
+    if (segs.length < 2 || !kinds.contains(kind)) {
+      // Bare CSS step (#id, .class, [attr=v], div.a div.b, td.L a,
+      // div > a, a:contains(x), .page-link.-1) or a bare tag step
+      // (.book-img-text@ul@li). Tag names contain none of the CSS marks.
+      final isCss = step.startsWith('#') ||
+          step.startsWith('.') ||
+          step.startsWith('[') ||
+          step.contains('#') ||
+          step.contains('[') ||
+          step.contains('>') ||
+          step.contains(' ') ||
+          step.contains(':contains(') ||
+          step.contains(':eq(') ||
+          segs.length >= 2;
+      if (isCss) return _cssQuery(roots, step);
       final found = <dom.Element>[];
       for (final root in roots) {
         found.addAll(root.getElementsByTagName(step));
       }
       return found;
     }
-    if (segs[0].isEmpty || step.startsWith('#') || step.startsWith('[')) {
-      // CSS selector step, e.g. .book-info-title / [property="og:..."]
-      final found = <dom.Element>[];
-      for (final root in roots) {
-        try {
-          found.addAll(root.querySelectorAll(step));
-        } catch (_) {}
+    // Default rule step: class.x / id.x / tag.x / text.关键词 (+ index).
+    // text keyword may itself contain dots; trailing index segments
+    // (.0 / .-1 / .!0 / .0:3) are peeled off first.
+    var name = segs[1];
+    var indexSegs = segs.skip(2).toList();
+    if (kind == 'text') {
+      final rest = segs.sublist(1);
+      var cut = rest.length;
+      while (cut > 1 && _isIndexSeg(rest[cut - 1])) {
+        cut--;
       }
-      return found;
+      name = rest.sublist(0, cut).join('.');
+      indexSegs = rest.sublist(cut);
     }
-    final kind = segs[0];
-    final name = segs[1];
     var found = <dom.Element>[];
     for (final root in roots) {
       switch (kind) {
@@ -322,17 +536,20 @@ class AnalyzeRule {
           final el = root.querySelector('#$name');
           if (el != null) found.add(el);
         case 'tag':
-          found.addAll(root.getElementsByTagName(name));
+          {
+            // tag.a:contains(x) / tag.a:eq(0) style pseudo-classes.
+            final (tagName, containsTexts, eq) = _extractPseudos(name);
+            found.addAll(_applyPseudos(
+                root.getElementsByTagName(tagName), containsTexts, eq));
+          }
         case 'text':
           found.addAll(root
               .querySelectorAll('*')
               .where((e) => e.text.contains(name)));
-        default:
-          found.addAll(root.querySelectorAll(step));
       }
     }
     // Index selectors: .0 / .-1 / .0:3 / .!0
-    for (final idx in segs.skip(2)) {
+    for (final idx in indexSegs) {
       if (idx.startsWith('!')) {
         final drop = int.tryParse(idx.substring(1));
         if (drop != null && drop >= 0 && drop < found.length) {
@@ -362,6 +579,7 @@ class AnalyzeRule {
   (List<dom.Element>, String)? _xpath(String rule) {
     var expr = rule.trim();
     if (expr.startsWith('@xpath:')) expr = expr.substring(7).trim();
+    if (expr.startsWith('xpath:')) expr = expr.substring(6).trim();
     var attr = 'text';
     final attrMatch = RegExp(r'/@([A-Za-z_][\w-]*)$').firstMatch(expr);
     if (attrMatch != null) {
@@ -434,12 +652,12 @@ class AnalyzeRule {
 
   /// List mode: bookList / chapterList -> sub-contexts for child rules.
   List<AnalyzeRule> getElements(String rule) {
-    rule = rule.trim();
+    rule = _stripListMark(rule);
     if (rule.isEmpty) return [];
     if (ruleNeedsJs(rule)) {
       throw const JsNotSupported('规则含 @js，需 JS 引擎执行');
     }
-    final main = rule.split('##').first;
+    final main = rule.split('##').first.trim();
     if (main.contains('||')) {
       for (final part in main.split('||')) {
         final r = getElements(part.trim());
@@ -447,8 +665,28 @@ class AnalyzeRule {
       }
       return [];
     }
-    if (main.startsWith('\$.') || main.startsWith('\$[')) {
-      return _jsonPath(main)
+    String? jsonPath;
+    if (main.startsWith('@json:') || main.startsWith('json:')) {
+      jsonPath = _normalizeJsonPath(
+          main.substring(main.startsWith('@json:') ? 6 : 5).trim());
+    } else if (main.startsWith('\$.') ||
+        main.startsWith('\$[') ||
+        main == '\$') {
+      jsonPath = main;
+    } else if (isJson &&
+        RegExp(r'^[A-Za-z_][A-Za-z0-9_-]*'
+                r'(\.[A-Za-z_][A-Za-z0-9_-]*|\[-?\d+\]|\[\*\])*$')
+            .hasMatch(main)) {
+      // Bare dot path on JSON content, e.g. bookList: data.books
+      jsonPath = _normalizeJsonPath(main);
+    }
+    if (jsonPath != null) {
+      var nodes = _jsonPath(jsonPath);
+      // $.data.list matching one array means that array's elements.
+      if (nodes.length == 1 && nodes.first is List) {
+        nodes = List<dynamic>.from(nodes.first as List);
+      }
+      return nodes
           .map((node) => AnalyzeRule._node(
               content: content, baseUrl: baseUrl, json: _json, jsonNode: node))
           .toList();

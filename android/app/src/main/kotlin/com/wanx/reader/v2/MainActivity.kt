@@ -101,6 +101,26 @@ class MainActivity : AudioServiceActivity() {
                     startDownloadService(intent)
                     result.success(null)
                 }
+                "showDownloadComplete" -> {
+                    val args = call.arguments as? Map<*, *>
+                    DownloadForegroundService.showComplete(
+                        this,
+                        args?.get("key") as? String ?: "",
+                        args?.get("title") as? String ?: "下载完成",
+                        args?.get("text") as? String ?: "",
+                    )
+                    result.success(null)
+                }
+                "scheduleDownloadRecovery" -> {
+                    val args = call.arguments as? Map<*, *>
+                    DownloadRecoveryWorker.schedule(
+                        this,
+                        args?.get("unfinished") as? Boolean ?: false,
+                        args?.get("title") as? String,
+                        (args?.get("count") as? Number)?.toInt() ?: 0,
+                    )
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }

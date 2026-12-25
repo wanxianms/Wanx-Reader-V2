@@ -37,7 +37,7 @@ class OpenAiTtsProvider extends TtsServiceProvider {
         label: L10n.of(context).translateTip,
         type: ConfigItemType.tip,
         defaultValue: L10n.of(context).settingsNarrateOpenAiHelpText,
-        link: 'https://github.com/wanxianms/Wanx-Reader/tts/openai',
+        link: 'https://github.com/wanxianms/Wanx-Reader-V2/tts/openai',
       ),
       ConfigItem(
         key: 'url',

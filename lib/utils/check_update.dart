@@ -96,7 +96,7 @@ Future<void> checkUpdate(bool manualCheck) async {
               onPressed: () {
                 launchUrl(
                     Uri.parse(
-                        'https://github.com/wanxianms/Wanx-Reader-V2/releases/latest'),
+                        'https://github.com/wanxianms/Wanx-Reader-V2-V2/releases/latest'),
                     mode: LaunchMode.externalApplication);
               },
               child: Text(L10n.of(context).updateViaGithub),
