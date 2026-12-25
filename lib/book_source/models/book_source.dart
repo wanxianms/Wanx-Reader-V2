@@ -128,50 +128,55 @@ class SearchRule {
 
 class BookInfoRule {
   String name, author, intro, kind, lastChapter, coverUrl, tocUrl, wordCount;
-  String init, canReName, downloadUrls;
+  String init, canReName, downloadUrls, relatedBooks;
   BookInfoRule.fromJson(Map<String, dynamic> j)
       : name = _s(j['name']), author = _s(j['author']), intro = _s(j['intro']),
         kind = _s(j['kind']), lastChapter = _s(j['lastChapter']),
         coverUrl = _s(j['coverUrl']), tocUrl = _s(j['tocUrl']),
         wordCount = _s(j['wordCount']), init = _s(j['init']),
-        canReName = _s(j['canReName']), downloadUrls = _s(j['downloadUrls']);
+        canReName = _s(j['canReName']), downloadUrls = _s(j['downloadUrls']),
+        relatedBooks = _s(j['relatedBooks']);
   Map<String, dynamic> toJson() => {
         'name': name, 'author': author, 'intro': intro, 'kind': kind,
         'lastChapter': lastChapter, 'coverUrl': coverUrl, 'tocUrl': tocUrl,
         'wordCount': wordCount, 'init': init, 'canReName': canReName,
-        'downloadUrls': downloadUrls,
+        'downloadUrls': downloadUrls, 'relatedBooks': relatedBooks,
       };
 }
 
 class TocRule {
   String chapterList, chapterName, chapterUrl, isVolume, isVip, updateTime,
       nextTocUrl;
-  String isPay, preUpdateJs, formatJs;
+  String isPay, preUpdateJs, formatJs, chapterInfo;
   TocRule.fromJson(Map<String, dynamic> j)
       : chapterList = _s(j['chapterList']),
         chapterName = _s(j['chapterName']), chapterUrl = _s(j['chapterUrl']),
         isVolume = _s(j['isVolume']), isVip = _s(j['isVip']),
         updateTime = _s(j['updateTime']), nextTocUrl = _s(j['nextTocUrl']),
         isPay = _s(j['isPay']), preUpdateJs = _s(j['preUpdateJs']),
-        formatJs = _s(j['formatJs']);
+        formatJs = _s(j['formatJs']),
+        chapterInfo = _s(j['chapterInfo'] ?? j['updateTime']);
   Map<String, dynamic> toJson() => {
         'chapterList': chapterList, 'chapterName': chapterName,
         'chapterUrl': chapterUrl, 'isVolume': isVolume, 'isVip': isVip,
         'updateTime': updateTime, 'nextTocUrl': nextTocUrl, 'isPay': isPay,
         'preUpdateJs': preUpdateJs, 'formatJs': formatJs,
+        'chapterInfo': chapterInfo,
       };
 }
 
 class ContentRule {
   String content, nextContentUrl, title, replaceRegex;
   String subContent, webJs, imageStyle, imageDecode, payAction, callBackJs;
+  String sourceRegex;
   ContentRule.fromJson(Map<String, dynamic> j)
       : content = _s(j['content']),
         nextContentUrl = _s(j['nextContentUrl']), title = _s(j['title']),
         replaceRegex = _s(j['replaceRegex']),
         subContent = _s(j['subContent']), webJs = _s(j['webJs']),
         imageStyle = _s(j['imageStyle']), imageDecode = _s(j['imageDecode']),
-        payAction = _s(j['payAction']), callBackJs = _s(j['callBackJs']);
+        payAction = _s(j['payAction']), callBackJs = _s(j['callBackJs']),
+        sourceRegex = _s(j['sourceRegex']);
   Map<String, dynamic> toJson() => {
         'content': content, 'nextContentUrl': nextContentUrl, 'title': title,
         'replaceRegex': replaceRegex, 'subContent': subContent,
@@ -187,7 +192,8 @@ class BookSource {
   bool enabled, enabledExplore, enabledCookieJar, customButton;
   String searchUrl, exploreUrl, header, loginUrl, loginUi, loginCheckJs,
       jsLib, eventListener;
-  String concurrentRate, bookUrlPattern, variableComment;
+  String concurrentRate, bookUrlPattern, variableComment, coverDecodeJs;
+  String exploreScreen;
   int lastUpdateTime, respondTime, weight, customOrder;
   SearchRule ruleSearch, ruleExplore;
   BookInfoRule ruleBookInfo;
@@ -213,6 +219,8 @@ class BookSource {
         concurrentRate = _s(j['concurrentRate']),
         bookUrlPattern = _s(j['bookUrlPattern']),
         variableComment = _s(j['variableComment']),
+        coverDecodeJs = _s(j['coverDecodeJs']),
+        exploreScreen = _s(j['exploreScreen']),
         lastUpdateTime = _i(j['lastUpdateTime']),
         respondTime = _i(j['respondTime']), weight = _i(j['weight']),
         customOrder = _i(j['customOrder']),
@@ -273,12 +281,16 @@ class BookSource {
         'bookSourceComment': bookSourceComment,
         'bookSourceType': bookSourceType, 'enabled': enabled,
         'enabledExplore': enabledExplore,
-        'enabledCookieJar': enabledCookieJar, 'searchUrl': searchUrl,
+        'enabledCookieJar': enabledCookieJar, 'customButton': customButton,
+        'searchUrl': searchUrl,
         'exploreUrl': exploreUrl, 'header': header, 'loginUrl': loginUrl,
-        'loginUi': loginUi, 'jsLib': jsLib,
+        'loginUi': loginUi, 'loginCheckJs': loginCheckJs, 'jsLib': jsLib,
+        'eventListener': eventListener, 'coverDecodeJs': coverDecodeJs,
+        'exploreScreen': exploreScreen,
         'concurrentRate': concurrentRate, 'bookUrlPattern': bookUrlPattern,
         'variableComment': variableComment,
-        'lastUpdateTime': lastUpdateTime, 'weight': weight,
+        'lastUpdateTime': lastUpdateTime, 'respondTime': respondTime,
+        'weight': weight,
         'customOrder': customOrder, 'ruleSearch': ruleSearch.toJson(),
         'ruleExplore': ruleExplore.toJson(),
         'ruleBookInfo': ruleBookInfo.toJson(), 'ruleToc': ruleToc.toJson(),

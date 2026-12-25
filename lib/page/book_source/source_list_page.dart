@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:anx_reader/book_source/book_source.dart';
 import 'package:anx_reader/book_source/engine/webview_js_engine.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
+import 'package:anx_reader/page/book_source/source_edit_page.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,6 +36,14 @@ class _SourceListPageState extends State<SourceListPage> {
       _sources = list;
       _loading = false;
     });
+  }
+
+  Future<void> _editSource([BookSource? source]) async {
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => SourceEditPage(source: source)),
+    );
+    if (saved == true) await _reload();
   }
 
   Future<void> _importText(String text) async {
@@ -304,6 +313,7 @@ class _SourceListPageState extends State<SourceListPage> {
                 itemBuilder: (context, i) {
                   final s = _sources[i];
                   return ListTile(
+                    onTap: () => _editSource(s),
                     leading: const Icon(Icons.rss_feed),
                     title: Text(s.bookSourceName),
                     subtitle: Text(
@@ -330,6 +340,11 @@ class _SourceListPageState extends State<SourceListPage> {
                             tooltip: '筛选设置',
                             onPressed: () => _editLoginUi(s),
                           ),
+                        IconButton(
+                          icon: const Icon(Icons.edit_outlined),
+                          tooltip: '编辑',
+                          onPressed: () => _editSource(s),
+                        ),
                         Switch(
                           value: s.enabled,
                           onChanged: (v) async {
@@ -380,6 +395,14 @@ class _SourceListPageState extends State<SourceListPage> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: OutlinedButton.icon(
+                    onPressed: () => _editSource(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('新建书源'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
                     onPressed: _checkSources,
                     icon: const Icon(Icons.fact_check_outlined),
                     label: const Text('校验书源'),
@@ -396,6 +419,10 @@ class _SourceListPageState extends State<SourceListPage> {
       appBar: AppBar(
         title: const Text('书源管理'),
         actions: [
+          IconButton(
+              icon: const Icon(Icons.add),
+              tooltip: '新建书源',
+              onPressed: () => _editSource()),
           IconButton(
               icon: const Icon(Icons.fact_check_outlined),
               tooltip: '校验书源',

@@ -2638,18 +2638,24 @@ class WebViewJsEngine implements JsEngine {
         //    parenthesised as an expression.
         // 2. Top-level `return`: retry function-wrapped.
         var __done = false;
-        try {
-          __out = __run.call(__scope, '(' + __script + ')');
-          __done = true;
-        } catch (e2) {
-          if (!(e2 instanceof SyntaxError)) throw e2;
+        var __trimmed = __script.trim().replace(/;+\s*$/, '');
+        var __attempts = [
+          '(' + __script + ')',
+          '(' + __trimmed + ')',
+          '(function(){ return (' + __trimmed + '); })()',
+          '(function(){' + __script + '\n})()'
+        ];
+        var __lastSyntax = e;
+        for (var __ai = 0; __ai < __attempts.length && !__done; __ai++) {
+          try {
+            __out = __run.call(__scope, __attempts[__ai]);
+            __done = true;
+          } catch (e2) {
+            if (!(e2 instanceof SyntaxError)) throw e2;
+            __lastSyntax = e2;
+          }
         }
-        if (!__done) {
-          var __runFn = function(s){
-            with (__scope) { return eval('(function(){' + s + '})'); }
-          };
-          __out = __runFn.call(__scope, __script).call(__scope);
-        }
+        if (!__done) throw __lastSyntax;
       }
     }
     var __value;
