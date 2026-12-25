@@ -24,6 +24,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -35,7 +36,101 @@ import 'js_engine.dart';
 
 class WebViewJsEngine implements JsEngine {
   WebViewJsEngine({this.onToast, this.onStartBrowser, this.onAction, SourceHttp? http})
-      : http = http ?? SourceHttp();
+      : http = http ?? SourceHttp() {
+    _rhinoChannel.setMethodCallHandler((call) async {
+      if (call.method == 'toast') onToast?.call('${call.arguments}');
+      return null;
+    });
+  }
+
+  /// Native Rhino engine (Android): synchronous eval in a fresh
+  /// scope per pass, Legado/MD3-style. The same wrapped script and
+  /// JSON store/ajax-marker protocol run on both engines; WebView
+  /// below is the fallback for syntax Rhino cannot parse and for
+  /// platforms without the channel.
+  static const MethodChannel _rhinoChannel =
+      MethodChannel('com.wanx.reader.v2/rhino_js');
+  bool _rhinoUnavailable = false;
+
+  /// Resolved jsLib per source URL (JSON name->URL mappings are
+  /// downloaded once and concatenated, Legado style).
+  final Map<String, String> _libCache = {};
+
+  Future<String> _resolveJsLib(JsContext context) async {
+    final raw = context.source.jsLib;
+    final cached = _libCache[context.source.bookSourceUrl];
+    if (cached != null) return cached;
+    var lib = raw;
+    final trimmed = raw.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map &&
+            decoded.values.every((v) => '$v'.startsWith('http'))) {
+          final parts = <String>[];
+          for (final url in decoded.values) {
+            final resp = await http.fetch(
+              context.source,
+              AnalyzeUrl.parse('$url',
+                  baseUrl: context.source.bookSourceUrl),
+            );
+            parts.add(resp.bodyText);
+          }
+          lib = parts.join('\n');
+        }
+      } catch (_) {
+        lib = raw;
+      }
+    }
+    return _libCache[context.source.bookSourceUrl] = lib;
+  }
+
+  /// Returns the wrapped script's JSON result, or null when Rhino
+  /// could not run it and the caller should fall back to WebView.
+  Future<String?> _tryRhino(String wrapped,
+      {String jsLib = '', Map<String, String> ajaxHeaders = const {}}) async {
+    if (_rhinoUnavailable) return null;
+    try {
+      final text = await _rhinoChannel
+          .invokeMethod<String>('eval', {
+            'script': wrapped,
+            'jsLib': jsLib,
+            'ajaxHeaders': ajaxHeaders,
+            'timeoutMs': 20000,
+          })
+          .timeout(const Duration(seconds: 25));
+      if (text == null) return null;
+      // A wrapper-caught error that smells like a missing browser
+      // API may succeed in WebView: fall back instead of surfacing
+      // it. Genuine script errors and ajax/browser/action markers
+      // are returned as-is. (Store writes of the discarded pass
+      // are not applied; a toast may repeat on the retry.)
+      try {
+        final decoded = jsonDecode(text);
+        if (decoded is Map &&
+            decoded['ok'] != true &&
+            decoded['ajax'] == null &&
+            decoded['browser'] == null &&
+            decoded['action'] == null) {
+          final error = '${decoded['error'] ?? ''}';
+          if (error.contains('is not defined') ||
+              error.contains('is not a function') ||
+              error.contains('Cannot read') ||
+              error.contains('ReferenceError') ||
+              error.contains('TypeError')) {
+            return null;
+          }
+        }
+      } catch (_) {}
+      return text;
+    } on MissingPluginException {
+      _rhinoUnavailable = true;
+      return null;
+    } catch (_) {
+      // Rhino parse/runtime failure (or deadline): WebView retry.
+      return null;
+    }
+  }
 
   final void Function(String message)? onToast;
   /// Opens the in-app browser; returns the final page HTML (or null
@@ -57,7 +152,7 @@ class WebViewJsEngine implements JsEngine {
   /// Cap on live headless WebViews: enough for search/explore hopping
   /// between a few sources without recreating realms, bounded so
   /// memory stays flat when many sources are tried in a row.
-  static const int _maxRealms = 4;
+  static const int _maxRealms = 6;
 
   Future<void> _queue = Future.value();
 
@@ -100,7 +195,15 @@ class WebViewJsEngine implements JsEngine {
 
   /// Return the realm for [sourceUrl], creating it (and evicting the
   /// least recently used idle realm past the cap) when needed.
-  Future<_JsRealm> _realmFor(String sourceUrl) async {
+  /// Start (or touch) a source's realm ahead of its first eval so
+  /// batch checking does not pay WebView startup + readiness probe
+  /// inside the check timeout. Fire-and-forget; failures surface
+  /// again on the real eval.
+  void prewarm(String sourceUrl) {
+    unawaited(_realmFor(sourceUrl).then((_) {}, onError: (_) {}));
+  }
+
+  Future<_JsRealm> _realmFor(String sourceUrl, {Duration? budget}) async {
     var realm = _realms.remove(sourceUrl);
     if (realm == null) {
       while (_realms.length >= _maxRealms) {
@@ -111,11 +214,11 @@ class WebViewJsEngine implements JsEngine {
     }
     // Re-insert at the end: map order doubles as LRU order.
     _realms[sourceUrl] = realm;
-    await _ensureStarted(realm);
+    await _ensureStarted(realm, budget: budget);
     return realm;
   }
 
-  Future<void> _ensureStarted(_JsRealm realm) {
+  Future<void> _ensureStarted(_JsRealm realm, {Duration? budget}) {
     if (realm.controller != null) return Future.value();
     return realm.starting ??= () async {
       final ready = Completer<void>();
@@ -152,23 +255,36 @@ class WebViewJsEngine implements JsEngine {
         },
       );
       await realm.webView!.run();
-      await ready.future.timeout(const Duration(seconds: 15),
-          onTimeout: () {});
+      // Bounded startup: load-stop wait and readiness probe share
+      // the caller's budget (probe at most 1.5s, 100ms interval,
+      // each probe capped at 300ms) so a fresh realm can never
+      // eat the whole check timeout before the script even runs.
+      final startDeadline = DateTime.now().add(budget ?? const Duration(seconds: 6));
+      var remain = startDeadline.difference(DateTime.now());
+      if (remain > const Duration(seconds: 4)) {
+        remain = const Duration(seconds: 4);
+      }
+      if (remain.isNegative) remain = Duration.zero;
+      await ready.future.timeout(remain, onTimeout: () {});
       // onLoadStop can fire before the JS context actually answers
       // evaluateJavascript (fresh headless realm): the first eval
       // then returns null even though the wrapper is fine. Probe
-      // until the context responds so the first real eval of a new
-      // realm does not fail as "no return value".
+      // briefly until the context responds.
       final controller = realm.controller;
       if (controller != null) {
-        for (var i = 0; i < 50; i++) {
+        var probeDeadline =
+            DateTime.now().add(const Duration(milliseconds: 1500));
+        if (probeDeadline.isAfter(startDeadline)) {
+          probeDeadline = startDeadline;
+        }
+        while (DateTime.now().isBefore(probeDeadline)) {
           try {
             final probe = await controller
                 .evaluateJavascript(source: '1')
-                .timeout(const Duration(seconds: 2));
+                .timeout(const Duration(milliseconds: 300));
             if (probe != null && '$probe' != 'null') break;
           } catch (_) {}
-          await Future<void>.delayed(const Duration(milliseconds: 200));
+          await Future<void>.delayed(const Duration(milliseconds: 100));
         }
       }
       if (realm.controller == null) {
@@ -229,7 +345,13 @@ class WebViewJsEngine implements JsEngine {
 
   Future<String> _evalNow(String rawScript, JsContext context) async {
     final script = stripScriptWrapper(rawScript);
-    var realm = await _realmFor(context.source.bookSourceUrl);
+    // Per-pass budget: realm startup, readiness probe and all
+    // null-return retries of one pass share 8 seconds, so a check
+    // (30-45s) is never consumed by retry machinery alone and the
+    // serial queue cannot cascade timeouts into later sources.
+    var passDeadline = DateTime.now().add(const Duration(seconds: 8));
+    var realm = await _realmFor(context.source.bookSourceUrl,
+        budget: passDeadline.difference(DateTime.now()));
     var controller = realm.controller;
     if (controller == null) {
       throw const JsNotSupported('WebView JS 引擎启动失败');
@@ -274,30 +396,74 @@ class WebViewJsEngine implements JsEngine {
       // A null return means the wrapper never produced its JSON:
       // either the fresh realm was not answering yet, or the raw
       // jsLib interpolated into the wrapper broke parsing of the
-      // whole script (outer try never runs). Retry once as-is
-      // (readiness race), then once with jsLib handed over as an
-      // eval string so its syntax errors are caught and reported
-      // instead of blanking the eval. Only reset the realm after
-      // all attempts fail: resetting on first null makes the next
-      // source start from another fresh realm and hit the same race.
+      // whole script (outer try never runs). Retry inside the
+      // 8-second pass budget, switching channel immediately:
+      //   0: evaluateJavascript as-is
+      //   1: callAsyncJavaScript, jsLib via eval string (its
+      //      syntax errors are caught and reported, not blanked)
+      //   2: rebuild this source's realm, evaluateJavascript
+      //   3: callAsyncJavaScript again
+      // No sleeps between attempts; each attempt is capped by the
+      // remaining budget. Only reset the realm after all attempts
+      // fail: resetting on first null makes the next source start
+      // from another fresh realm and hit the same race.
+      if (pass > 0) {
+        passDeadline = DateTime.now().add(const Duration(seconds: 8));
+      }
       Object? raw;
-      var nullAttempts = 0;
-      var probeResult = '';
-      while (true) {
+      var attempts = 0;
+      final resolvedLib = await _resolveJsLib(context);
+      final ajaxHeaders = <String, String>{};
+      final cookieHeader = http.cookieString(context.source.bookSourceUrl,
+          sourceUrl: context.source.bookSourceUrl);
+      if (cookieHeader.isNotEmpty) ajaxHeaders['Cookie'] = cookieHeader;
+      try {
+        final headerJson = jsonDecode(context.source.header);
+        if (headerJson is Map) {
+          headerJson.forEach((k, v) => ajaxHeaders['$k'] = '$v');
+        }
+      } catch (_) {}
+      raw = await _tryRhino(
+          _wrap(script, context,
+              loginInfo: loginInfo,
+              store: store,
+              ajaxCache: ajaxCache,
+              browserResults: browserResults,
+              jsLibOverride: resolvedLib,
+              libExternal: true),
+          jsLib: resolvedLib,
+          ajaxHeaders: ajaxHeaders);
+      while (raw == null || '$raw' == 'null') {
+        final remaining = passDeadline.difference(DateTime.now());
+        if (remaining <= Duration.zero || attempts > 3) {
+          _resetRealm(sourceUrl);
+          await _saveStore(sourceUrl, store, storeBefore);
+          throw JsNotSupported(
+              'JS 执行无返回值（8秒预算内重试$attempts次仍无响应，'
+              '脚本${script.length}字，公共库${context.source.jsLib.length}字）');
+        }
+        if (attempts == 2) {
+          _resetRealm(sourceUrl);
+          realm = await _realmFor(sourceUrl,
+              budget: passDeadline.difference(DateTime.now()));
+          controller = realm.controller;
+          if (controller == null) {
+            throw const JsNotSupported('WebView JS 引擎启动失败（重建后）');
+          }
+        }
         final wrapped = _wrap(script, context,
             loginInfo: loginInfo,
             store: store,
             ajaxCache: ajaxCache,
             browserResults: browserResults,
-            libViaEval: nullAttempts >= 2);
+            libViaEval: attempts >= 1);
+        final attemptTimeout =
+            passDeadline.difference(DateTime.now());
         try {
-          if (nullAttempts == 3 || nullAttempts >= 5) {
-            // Alternate channel: evaluateJavascript returning null
-            // for a fresh realm does not mean the script failed;
-            // callAsyncJavaScript reports value/error separately.
+          if (attempts.isOdd) {
             final r = await controller!
                 .callAsyncJavaScript(functionBody: 'return ($wrapped);')
-                .timeout(const Duration(seconds: 30));
+                .timeout(attemptTimeout);
             if (r?.error != null && '${r!.error}'.isNotEmpty) {
               throw JsNotSupported('JS 执行失败: ${r.error}');
             }
@@ -305,55 +471,25 @@ class WebViewJsEngine implements JsEngine {
           } else {
             raw = await controller!
                 .evaluateJavascript(source: wrapped)
-                .timeout(const Duration(seconds: 30));
+                .timeout(attemptTimeout);
           }
         } on JsNotSupported {
           rethrow;
         } on TimeoutException {
-        // The JS thread is still busy (infinite/long loop): dispose
-        // this source's realm so its next eval starts clean instead
-        // of queueing behind the wedged script.
-        _resetRealm(sourceUrl);
-        await _saveStore(sourceUrl, store, storeBefore);
-        throw const JsNotSupported('JS 执行超时，引擎已重置，请重试');
-      } catch (e) {
-        // Platform/channel failure: the realm may be wedged; reset
-        // it so later evals of this source self-heal.
-        _resetRealm(sourceUrl);
-        await _saveStore(sourceUrl, store, storeBefore);
-          throw JsNotSupported('JS 执行失败，引擎已重置，请重试: $e');
-        }
-        if (raw != null && '$raw' != 'null') break;
-        nullAttempts++;
-        if (nullAttempts > 5) {
+          // Budget exhausted with the JS thread still busy
+          // (infinite/long loop): dispose this source's realm so
+          // its next eval starts clean instead of queueing behind
+          // the wedged script.
           _resetRealm(sourceUrl);
           await _saveStore(sourceUrl, store, storeBefore);
-          throw JsNotSupported(
-              'JS 执行无返回值（重试6次仍无响应，探针=$probeResult，'
-              '脚本${script.length}字，公共库${context.source.jsLib.length}字）');
-        }
-        if (nullAttempts == 4) {
-          // Fresh-realm churn (batch checking creates/disposes many
-          // headless WebViews): rebuild this source's realm once
-          // and retry instead of giving up on a dead context.
+          throw const JsNotSupported('JS 执行超时（8秒预算），引擎已重置，请重试');
+        } catch (e) {
           _resetRealm(sourceUrl);
-          realm = await _realmFor(sourceUrl);
-          controller = realm.controller;
-          if (controller == null) {
-            throw const JsNotSupported('WebView JS 引擎启动失败（重建后）');
-          }
-        } else {
-          try {
-            final probe = await controller!
-                .evaluateJavascript(source: '1+1')
-                .timeout(const Duration(seconds: 2));
-            probeResult = '$probe';
-          } catch (e) {
-            probeResult = 'probeError:$e';
-          }
+          await _saveStore(sourceUrl, store, storeBefore);
+          throw JsNotSupported('JS 执行失败，引擎已重置，请重试: $e');
         }
-        await Future<void>.delayed(
-            Duration(milliseconds: 400 * nullAttempts));
+        attempts++;
+        if (raw != null && '$raw' != 'null') break;
       }
       var text = raw.toString();
       // Android may return the JS string JSON-quoted.
@@ -543,7 +679,10 @@ class WebViewJsEngine implements JsEngine {
     required Map<String, String> ajaxCache,
     required Map<String, String> browserResults,
     bool libViaEval = false,
+    String? jsLibOverride,
+    bool libExternal = false,
   }) {
+    final effectiveLib = jsLibOverride ?? context.source.jsLib;
     final loginJson = jsonEncode(loginInfo);
     // Names declared by jsLib (top-level function/var/let/const) so the
     // wrapper can bind them onto the scope object: jsLib functions call
@@ -567,7 +706,7 @@ class WebViewJsEngine implements JsEngine {
     };
     List<String> declaredNames(RegExp re) {
       final out = <String>[];
-      for (final m in re.allMatches(context.source.jsLib)) {
+      for (final m in re.allMatches(effectiveLib)) {
         final name = m.group(1)!;
         if (!reserved.contains(name) &&
             !name.startsWith('__') &&
@@ -713,6 +852,7 @@ class WebViewJsEngine implements JsEngine {
   var result = ${jsonEncode(context.result ?? '')};
   var baseUrl = ${jsonEncode(context.baseUrl ?? context.source.bookSourceUrl)};
   var src = baseUrl;
+  var nextChapterUrl = ${jsonEncode(context.variables['nextChapterUrl'] ?? '')};
   var key = ${jsonEncode(context.variables['key'] ?? '')};
   var page = ${context.variables['page'] ?? 1};
   var __loginInfo = ${jsonEncode(loginJson)};
@@ -729,6 +869,16 @@ class WebViewJsEngine implements JsEngine {
   function __ajaxBody(url, options){
     var k = __ajaxKey(url, options);
     if (Object.prototype.hasOwnProperty.call(__ajaxCache, k)) return __ajaxCache[k];
+    // Rhino: blocking synchronous fetch (Legado java.ajax). Any
+    // failure falls through to the two-pass marker so Dart's HTTP
+    // layer (headers/cookies/charset handling) gets its chance.
+    if (typeof __wanxAjaxSync === 'function') {
+      try {
+        var body = __wanxAjaxSync(String(url), JSON.stringify(options == null ? null : options));
+        __ajaxCache[k] = body;
+        return body;
+      } catch (e) {}
+    }
     throw {__wanxAjax: [{key: k, url: String(url), options: options == null ? null : options}]};
   }
   function __response(body, url){
@@ -783,6 +933,18 @@ class WebViewJsEngine implements JsEngine {
     },
     connect: function(url, options){
       if (typeof options === 'string') { try { options = JSON.parse(options); } catch (e) {} }
+      if (typeof __wanxAjaxFullSync === 'function') {
+        try {
+          var full = JSON.parse(__wanxAjaxFullSync(String(url), JSON.stringify(options == null ? null : options)));
+          return {
+            body: function(){ return full.body; },
+            code: function(){ return full.code; },
+            headers: function(){ return full.headers || {}; },
+            url: function(){ return full.url || String(url); },
+            toString: function(){ return full.body; }
+          };
+        } catch (e) {}
+      }
       return __response(__ajaxBody(url, options), url);
     },
     get: function(k){ return __get('java', k); },
@@ -847,6 +1009,18 @@ class WebViewJsEngine implements JsEngine {
     get: function(k){ return __get('chapter', k); },
     put: function(k, v){ return __put('chapter', k, v); }
   });
+  // Legado: java is the source object; source and java are the
+  // same object. Source methods win for variable access so
+  // getVariable/putVariable keep source-namespace semantics.
+  try {
+    ['getLoginInfo', 'getLoginInfoMap', 'getVariable', 'putVariable',
+     'get', 'put', 'getKey', 'getTag'].forEach(function(k){
+      if (source[k] !== undefined) java[k] = source[k];
+    });
+    java.bookSourceUrl = source.bookSourceUrl;
+    java.bookSourceName = source.bookSourceName;
+    source = java;
+  } catch (e) {}
   // ---- Legado compat shim (incremental; existing paths unchanged) ----
   var infoMap = __infoMap;
   function __bytes(s){ if (s == null) return new Uint8Array(0); if (s instanceof Uint8Array) return s; if (Array.isArray(s)) return new Uint8Array(s); var str = String(s); var out = []; for (var i=0;i<str.length;i++){ var c=str.charCodeAt(i); if(c<128)out.push(c); else { var e=encodeURIComponent(str[i]).slice(1).split('%'); for(var j=0;j<e.length;j++) out.push(parseInt(e[j],16)); } } return new Uint8Array(out); }
@@ -2468,6 +2642,15 @@ class WebViewJsEngine implements JsEngine {
         out.push(null);
       }
     }
+    if (missing.length && typeof __wanxAjaxAllSync === 'function') {
+      try {
+        var bodies = JSON.parse(__wanxAjaxAllSync(JSON.stringify(missing)));
+        for (var j = 0; j < missing.length; j++) {
+          __ajaxCache[missing[j].key] = bodies[j] || '';
+        }
+        return java.ajaxAll(urls);
+      } catch (e) {}
+    }
     if (missing.length) throw { __wanxAjax: missing };
     return out;
   };
@@ -2665,7 +2848,8 @@ class WebViewJsEngine implements JsEngine {
   [['java', java], ['source', source], ['cookie', cookie], ['cache', cache],
    ['book', book], ['chapter', chapter], ['org', org], ['Packages', Packages],
    ['infoMap', infoMap], ['result', result], ['baseUrl', baseUrl],
-   ['src', src], ['key', key], ['page', page]
+   ['src', src], ['key', key], ['page', page],
+   ['nextChapterUrl', nextChapterUrl]
   ].forEach(function(pair){ try { __g[pair[0]] = pair[1]; } catch (e) {} });
   // One scope object for jsLib + script: bindings live on it, jsLib
   // functions are bound to it, and the script runs with it as `this`
@@ -2677,6 +2861,7 @@ class WebViewJsEngine implements JsEngine {
   __scope.org = org; __scope.Packages = Packages;
   __scope.infoMap = infoMap; __scope.baseUrl = baseUrl; __scope.src = src;
   __scope.key = key; __scope.page = page;
+  __scope.nextChapterUrl = nextChapterUrl;
   __scope.window = __g; __scope.self = __g; __scope.globalThis = __g;
   Object.defineProperty(__scope, 'result', {
     get: function(){ return result; },
@@ -2705,7 +2890,7 @@ class WebViewJsEngine implements JsEngine {
       };
       __bindLib(${jsonEncode(libFuncNames)}, true);
       __bindLib(${jsonEncode(libVarNames)}, false);
-      ${libViaEval ? 'eval(${jsonEncode(context.source.jsLib)});' : context.source.jsLib}
+      ${libExternal ? '__wanxEvalLib();' : libViaEval ? 'eval(${jsonEncode(effectiveLib)});' : effectiveLib}
       __bindLib(${jsonEncode(libFuncNames)}, true);
       __bindLib(${jsonEncode(libVarNames)}, false);
       ${jsonEncode(libThisNames)}.forEach(function(n){

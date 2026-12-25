@@ -105,4 +105,8 @@ flutter {
 
 dependencies {
     implementation "androidx.work:work-runtime:2.10.1"
+    // Rhino JS engine (MPL-2.0) 1.8.0 ES6 interpreted mode:
+    // synchronous per-eval child scope off a sealed shared scope.
+    // Note: 1.8 line needs Java 11+ APIs (minSdk 26 in practice);
+    implementation "org.mozilla:rhino:1.8.0"
 }

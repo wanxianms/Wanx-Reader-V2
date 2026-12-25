@@ -60,6 +60,12 @@ class MainActivity : AudioServiceActivity() {
             }
         }
 
+        val rhinoChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            RhinoJsChannel.CHANNEL
+        )
+        rhinoChannel.setMethodCallHandler(RhinoJsChannel(rhinoChannel))
+
         val downloadChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             DOWNLOAD_CHANNEL
