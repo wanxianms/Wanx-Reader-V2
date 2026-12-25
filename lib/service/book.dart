@@ -19,6 +19,7 @@ import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/toc_search.dart';
 import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
 import 'package:anx_reader/service/md5_service.dart';
+import 'package:anx_reader/service/storage_space.dart';
 import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
@@ -91,17 +92,43 @@ void _checkDuplicatesAndShowDialog(
     List<File> duplicateFiles = [];
     List<File> uniqueFiles = [];
     Map<String, Book> duplicateInfo = {};
+    // V2: SHA-256 fingerprints — shown for duplicates and used to
+    // catch identical files inside the same import batch.
+    Map<String, String> sha256Info = {};
+    Map<String, String> batchShaOwner = {};
+    Map<String, String> batchDuplicateOf = {};
+    for (final file in supportedFiles) {
+      final sha = await MD5Service.calculateFileSha256(file.path);
+      if (sha != null) sha256Info[file.path] = sha;
+    }
 
     for (int i = 0; i < supportedFiles.length; i++) {
       final file = supportedFiles[i];
       final result = checkResults[i];
+      final sha = sha256Info[file.path];
 
       if (result.isDuplicate && result.duplicateBook != null) {
         duplicateFiles.add(file);
         duplicateInfo[file.path] = result.duplicateBook!;
+      } else if (sha != null && batchShaOwner.containsKey(sha)) {
+        duplicateFiles.add(file);
+        batchDuplicateOf[file.path] = batchShaOwner[sha]!;
       } else {
         uniqueFiles.add(file);
+        if (sha != null) batchShaOwner[sha] = path.basename(file.path);
       }
+    }
+
+    // V2: warn before importing when free space cannot hold the files.
+    var totalBytes = 0;
+    for (final file in uniqueFiles) {
+      try {
+        totalBytes += await file.length();
+      } catch (_) {}
+    }
+    final storageWarning = await StorageSpace.warningIfLow(totalBytes);
+    if (storageWarning != null) {
+      AnxToast.show(storageWarning);
     }
 
     _showImportDialog(
@@ -111,6 +138,8 @@ void _checkDuplicatesAndShowDialog(
       unsupportedFiles,
       fileList,
       ref,
+      sha256Info: sha256Info,
+      batchDuplicateOf: batchDuplicateOf,
     );
   } catch (e) {
     Navigator.of(navigatorKey.currentContext!).pop();
@@ -132,8 +161,10 @@ void _showImportDialog(
   Map<String, Book> duplicateInfo,
   List<File> unsupportedFiles,
   List<File> fileList,
-  WidgetRef ref,
-) {
+  WidgetRef ref, {
+  Map<String, String> sha256Info = const {},
+  Map<String, String> batchDuplicateOf = const {},
+}) {
   // delete unsupported files
   for (var file in unsupportedFiles) {
     file.deleteSync();
@@ -147,6 +178,7 @@ void _showImportDialog(
     bool isDuplicate = false,
     String? duplicateTitle,
     String? errorMessage,
+    String? sha256,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -199,6 +231,14 @@ void _showImportDialog(
                 fontSize: 12,
                 color: Colors.grey,
               ),
+            ),
+          ),
+        if (isDuplicate && sha256 != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 28, top: 2),
+            child: Text(
+              'SHA256: ${sha256.substring(0, 16)}…（文件内容相同）',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ),
         if (errorMessage != null)
@@ -283,7 +323,8 @@ void _showImportDialog(
                         file.path,
                         const Icon(Icons.double_arrow_rounded),
                         isDuplicate: true,
-                        duplicateTitle: duplicateInfo[file.path]?.title,
+                        duplicateTitle: duplicateInfo[file.path]?.title ?? batchDuplicateOf[file.path],
+                            sha256: sha256Info[file.path],
                       )
                     else
                       file.path == currentHandlingFile
@@ -296,7 +337,8 @@ void _showImportDialog(
                                 child: const CircularProgressIndicator(),
                               ),
                               isDuplicate: true,
-                              duplicateTitle: duplicateInfo[file.path]?.title,
+                              duplicateTitle: duplicateInfo[file.path]?.title ?? batchDuplicateOf[file.path],
+                            sha256: sha256Info[file.path],
                             )
                           : bookItem(
                               file.path,
@@ -304,7 +346,8 @@ void _showImportDialog(
                                   ? const Icon(Icons.error)
                                   : const Icon(Icons.done),
                               isDuplicate: true,
-                              duplicateTitle: duplicateInfo[file.path]?.title,
+                              duplicateTitle: duplicateInfo[file.path]?.title ?? batchDuplicateOf[file.path],
+                            sha256: sha256Info[file.path],
                               errorMessage: errorFiles.contains(file.path)
                                   ? errorMessages[file.path]
                                   : null,

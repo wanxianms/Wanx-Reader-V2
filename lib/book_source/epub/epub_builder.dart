@@ -4,8 +4,23 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import '../models/source_book.dart';
+import 'chapter_content_normalizer.dart';
+
+/// An image downloaded for embedding: source URL -> package file.
+class EpubImage {
+  const EpubImage({required this.sourceUrl, required this.bytes, required this.ext});
+  final String sourceUrl;
+  final Uint8List bytes;
+  final String ext; // jpg/png/gif/webp
+}
 
 class EpubBuilder {
+  static String _unesc(String s) => s
+      .replaceAll('&quot;', '"')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&amp;', '&');
+
   static String _esc(String s) => s
       .replaceAll('&', '&amp;').replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -19,6 +34,7 @@ class EpubBuilder {
     required List<DownloadedChapter> chapters,
     Uint8List? coverBytes,
     String coverExt = 'jpg',
+    List<EpubImage> images = const [],
   }) {
     final id = sha1.convert(utf8.encode('$sourceUrl|$bookUrl')).toString();
     final archive = Archive();
@@ -37,6 +53,22 @@ class EpubBuilder {
     final hasCover = coverBytes != null && coverBytes.isNotEmpty;
     if (hasCover) add('OEBPS/cover.$coverExt', coverBytes);
 
+    // Embedded chapter images: OEBPS/images/img_0001.<ext>
+    final imageFileByUrl = <String, String>{};
+    final imageManifest = StringBuffer();
+    for (var i = 0; i < images.length; i++) {
+      final img = images[i];
+      if (img.bytes.isEmpty || imageFileByUrl.containsKey(img.sourceUrl)) {
+        continue;
+      }
+      final file =
+          'images/img_${(imageFileByUrl.length + 1).toString().padLeft(4, '0')}.${img.ext}';
+      imageFileByUrl[img.sourceUrl] = file;
+      add('OEBPS/$file', img.bytes);
+      imageManifest.writeln(
+          '<item id="img${imageFileByUrl.length}" href="$file" media-type="image/${img.ext == 'jpg' ? 'jpeg' : img.ext}"/>');
+    }
+
     final manifest = StringBuffer();
     final spine = StringBuffer();
     final navItems = StringBuffer();
@@ -50,13 +82,21 @@ class EpubBuilder {
           '<li><a href="chapter_$n.xhtml">${_esc(chapters[i].title)}</a></li>');
       ncxItems.writeln(
           '<navPoint id="n$n" playOrder="${i + 1}"><navLabel><text>${_esc(chapters[i].title)}</text></navLabel><content src="chapter_$n.xhtml"/></navPoint>');
-      final paragraphs = chapters[i]
-          .content
-          .split(RegExp(r'\n+'))
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .map((e) => '<p>${_esc(e)}</p>')
-          .join('\n');
+      // V2: sanitize (script/iframe/ads/handlers stripped) and point
+      // downloaded images at package files; undownloaded images are
+      // dropped instead of leaving remote references in the EPUB.
+      var body = ChapterContentNormalizer.normalize(chapters[i].content)
+          .xhtmlBody;
+      body = body.replaceAllMapped(
+        RegExp(r'<img src="([^"]*)" alt="([^"]*)"/>'),
+        (m) {
+          final file = imageFileByUrl[_unesc(m.group(1)!)];
+          return file == null
+              ? ''
+              : '<img src="$file" alt="${m.group(2)}"/>';
+        },
+      );
+      final paragraphs = body;
       add('OEBPS/chapter_$n.xhtml', utf8.encode('''<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><head><title>${_esc(chapters[i].title)}</title></head>
 <body><h2>${_esc(chapters[i].title)}</h2>
@@ -78,8 +118,7 @@ $paragraphs
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
     ${hasCover ? '<item id="cover-image" href="cover.$coverExt" media-type="image/${coverExt == 'png' ? 'png' : coverExt == 'webp' ? 'webp' : coverExt == 'gif' ? 'gif' : 'jpeg'}" properties="cover-image"/>' : ''}
-    $manifest
-  </manifest>
+    $manifest    $imageManifest  </manifest>
   <spine toc="ncx">
     $spine
   </spine>

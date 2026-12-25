@@ -1,6 +1,7 @@
 // [book-source] Home tab: 找书 / 发现 / 书源管理.
 import 'dart:async';
 
+import 'package:anx_reader/page/book_source/download_center_page.dart';
 import 'package:anx_reader/page/book_source/download_manager.dart';
 import 'package:anx_reader/page/book_source/explore_page.dart';
 import 'package:anx_reader/page/book_source/search_page.dart';
@@ -26,7 +27,7 @@ class _BookSourceHomePageState extends State<BookSourceHomePage> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('书源'),
@@ -35,6 +36,7 @@ class _BookSourceHomePageState extends State<BookSourceHomePage> {
               Tab(icon: Icon(Icons.search), text: '找书'),
               Tab(icon: Icon(Icons.explore_outlined), text: '发现'),
               Tab(icon: Icon(Icons.rss_feed), text: '书源管理'),
+              Tab(icon: Icon(Icons.download_outlined), text: '下载'),
             ],
           ),
         ),
@@ -43,6 +45,7 @@ class _BookSourceHomePageState extends State<BookSourceHomePage> {
             SourceSearchPage(),
             SourceExplorePage(),
             SourceListPage(embedded: true),
+            DownloadCenterPage(),
           ],
         ),
       ),

@@ -203,6 +203,23 @@ class DownloadDao {
     );
   }
 
+  Future<List<DownloadTaskRecord>> listAll() async {
+    final db = await _db;
+    final rows =
+        await db.query('download_tasks', orderBy: 'updated_at DESC');
+    return rows.map(DownloadTaskRecord.fromMap).toList();
+  }
+
+  Future<void> deleteTask(String taskId) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.delete('download_chapters',
+          where: 'task_id = ?', whereArgs: [taskId]);
+      await txn
+          .delete('download_tasks', where: 'id = ?', whereArgs: [taskId]);
+    });
+  }
+
   /// Reset failed/downloading chapters to pending for retry/recovery.
   Future<int> resetChapters(String taskId,
       {required List<DownloadChapterStatus> from}) async {

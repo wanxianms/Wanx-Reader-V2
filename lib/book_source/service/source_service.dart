@@ -8,6 +8,7 @@ import '../engine/analyze_url.dart';
 import '../engine/js_engine.dart';
 import '../models/book_source.dart';
 import '../models/source_book.dart';
+import '../epub/chapter_content_normalizer.dart';
 import '../network/source_http.dart';
 
 class SourceException implements Exception {
@@ -456,7 +457,7 @@ class SourceService {
           } catch (_) {}
         }
       }
-      parts.add(_cleanContent(text));
+      parts.add(_cleanContent(text, baseUrl: next));
       next = r.nextContentUrl.isEmpty
           ? ''
           : AnalyzeUrl.resolve(
@@ -465,20 +466,23 @@ class SourceService {
     return parts.join('\n');
   }
 
-  String _cleanContent(String text) {
-    var t = text
-        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
-        .replaceAll(RegExp(r'</p>', caseSensitive: false), '\n')
-        .replaceAll(RegExp(r'<[^>]+>'), '')
+  String _cleanContent(String text, {String baseUrl = ''}) {
+    // V2: strip script/iframe/ads/handlers, keep paragraphs and
+    // image markers so chapter images can be embedded in the EPUB.
+    // Plain-text results are unchanged apart from trimming.
+    var t = ChapterContentNormalizer.toCacheText(text, baseUrl: baseUrl);
+    t = t
         .replaceAll('&nbsp;', ' ')
         .replaceAll('&amp;', '&')
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
         .replaceAll('&quot;', '"');
     return t
-        .split('\n')
+        .split('
+')
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
-        .join('\n');
+        .join('
+');
   }
 }

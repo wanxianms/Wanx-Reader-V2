@@ -24,6 +24,21 @@ class MD5Service {
     }
   }
 
+  /// V2: streaming SHA-256 fingerprint for import de-duplication
+  /// display / within-batch duplicate detection. Does not read the
+  /// whole file into memory.
+  static Future<String?> calculateFileSha256(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) return null;
+      final digest = await sha256.bind(file.openRead()).first;
+      return digest.toString();
+    } catch (e) {
+      AnxLog.severe('Error calculating SHA256 for $filePath: $e');
+      return null;
+    }
+  }
+
   static Future<Book?> checkDuplicateByMd5(String md5) async {
     return await bookDao.getBookByMd5(md5);
   }

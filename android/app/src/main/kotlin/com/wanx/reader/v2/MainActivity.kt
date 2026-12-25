@@ -3,6 +3,7 @@ package com.wanx.reader.v2
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.os.Build
+import android.os.StatFs
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -42,6 +43,15 @@ class MainActivity : AudioServiceActivity() {
                         )
                     } catch (e: Exception) {
                         result.error("PACKAGE_INFO_ERROR", e.message, null)
+                    }
+                }
+
+                "getFreeSpace" -> {
+                    try {
+                        val stat = StatFs(filesDir.absolutePath)
+                        result.success(stat.availableBytes)
+                    } catch (e: Exception) {
+                        result.error("STORAGE_ERROR", e.message, null)
                     }
                 }
 

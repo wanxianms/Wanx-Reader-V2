@@ -12,3 +12,4 @@ export 'dao/book_source_dao.dart';
 export 'models/download_task.dart';
 export 'dao/download_dao.dart';
 export 'epub/epub_validator.dart';
+export 'epub/chapter_content_normalizer.dart';

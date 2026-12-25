@@ -19,6 +19,7 @@ import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/service/book.dart' show getBookMetadata;
 import 'package:anx_reader/service/md5_service.dart';
+import 'package:anx_reader/service/storage_space.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -131,6 +132,84 @@ class BookDownloadManager {
     return _start(source, book, info, chapters, container);
   }
 
+  // --- Download center (V2 stage 6) ---
+  Future<List<DownloadTaskRecord>> listAllTasks() => _downloadDao.listAll();
+
+  BookDownloadTask? runtimeTaskFor(DownloadTaskRecord record) =>
+      taskFor(record.sourceUrl, record.bookUrl);
+
+  void pauseRecord(DownloadTaskRecord record) =>
+      pause(record.sourceUrl, record.bookUrl);
+
+  void cancelRecord(DownloadTaskRecord record) =>
+      cancel(record.sourceUrl, record.bookUrl);
+
+  Future<void> deleteRecord(DownloadTaskRecord record) async {
+    cancelRecord(record);
+    _tasks.remove(keyOf(record.sourceUrl, record.bookUrl));
+    await _downloadDao.deleteTask(record.id);
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final dir = Directory(p.join(docs.path, 'downloads', record.id));
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  /// Resume / retry a persisted task from the download center.
+  /// [retryFailedOnly] resets failed chapters first; succeeded
+  /// chapters are reused from cache either way.
+  Future<bool> resumeRecord(
+    DownloadTaskRecord record, {
+    ProviderContainer? container,
+    bool retryFailedOnly = false,
+  }) async {
+    final sources = await bookSourceDao.listSources();
+    BookSource? source;
+    for (final s in sources) {
+      if (s.bookSourceUrl == record.sourceUrl) source = s;
+    }
+    if (source == null) {
+      sourceToast('书源已删除，无法继续下载');
+      return false;
+    }
+    final chapterRecords = await _downloadDao.listChapters(record.id);
+    if (chapterRecords.isEmpty) {
+      sourceToast('没有可恢复的章节记录');
+      return false;
+    }
+    if (retryFailedOnly) {
+      await _downloadDao.resetChapters(record.id,
+          from: [DownloadChapterStatus.failed]);
+    }
+    final chapters = chapterRecords
+        .map((c) => SourceChapter(
+            title: c.chapterTitle,
+            url: c.chapterUrl,
+            isVolume: c.isVolume,
+            isVip: c.isVip))
+        .toList();
+    final book = SearchBook(
+      name: record.bookName,
+      author: record.author,
+      intro: record.intro,
+      coverUrl: record.coverUrl,
+      bookUrl: record.bookUrl,
+      sourceUrl: record.sourceUrl,
+      sourceName: record.sourceName,
+    );
+    final info = SourceBookInfo(
+      name: record.bookName,
+      author: record.author,
+      intro: record.intro,
+      coverUrl: record.coverUrl,
+      tocUrl: record.tocUrl,
+      bookUrl: record.bookUrl,
+      sourceUrl: record.sourceUrl,
+    );
+    _start(source, book, info, chapters, container);
+    return true;
+  }
+
   /// Startup recovery scan: tasks left in a non-terminal state by a
   /// killed process are resumed from persisted chapter cache. Safe to
   /// call repeatedly; only the first call does work.
@@ -225,6 +304,10 @@ class BookDownloadManager {
   ) async {
     DownloadTaskRecord? record;
     try {
+      // V2: fail early with a clear message when the disk is full.
+      final storageWarning =
+          await StorageSpace.warningIfLow(chapters.length * 64 * 1024);
+      if (storageWarning != null) throw StateError(storageWarning);
       // --- Persist task + TOC snapshot (V2) ---
       final taskKey = downloadTaskKey(source.bookSourceUrl, book.bookUrl);
       record = await _downloadDao.upsertTask(DownloadTaskRecord(
@@ -304,6 +387,9 @@ class BookDownloadManager {
       }
 
       await _setStatus(task, rec, DownloadTaskStatus.building);
+      // V2: fetch chapter images for embedding (bounded; failures
+      // only drop that image, never the chapter).
+      final epubImages = await _fetchChapterImages(source, book, results);
       final downloaded = [
         for (var i = 0; i < chapters.length; i++)
           results[i] ??
@@ -318,6 +404,7 @@ class BookDownloadManager {
         chapters: downloaded,
         coverBytes: cover?.$1,
         coverExt: cover?.$2 ?? 'jpg',
+        images: epubImages,
       );
 
       // --- Validate before import (V2); never import a broken EPUB ---
@@ -335,6 +422,8 @@ class BookDownloadManager {
       // overwrite each other's EPUB.
       final file = File(p.join(
           dir.path, '$safeName-${rec.id.substring(0, 8)}.epub'));
+      final writeWarning = await StorageSpace.warningIfLow(bytes.length);
+      if (writeWarning != null) throw StateError(writeWarning);
       await file.writeAsBytes(bytes, flush: true);
       rec.epubTempPath = file.path;
       await bookSourceDao.upsertSourceBook(
@@ -421,6 +510,43 @@ class BookDownloadManager {
         epubTempPath: epubTempPath, finalBookId: finalBookId);
     task.status = record.status;
     task._tick(force: true);
+  }
+
+  Future<List<EpubImage>> _fetchChapterImages(
+    BookSource source,
+    SearchBook book,
+    List<DownloadedChapter?> results,
+  ) async {
+    final urls = <String>{};
+    for (final chapter in results) {
+      if (chapter == null) continue;
+      for (final m
+          in chapterImageMarkerRegExp.allMatches(chapter.content)) {
+        urls.add(m.group(1)!);
+        if (urls.length >= 200) break;
+      }
+      if (urls.length >= 200) break;
+    }
+    final images = <EpubImage>[];
+    for (final url in urls) {
+      try {
+        final resp = await bookSourceHttp.fetch(
+          source,
+          AnalyzedUrl(url: url, headers: {'Referer': book.bookUrl}),
+          retries: 1,
+        );
+        if (resp.status < 200 || resp.status >= 300) continue;
+        if (resp.bytes.length < 100 || resp.bytes.length > 10 * 1024 * 1024) {
+          continue;
+        }
+        final ext = _imageExt(resp.bytes);
+        if (ext == null) continue;
+        images.add(EpubImage(sourceUrl: url, bytes: resp.bytes, ext: ext));
+      } catch (_) {
+        // Image failure never blocks the book.
+      }
+    }
+    return images;
   }
 
   /// Download the cover image to embed in the EPUB. Tries the detail
