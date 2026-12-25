@@ -411,6 +411,37 @@ void main() {
     });
   });
 
+  group('mixed html/json explore rules', () {
+    test('JSON node: a.0 falls back to name and {id} template', () {
+      final rule = AnalyzeRule(
+          '{"data":{"books":[{"id":123,"name":"甲书"}]}}',
+          baseUrl: 'https://example.com/');
+      final nodes = rule.getElements(r'.rank-book||$.data.books[*]');
+      expect(nodes.length, 1);
+      expect(nodes.first.getString('a.0@text||name'), '甲书');
+      expect(
+          nodes.first.getString(
+              r'a.0@href||https://example.com/book/{$.id}.html'),
+          'https://example.com/book/123.html');
+      expect(nodes.first.getString(r'https://example.com/book/{id}.html'),
+          'https://example.com/book/123.html');
+    });
+
+    test('HTML node that is itself the link: a.0 self-matches', () {
+      final rule = AnalyzeRule(
+          '<html><body><a class="rank-book" href="/book/9.html">乙书</a>'
+          '</body></html>',
+          baseUrl: 'https://example.com/list/');
+      final nodes = rule.getElements(r'.rank-book||$.data.books[*]');
+      expect(nodes.length, 1);
+      expect(nodes.first.getString('a.0@text||name'), '乙书');
+      expect(
+          nodes.first.getString(
+              r'a.0@href||https://example.com/book/{$.id}.html'),
+          'https://example.com/book/9.html');
+    });
+  });
+
   group('json prefix and filter', () {
     final rule = AnalyzeRule(
         '{"data":[{"novelName":"甲"},{"novelname":"乙"},{"other":1}]}');

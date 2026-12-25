@@ -262,6 +262,8 @@ class _SourceEditPageState extends State<SourceEditPage> {
       length: tabNames.length,
       child: Scaffold(
         appBar: AppBar(
+          centerTitle: false,
+          titleSpacing: 0,
           title: Text(widget.source == null ? '新建书源' : '编辑书源'),
           actions: [
             IconButton(

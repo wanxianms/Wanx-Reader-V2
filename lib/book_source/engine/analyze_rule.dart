@@ -5,6 +5,7 @@
 // trailing .0/.-1 index), @css:/css:, @xpath:/xpath:, @json:/json: prefixes,
 // @text/@ownText/@textNodes/@html/@all/@href/@src/attr suffixes,
 // || (or), && (join), %% (interleave), ##regex##replace## purification,
+// {$.path}/{key}/{attr} single-brace templates in literal text,
 // trailing ### list marker (stripped here; list semantics live in callers),
 // @js: marker (delegated to JsEngine by callers).
 import 'dart:convert';
@@ -171,6 +172,17 @@ class AnalyzeRule {
 
   List<String> _evalSingle(String rule) {
     if (rule.isEmpty) return [];
+    // Single-brace template embedded in literal text, e.g.
+    // https://example.com/book/{$.id}.html or .../{id}.html on a JSON
+    // node, or {data-id} for an attribute of the current element.
+    // Only placeholders that resolve against this node are replaced;
+    // an unresolved {$.x} makes the whole branch empty so a || fallback
+    // (or the caller's empty check) still applies instead of producing
+    // a bogus URL with the placeholder stripped.
+    if (!rule.contains('{{') && rule.contains('{')) {
+      final templated = _fillSingleBraceTemplate(rule);
+      if (templated != null) return templated;
+    }
     // Template {{rule}} embedded in literal text.
     if (rule.contains('{{')) {
       return [
@@ -191,8 +203,13 @@ class AnalyzeRule {
     if (rule.startsWith('\$.') || rule.startsWith('\$[') || rule == '\$') {
       return _jsonPath(rule).map((e) => e?.toString() ?? '').toList();
     }
-    if (isJson && !rule.contains('@')) {
-      // Bare key on a JSON node, e.g. name / author.
+    if (isJson &&
+        !rule.contains('@') &&
+        !rule.contains('/') &&
+        !rule.contains(':') &&
+        !rule.contains('{')) {
+      // Bare key on a JSON node, e.g. name / author. Literal text such
+      // as a URL template must not be treated as a key lookup.
       final node = _jsonNode ?? _json;
       if (node is Map && node.containsKey(rule)) {
         return ['${node[rule] ?? ''}'];
@@ -200,6 +217,40 @@ class AnalyzeRule {
       return _jsonPath('\$.$rule').map((e) => e?.toString() ?? '').toList();
     }
     return _htmlRule(rule);
+  }
+
+  /// Fill `{$.path}` / `{key}` / `{attr}` placeholders in [rule] from
+  /// the current node. Returns null when the rule has no resolvable
+  /// placeholder (leave it to the normal rule paths), and [''] when a
+  /// `{$.path}` placeholder resolves to nothing.
+  List<String>? _fillSingleBraceTemplate(String rule) {
+    final placeholder = RegExp(r'\{\s*(\$[^{}]*|[A-Za-z_][\w-]*)\s*\}');
+    if (!placeholder.hasMatch(rule)) return null;
+    var resolvedAny = false;
+    var unresolvedJson = false;
+    final out = rule.replaceAllMapped(placeholder, (m) {
+      final expr = m.group(1)!.trim();
+      if (expr.startsWith('\$')) {
+        resolvedAny = true;
+        final value = getString(expr);
+        if (value.isEmpty) unresolvedJson = true;
+        return value;
+      }
+      final node = _jsonNode ?? _json;
+      if (node is Map && node.containsKey(expr)) {
+        resolvedAny = true;
+        return '${node[expr] ?? ''}';
+      }
+      final attr = _element?.attributes[expr];
+      if (attr != null) {
+        resolvedAny = true;
+        return attr;
+      }
+      return m.group(0)!;
+    });
+    if (!resolvedAny) return null;
+    if (unresolvedJson) return [''];
+    return [out];
   }
 
   /// Accept a bare dot path (data.books) or bracket path ([0].name) where
@@ -565,6 +616,13 @@ class AnalyzeRule {
     if (RegExp(r'[>+~]$').hasMatch(sel)) sel = '$sel *';
     var found = <dom.Element>[];
     for (final root in roots) {
+      // Jsoup/Legado element.select() includes the element itself when
+      // it matches (e.g. bookList matched the <a> itself and the field
+      // rule is a.0@text / a.0@href); querySelectorAll only searches
+      // descendants, so add a self match for compound selectors.
+      if (_selfMatches(root, sel) && !found.contains(root)) {
+        found.add(root);
+      }
       try {
         found.addAll(root.querySelectorAll(sel));
       } catch (_) {}
@@ -572,6 +630,67 @@ class AnalyzeRule {
     found = _applyPseudos(found, containsTexts, eq);
     if (index != null) found = _pickIndex(found, index);
     return found;
+  }
+
+  /// Whether [el] itself matches a compound selector without
+  /// combinators (tag, .class, #id, tag.class, [attr], [attr=v] and
+  /// combinations). Combinator selectors never self-match here; their
+  /// descendant results are unchanged.
+  static bool _selfMatches(dom.Element el, String selector) {
+    final sel = selector.trim();
+    if (sel.isEmpty ||
+        sel.contains(' ') ||
+        sel.contains('>') ||
+        sel.contains('+') ||
+        sel.contains('~') ||
+        sel.contains(':') ||
+        sel.contains(',')) {
+      return false;
+    }
+    var rest = sel;
+    final tagMatch = RegExp(r'^([A-Za-z][\w-]*|\*)').firstMatch(rest);
+    if (tagMatch != null) {
+      final tag = tagMatch.group(1)!.toLowerCase();
+      if (tag != '*' && el.localName != tag) return false;
+      rest = rest.substring(tagMatch.end);
+    }
+    while (rest.isNotEmpty) {
+      if (rest.startsWith('.')) {
+        final m = RegExp(r'^\.([\w-]+)').firstMatch(rest);
+        if (m == null || !el.classes.contains(m.group(1))) return false;
+        rest = rest.substring(m.end);
+      } else if (rest.startsWith('#')) {
+        final m = RegExp(r'^#([\w-]+)').firstMatch(rest);
+        if (m == null || el.id != m.group(1)) return false;
+        rest = rest.substring(m.end);
+      } else if (rest.startsWith('[')) {
+        final m = RegExp(
+                r'^\[([\w-]+)(?:\s*([~|^$*]?=)\s*(?:\x22([^\x22]*)\x22|\x27([^\x27]*)\x27|([^\]]*)))?\]')
+            .firstMatch(rest);
+        if (m == null) return false;
+        final actual = el.attributes[m.group(1)];
+        if (actual == null) return false;
+        final op = m.group(2);
+        if (op != null) {
+          final expected =
+              (m.group(3) ?? m.group(4) ?? m.group(5) ?? '').trim();
+          final ok = switch (op) {
+            '=' => actual == expected,
+            '~=' => actual.split(RegExp(r'\s+')).contains(expected),
+            '|=' => actual == expected || actual.startsWith('$expected-'),
+            '^=' => actual.startsWith(expected),
+            '\$=' => actual.endsWith(expected),
+            '*=' => actual.contains(expected),
+            _ => false,
+          };
+          if (!ok) return false;
+        }
+        rest = rest.substring(m.end);
+      } else {
+        return false;
+      }
+    }
+    return true;
   }
 
   List<dom.Element> _applyStep(List<dom.Element> roots, String step) {
@@ -598,6 +717,9 @@ class AnalyzeRule {
       if (isCss) return _cssQuery(roots, step);
       final found = <dom.Element>[];
       for (final root in roots) {
+        if (root.localName == step.toLowerCase() && !found.contains(root)) {
+          found.add(root);
+        }
         found.addAll(root.getElementsByTagName(step));
       }
       return found;
@@ -620,16 +742,23 @@ class AnalyzeRule {
     for (final root in roots) {
       switch (kind) {
         case 'class':
+          if (root.classes.contains(name) && !found.contains(root)) {
+            found.add(root);
+          }
           found.addAll(root.getElementsByClassName(name));
         case 'id':
+          if (root.id == name && !found.contains(root)) found.add(root);
           final el = root.querySelector('#$name');
-          if (el != null) found.add(el);
+          if (el != null && !found.contains(el)) found.add(el);
         case 'tag':
           {
             // tag.a:contains(x) / tag.a:eq(0) style pseudo-classes.
             final (tagName, containsTexts, eq) = _extractPseudos(name);
-            found.addAll(_applyPseudos(
-                root.getElementsByTagName(tagName), containsTexts, eq));
+            final pool = <dom.Element>[
+              if (root.localName == tagName.toLowerCase()) root,
+              ...root.getElementsByTagName(tagName),
+            ];
+            found.addAll(_applyPseudos(pool, containsTexts, eq));
           }
         case 'text':
           found.addAll(root

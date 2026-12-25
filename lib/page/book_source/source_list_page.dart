@@ -302,111 +302,169 @@ class _SourceListPageState extends State<SourceListPage> {
     if (!cancelled) refresh?.call(() {});
   }
 
+  Widget _compactIcon(IconData icon, String tooltip, VoidCallback onPressed) {
+    return IconButton(
+      icon: Icon(icon, size: 20),
+      tooltip: tooltip,
+      onPressed: onPressed,
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 40),
+    );
+  }
+
+  Widget _sourceTile(BookSource s) {
+    final subtitle = [
+      s.bookSourceUrl,
+      if (s.bookSourceGroup.isNotEmpty) s.bookSourceGroup,
+      if (s.needsJs) 'JS',
+    ].join(' · ');
+    return InkWell(
+      onTap: () => _editSource(s),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            const Icon(Icons.rss_feed, size: 22),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    s.bookSourceName,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            if (s.loginUrl.trim().isNotEmpty)
+              _compactIcon(Icons.login, '登录', () => _login(s)),
+            if (s.loginUi.trim().isNotEmpty)
+              _compactIcon(Icons.tune, '筛选设置', () => _editLoginUi(s)),
+            _compactIcon(
+                Icons.edit_outlined, '编辑', () => _editSource(s)),
+            Switch(
+              value: s.enabled,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              onChanged: (v) async {
+                await bookSourceDao.setEnabled(s.bookSourceUrl, v);
+                s.enabled = v;
+                await bookSourceDao.upsertSources([s]);
+                await _reload();
+              },
+            ),
+            _compactIcon(Icons.delete_outline, '删除', () async {
+              await bookSourceDao.deleteSource(s.bookSourceUrl);
+              await _reload();
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _topButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+    bool filled = false,
+  }) {
+    final style = ButtonStyle(
+      padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(horizontal: 8)),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+    );
+    final text = Text(label, maxLines: 1, softWrap: false);
+    return SizedBox(
+      height: 40,
+      child: filled
+          ? FilledButton.icon(
+              onPressed: onPressed,
+              icon: Icon(icon, size: 18),
+              label: text,
+              style: style,
+            )
+          : OutlinedButton.icon(
+              onPressed: onPressed,
+              icon: Icon(icon, size: 18),
+              label: text,
+              style: style,
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final body = _loading
         ? const Center(child: CircularProgressIndicator())
         : _sources.isEmpty
             ? EmptySourcesHint(onManage: _importFile)
-            : ListView.builder(
+            : ListView.separated(
                 itemCount: _sources.length,
-                itemBuilder: (context, i) {
-                  final s = _sources[i];
-                  return ListTile(
-                    onTap: () => _editSource(s),
-                    leading: const Icon(Icons.rss_feed),
-                    title: Text(s.bookSourceName),
-                    subtitle: Text(
-                      [
-                        s.bookSourceUrl,
-                        if (s.bookSourceGroup.isNotEmpty) s.bookSourceGroup,
-                        if (s.needsJs) 'JS',
-                      ].join(' · '),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (s.loginUrl.trim().isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.login),
-                            tooltip: '登录',
-                            onPressed: () => _login(s),
-                          ),
-                        if (s.loginUi.trim().isNotEmpty)
-                          IconButton(
-                            icon: const Icon(Icons.tune),
-                            tooltip: '筛选设置',
-                            onPressed: () => _editLoginUi(s),
-                          ),
-                        IconButton(
-                          icon: const Icon(Icons.edit_outlined),
-                          tooltip: '编辑',
-                          onPressed: () => _editSource(s),
-                        ),
-                        Switch(
-                          value: s.enabled,
-                          onChanged: (v) async {
-                            await bookSourceDao.setEnabled(
-                                s.bookSourceUrl, v);
-                            // Keep the stored JSON in sync too.
-                            s.enabled = v;
-                            await bookSourceDao.upsertSources([s]);
-                            await _reload();
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          tooltip: '删除',
-                          onPressed: () async {
-                            await bookSourceDao
-                                .deleteSource(s.bookSourceUrl);
-                            await _reload();
-                          },
-                        ),
-                      ],
-                    ),
-                  );
-                },
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (context, i) => _sourceTile(_sources[i]),
               );
     if (widget.embedded) {
       return Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+            child: Column(
               children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _importFile,
-                    icon: const Icon(Icons.file_open_outlined),
-                    label: const Text('文件导入'),
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _topButton(
+                        icon: Icons.file_open_outlined,
+                        label: '文件导入',
+                        onPressed: _importFile,
+                        filled: true,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _topButton(
+                        icon: Icons.content_paste,
+                        label: '粘贴导入',
+                        onPressed: _importPaste,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _importPaste,
-                    icon: const Icon(Icons.content_paste),
-                    label: const Text('粘贴导入'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _editSource(),
-                    icon: const Icon(Icons.add),
-                    label: const Text('新建书源'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _checkSources,
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: const Text('校验书源'),
-                  ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _topButton(
+                        icon: Icons.add,
+                        label: '新建书源',
+                        onPressed: () => _editSource(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _topButton(
+                        icon: Icons.fact_check_outlined,
+                        label: '校验书源',
+                        onPressed: _checkSources,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

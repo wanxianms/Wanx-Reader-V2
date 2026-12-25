@@ -48,7 +48,7 @@ Anx Reader 本身是一款本地电子书阅读器，支持 EPUB、FB2、MOBI、
 
 ## 📥 下载
 
-最新版本在 [GitHub Releases](https://github.com/wanxianms/Wanx-Reader/releases) 下载 APK（arm64-v8a）。
+最新版本在 [GitHub Releases](https://github.com/wanxianms/Wanx-Reader-V2/releases) 下载 APK（arm64-v8a）。
 
 包名：`com.wanx.reader.v2`
 

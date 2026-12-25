@@ -38,6 +38,10 @@ class _BookTocState extends ConsumerState<BookToc> {
   String? _pendingScrollKey;
   bool _pendingScrollAnimated = false;
   bool _hasRestoredScrollPosition = false;
+  // Quick-scroll slider on the right edge of the toc drawer.
+  bool _sliderDragging = false;
+  double _sliderFraction = 0;
+  int _sliderIndex = 0;
 
   @override
   void initState() {
@@ -147,6 +151,37 @@ class _BookTocState extends ConsumerState<BookToc> {
     _ensureItemVisible(path.last, animated: animated);
   }
 
+  /// Slider position (0..1) implied by the currently visible toc
+  /// entries: first visible index over the whole list, snapping to 1
+  /// once the last entry is fully visible.
+  double _fractionFromPositions(
+      Iterable<ItemPosition> positions, int count) {
+    if (count <= 1 || positions.isEmpty) return 0;
+    var firstIndex = count - 1;
+    var lastVisible = false;
+    for (final position in positions) {
+      if (position.index < firstIndex) firstIndex = position.index;
+      if (position.index == count - 1 && position.itemTrailingEdge <= 1.01) {
+        lastVisible = true;
+      }
+    }
+    if (lastVisible) return 1;
+    return (firstIndex / (count - 1)).clamp(0.0, 1.0);
+  }
+
+  void _onSliderChanged(double fraction, int count) {
+    if (count <= 1) return;
+    final index = (fraction * (count - 1)).round().clamp(0, count - 1);
+    setState(() {
+      _sliderDragging = true;
+      _sliderFraction = fraction.clamp(0.0, 1.0);
+      _sliderIndex = index;
+    });
+    if (_itemScrollController.isAttached) {
+      _itemScrollController.jumpTo(index: index, alignment: 0.0);
+    }
+  }
+
   void _toggleExpanded(TocItem item) {
     final key = _keyForItem(item);
     setState(() {
@@ -236,6 +271,113 @@ class _BookTocState extends ConsumerState<BookToc> {
         alignment: 0.0,
       );
     });
+  }
+
+  /// Toc list with a vertical quick-scroll slider on its right edge.
+  /// Dragging (or tapping) the slider jumps proportionally through the
+  /// visible entries and shows the percentage plus chapter title;
+  /// when idle the thumb follows the list position. Only shown for
+  /// long tocs, and never in search mode (caller keeps that branch).
+  Widget _buildTocWithSlider(BuildContext context,
+      {required Widget tocList}) {
+    final count = _visibleItems.length;
+    if (count <= 15) return tocList;
+    final colorScheme = Theme.of(context).colorScheme;
+    return Stack(
+      children: [
+        Row(
+          children: [
+            Expanded(child: tocList),
+            SizedBox(
+              width: 36,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  return ValueListenableBuilder<Iterable<ItemPosition>>(
+                    valueListenable:
+                        _itemPositionsListener.itemPositions,
+                    builder: (context, positions, _) {
+                      final value = _sliderDragging
+                          ? _sliderFraction
+                          : _fractionFromPositions(positions, count);
+                      return Center(
+                        child: RotatedBox(
+                          // Clockwise: slider minimum at the top.
+                          quarterTurns: 1,
+                          child: SizedBox(
+                            width: constraints.maxHeight,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 3,
+                                thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 9),
+                                overlayShape: const RoundSliderOverlayShape(
+                                    overlayRadius: 18),
+                              ),
+                              child: Slider(
+                                value: value.clamp(0.0, 1.0),
+                                onChangeStart: (fraction) =>
+                                    _onSliderChanged(fraction, count),
+                                onChanged: (fraction) =>
+                                    _onSliderChanged(fraction, count),
+                                onChangeEnd: (_) {
+                                  if (mounted) {
+                                    setState(() => _sliderDragging = false);
+                                  }
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+        if (_sliderDragging && _sliderIndex < count)
+          Positioned(
+            right: 44,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: 200),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colorScheme.inverseSurface,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${(_sliderFraction * 100).round()}%',
+                      style: TextStyle(
+                        color: colorScheme.onInverseSurface,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
+                    Text(
+                      _visibleItems[_sliderIndex].item.label.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colorScheme.onInverseSurface,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   @override
@@ -378,39 +520,43 @@ class _BookTocState extends ConsumerState<BookToc> {
       ),
     ];
 
+    final tocList = ScrollablePositionedList.builder(
+      itemScrollController: _itemScrollController,
+    itemPositionsListener: _itemPositionsListener,
+    itemCount: _visibleItems.length,
+    itemBuilder: (context, index) {
+      final entry = _visibleItems[index];
+      final tocItem = entry.item;
+      final key = entry.key;
+      final isSelected = selectedKeys.contains(key);
+      final isCurrentLeaf =
+          currentHref == tocItem.href && tocItem.subitems.isEmpty;
+
+      return TocItemWidget(
+        tocItem: tocItem,
+        depth: entry.depth,
+        isExpanded: entry.isExpanded,
+        isSelected: isSelected,
+        showProgress: isCurrentLeaf,
+        progressText: currentProgress,
+        onToggle: tocItem.subitems.isEmpty
+            ? null
+            : () => _toggleExpanded(tocItem),
+        onTap: () {
+          widget.hideAppBarAndBottomBar(false);
+          widget.epubPlayerKey.currentState!.goToHref(tocItem.href);
+          widget.closeDrawer();
+        },
+      );
+      },
+    );
     columnChildren.add(
       isSearchActive
           ? searchResult
           : Expanded(
-              child: ScrollablePositionedList.builder(
-                itemScrollController: _itemScrollController,
-                itemPositionsListener: _itemPositionsListener,
-                itemCount: _visibleItems.length,
-                itemBuilder: (context, index) {
-                  final entry = _visibleItems[index];
-                  final tocItem = entry.item;
-                  final key = entry.key;
-                  final isSelected = selectedKeys.contains(key);
-                  final isCurrentLeaf =
-                      currentHref == tocItem.href && tocItem.subitems.isEmpty;
-
-                  return TocItemWidget(
-                    tocItem: tocItem,
-                    depth: entry.depth,
-                    isExpanded: entry.isExpanded,
-                    isSelected: isSelected,
-                    showProgress: isCurrentLeaf,
-                    progressText: currentProgress,
-                    onToggle: tocItem.subitems.isEmpty
-                        ? null
-                        : () => _toggleExpanded(tocItem),
-                    onTap: () {
-                      widget.hideAppBarAndBottomBar(false);
-                      widget.epubPlayerKey.currentState!.goToHref(tocItem.href);
-                      widget.closeDrawer();
-                    },
-                  );
-                },
+              child: _buildTocWithSlider(
+                context,
+                tocList: tocList,
               ),
             ),
     );
