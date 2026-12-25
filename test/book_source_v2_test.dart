@@ -1,7 +1,12 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:anx_reader/book_source/book_source.dart';
 import 'package:anx_reader/service/download_notification.dart';
 import 'package:anx_reader/service/import_format.dart';
+import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
+import 'package:anx_reader/service/orphan_files.dart';
+import 'package:charset/charset.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -178,6 +183,94 @@ void main() {
       for (final s in DownloadChapterStatus.values) {
         expect(DownloadChapterStatus.fromDb(s.name), s);
       }
+    });
+  });
+
+  group('txt decode and chapter split', () {
+    test('utf8 bom and plain utf8', () {
+      expect(decodeTxtBytes([0xEF, 0xBB, 0xBF, ...utf8.encode('第一章')]),
+          '第一章');
+      expect(decodeTxtBytes(utf8.encode('正文内容')), '正文内容');
+    });
+    test('gbk chinese not misread as latin1', () {
+      final text = '第一章 少年出山，他走进了江湖，从此风云再起。' * 20;
+      expect(decodeTxtBytes(gbk.encode(text)), text);
+    });
+    test('utf16 bom', () {
+      expect(decodeTxtBytes(utf16.encode('第二章 正文')), contains('第二章'));
+    });
+    test('extra headings: prologue, hui, extra', () {
+      final sections = splitTxtChapters(
+        filename: 'book',
+        content: '序章\n引子正文\n第一回 出山\n正文一\n第二回 入江湖\n正文二\n番外\n番外正文',
+      );
+      expect(sections.map((e) => e.title),
+          containsAll(['序章', '第一回 出山', '第二回 入江湖', '番外']));
+    });
+    test('no headings falls back without losing text', () {
+      final sections =
+          splitTxtChapters(filename: 'book', content: '只有正文没有标题。');
+      expect(sections.single.content, contains('只有正文'));
+    });
+  });
+
+  group('download retry policy', () {
+    test('attempts by error class', () {
+      expect(maxDownloadAttempts('network_timeout'), 4);
+      expect(maxDownloadAttempts('http_server_error'), 3);
+      expect(maxDownloadAttempts('source_rule_error'), 1);
+      expect(maxDownloadAttempts('login_required'), 1);
+      expect(classifyDownloadError('HTTP 503'), 'http_server_error');
+      expect(classifyDownloadError('需要登录'), 'login_required');
+    });
+    test('backoff grows and jitter bounded', () {
+      expect(downloadRetryDelay('network_timeout', 1),
+          const Duration(seconds: 1));
+      expect(downloadRetryDelay('network_timeout', 2),
+          const Duration(seconds: 2));
+      final withJitter =
+          downloadRetryDelay('network_timeout', 1, jitter: 0.5);
+      expect(withJitter.inMilliseconds, inInclusiveRange(1000, 1250));
+      expect(downloadRetryDelay('empty_content', 1), Duration.zero);
+    });
+  });
+
+  group('orphan scan', () {
+    test('only old unreferenced known dirs', () async {
+      final root = await Directory.systemTemp.createTemp('orphan_test');
+      addTearDown(() => root.delete(recursive: true));
+      final old = DateTime.now().subtract(const Duration(days: 2));
+      Future<File> make(String rel, {bool aged = true}) async {
+        final f = File('${root.path}/$rel');
+        await f.parent.create(recursive: true);
+        await f.writeAsString('x' * 10);
+        if (aged) await f.setLastModified(old);
+        return f;
+      }
+
+      final keep = await make('file/keep.epub');
+      await make('file/orphan.epub');
+      await make('file/recent.epub', aged: false);
+      await make('downloads/known/chapters/000001.txt');
+      await make('downloads/gone/chapters/000001.txt');
+      await make('book.partial.epub');
+      await make('random.bin');
+      final scanner = OrphanFileScanner(
+        documentsPath: root.path,
+        referencedPaths: {keep.absolute.path},
+        knownDownloadTaskIds: {'known'},
+      );
+      final report = await scanner.scan();
+      final paths = report.orphans.map((o) => o.path).join('|');
+      expect(paths, contains('orphan.epub'));
+      expect(paths, contains('downloads/gone'));
+      expect(paths, contains('book.partial.epub'));
+      expect(paths, isNot(contains('keep.epub')));
+      expect(paths, isNot(contains('recent.epub')));
+      expect(paths, isNot(contains('downloads/known')));
+      expect(paths, isNot(contains('random.bin')));
+      expect(await scanner.cleanup(report), report.count);
+      expect(await keep.exists(), isTrue);
     });
   });
 }

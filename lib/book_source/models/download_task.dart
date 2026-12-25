@@ -1,5 +1,6 @@
 // [book-source] V2 persisted download task model + state machine.
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
@@ -146,8 +147,40 @@ String classifyDownloadError(Object e) {
   if (s.contains('epub') && s.contains('校验')) {
     return 'epub_validation_error';
   }
+  if (s.contains('vip') || s.contains('付费')) return 'vip_required';
+  if (s.contains('登录失效') || s.contains('需要登录')) {
+    return 'login_required';
+  }
+  if (s.contains('错误页') || s.contains('invalid content')) {
+    return 'content_invalid';
+  }
+  if (s.contains('epub') && s.contains('构建')) return 'epub_build_error';
+  if (s.contains('导入失败') || s.contains('import')) return 'import_error';
   if (s.contains('filesystem') || s.contains('file')) return 'file_io_error';
   return 'source_rule_error';
+}
+
+
+/// Total attempts (first try + retries) by classified error, per the
+/// V2 plan: timeouts retry most, rule/login/empty errors do not
+/// auto-retry (they need user/source fixes, not hammering).
+int maxDownloadAttempts(String errorCode) => switch (errorCode) {
+      'network_timeout' => 4,
+      'network_unavailable' || 'http_server_error' => 3,
+      _ => 1,
+    };
+
+bool isRetryableDownloadError(String errorCode) =>
+    maxDownloadAttempts(errorCode) > 1;
+
+/// Exponential backoff with bounded jitter. [attempt] is 1-based for
+/// the retry about to happen; [jitter] in [0,1) for testability.
+Duration downloadRetryDelay(String errorCode, int attempt,
+    {double jitter = 0}) {
+  if (!isRetryableDownloadError(errorCode)) return Duration.zero;
+  final baseMs = min(1000 << (attempt - 1).clamp(0, 3), 8000);
+  final jitterMs = (jitter.clamp(0, 0.999) * 250).round();
+  return Duration(milliseconds: baseMs + jitterMs);
 }
 
 String downloadTaskKey(String sourceUrl, String bookUrl) =>
@@ -175,6 +208,7 @@ class DownloadTaskRecord {
   String? errorMessage;
   int retryCount;
   bool userConfirmedPartial;
+  int priority;
 
   DownloadTaskRecord({
     required this.id,
@@ -198,6 +232,7 @@ class DownloadTaskRecord {
     this.errorMessage,
     this.retryCount = 0,
     this.userConfirmedPartial = false,
+    this.priority = 0,
   });
 
   factory DownloadTaskRecord.fromMap(Map<String, Object?> m) =>
@@ -223,6 +258,7 @@ class DownloadTaskRecord {
         errorMessage: m['error_message'] as String?,
         retryCount: (m['retry_count'] as int?) ?? 0,
         userConfirmedPartial: (m['user_confirmed_partial'] as int?) == 1,
+        priority: (m['priority'] as int?) ?? 0,
       );
 }
 

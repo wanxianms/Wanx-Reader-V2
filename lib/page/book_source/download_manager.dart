@@ -14,13 +14,16 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:anx_reader/book_source/book_source.dart';
+import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/dao/book.dart' show bookDao;
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/service/book.dart' show getBookMetadata;
 import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/download_notification.dart';
+import 'package:anx_reader/service/orphan_files.dart';
 import 'package:anx_reader/service/storage_space.dart';
+import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -40,6 +43,7 @@ class BookDownloadTask extends ChangeNotifier {
   String? error;
   DownloadTaskStatus status = DownloadTaskStatus.queued;
   String? taskId;
+  int priority = 0;
   bool pauseRequested = false;
   bool cancelRequested = false;
   final List<String> failedTitles = [];
@@ -55,6 +59,45 @@ class BookDownloadTask extends ChangeNotifier {
   }
 }
 
+/// FIFO-with-priority async semaphore. Capacity is read live so
+/// changing the concurrency setting applies to waiting chapters.
+class _PriorityGate {
+  _PriorityGate(this._capacity);
+  final int Function() _capacity;
+  int _active = 0;
+  final List<(int, Completer<void>)> _waiters = [];
+
+  Future<void> acquire(int priority) {
+    if (_active < _capacity() && _waiters.isEmpty) {
+      _active++;
+      return Future.value();
+    }
+    final completer = Completer<void>();
+    _waiters.add((priority, completer));
+    return completer.future;
+  }
+
+  void release() {
+    _active--;
+    while (_waiters.isNotEmpty && _active < _capacity()) {
+      var best = 0;
+      for (var i = 1; i < _waiters.length; i++) {
+        if (_waiters[i].$1 > _waiters[best].$1) best = i;
+      }
+      final waiter = _waiters.removeAt(best);
+      _active++;
+      waiter.$2.complete();
+    }
+  }
+}
+
+class _QueuedJob {
+  _QueuedJob(this.task, this.run, this.seq);
+  final BookDownloadTask task;
+  final Future<void> Function() run;
+  final int seq;
+}
+
 class BookDownloadManager {
   BookDownloadManager._() {
     // Notification pause/resume/cancel buttons (Android FGS).
@@ -62,11 +105,29 @@ class BookDownloadManager {
   }
   static final BookDownloadManager instance = BookDownloadManager._();
 
-  static const int concurrency = 5;
+  /// Configurable global chapter concurrency (Prefs, default 5).
+  static int get concurrency => Prefs().downloadConcurrency;
+
+  /// Configurable per-source chapter concurrency (Prefs, default 2).
+  static int get perSourceConcurrency =>
+      Prefs().downloadPerSourceConcurrency;
+
+  /// At most this many books run at once; the rest wait in the
+  /// priority queue (higher priority first, then FIFO).
+  static const int maxActiveBooks = 2;
 
   final Map<String, BookDownloadTask> _tasks = {};
   late final DownloadDao _downloadDao = DownloadDao(bookSourceDao);
   bool _recoveryStarted = false;
+  final List<_QueuedJob> _queue = [];
+  int _activeBooks = 0;
+  int _jobSeq = 0;
+  late final _PriorityGate _globalGate =
+      _PriorityGate(() => concurrency);
+  final Map<String, _PriorityGate> _sourceGates = {};
+
+  _PriorityGate _gateFor(String sourceUrl) => _sourceGates.putIfAbsent(
+      sourceUrl, () => _PriorityGate(() => perSourceConcurrency));
 
   static String keyOf(String sourceUrl, String bookUrl) =>
       '$sourceUrl\n$bookUrl';
@@ -83,8 +144,10 @@ class BookDownloadManager {
     required SourceBookInfo info,
     required List<SourceChapter> chapters,
     required ProviderContainer container,
+    int priority = 0,
   }) {
-    return _start(source, book, info, chapters, container);
+    return _start(source, book, info, chapters, container,
+        priority: priority);
   }
 
   BookDownloadTask _start(
@@ -92,8 +155,9 @@ class BookDownloadManager {
     SearchBook book,
     SourceBookInfo info,
     List<SourceChapter> chapters,
-    ProviderContainer? container,
-  ) {
+    ProviderContainer? container, {
+    int priority = 0,
+  }) {
     final key = keyOf(source.bookSourceUrl, book.bookUrl);
     final existing = _tasks[key];
     if (existing != null && existing.running) return existing;
@@ -101,10 +165,45 @@ class BookDownloadManager {
       key: key,
       name: info.name.isEmpty ? book.name : info.name,
       total: chapters.length,
-    );
+    )..priority = priority;
     _tasks[key] = task;
-    unawaited(_run(task, source, book, info, chapters, container));
+    _queue.add(_QueuedJob(
+        task, () => _run(task, source, book, info, chapters, container),
+        _jobSeq++));
+    _pumpQueue();
     return task;
+  }
+
+  void _pumpQueue() {
+    _queue.sort((a, b) {
+      final byPriority = b.task.priority.compareTo(a.task.priority);
+      return byPriority != 0 ? byPriority : a.seq.compareTo(b.seq);
+    });
+    while (_activeBooks < maxActiveBooks && _queue.isNotEmpty) {
+      final job = _queue.removeAt(0);
+      if (job.task.cancelRequested) {
+        job.task.running = false;
+        job.task.status = DownloadTaskStatus.cancelled;
+        job.task._tick(force: true);
+        continue;
+      }
+      _activeBooks++;
+      unawaited(job.run().whenComplete(() {
+        _activeBooks--;
+        _pumpQueue();
+      }));
+    }
+  }
+
+  /// Raise/lower a task in the queue; persisted and applied to
+  /// waiting chapter slots immediately.
+  Future<void> setPriority(DownloadTaskRecord record, int priority) async {
+    final clamped = priority.clamp(-10, 10);
+    record.priority = clamped;
+    final runtime = runtimeTaskFor(record);
+    if (runtime != null) runtime.priority = clamped;
+    await _downloadDao.setPriority(record.id, clamped);
+    _pumpQueue();
   }
 
   /// Pause a running task at the next chapter boundary.
@@ -115,7 +214,18 @@ class BookDownloadManager {
 
   void cancel(String sourceUrl, String bookUrl) {
     final task = taskFor(sourceUrl, bookUrl);
-    if (task != null && task.running) task.cancelRequested = true;
+    if (task == null || !task.running) return;
+    task.cancelRequested = true;
+    // Still queued: drop it now instead of waiting for a slot.
+    final before = _queue.length;
+    _queue.removeWhere((job) => job.task == task);
+    if (_queue.length != before) {
+      task.running = false;
+      task.status = DownloadTaskStatus.cancelled;
+      task._tick(force: true);
+      unawaited(DownloadNotification.remove(task.key));
+      _pumpQueue();
+    }
   }
 
   /// Retry only failed chapters of a finished/failed task. Succeeded
@@ -212,7 +322,8 @@ class BookDownloadManager {
       bookUrl: record.bookUrl,
       sourceUrl: record.sourceUrl,
     );
-    _start(source, book, info, chapters, container);
+    _start(source, book, info, chapters, container,
+        priority: record.priority);
     return true;
   }
 
@@ -280,6 +391,53 @@ class BookDownloadManager {
       total: task.total,
       state: paused ? 'paused' : 'running',
     ));
+  }
+
+  /// Orphan scan (read-only): unreferenced book/cover files, cache
+  /// dirs of deleted tasks, stale temp EPUBs. Recent files skipped.
+  Future<OrphanScanReport> scanOrphans() async {
+    final docs = await getApplicationDocumentsDirectory();
+    final referenced = <String>{};
+    void addPath(String? path) {
+      if (path == null || path.isEmpty) return;
+      referenced.add(p.normalize(p.absolute(path)));
+      if (!p.isAbsolute(path)) {
+        referenced.add(p.normalize(p.join(documentPath, path)));
+      }
+    }
+
+    for (final book in await bookDao.selectBooks()) {
+      addPath(book.fileFullPath);
+      addPath(book.coverFullPath);
+      addPath(book.filePath);
+      addPath(book.coverPath);
+    }
+    for (final path in await bookSourceDao.listDownloadedEpubPaths()) {
+      addPath(path);
+    }
+    final tasks = await _downloadDao.listAll();
+    for (final t in tasks) {
+      addPath(t.epubTempPath);
+    }
+    return OrphanFileScanner(
+      documentsPath: docs.path,
+      referencedPaths: referenced,
+      knownDownloadTaskIds: tasks.map((t) => t.id).toSet(),
+    ).scan();
+  }
+
+  Future<int> cleanupOrphans(OrphanScanReport report) async {
+    // Re-scan references at delete time via a fresh scanner.
+    final fresh = await scanOrphans();
+    final wanted = report.orphans.map((o) => o.path).toSet();
+    final safe = OrphanScanReport(
+        fresh.orphans.where((o) => wanted.contains(o.path)).toList());
+    final docs = await getApplicationDocumentsDirectory();
+    return OrphanFileScanner(
+      documentsPath: docs.path,
+      referencedPaths: const {},
+      knownDownloadTaskIds: const {},
+    ).cleanup(safe);
   }
 
   /// Chapters of a persisted task, for the task detail page.
@@ -357,7 +515,8 @@ class BookDownloadManager {
         );
         // Move back to a resumable state; _run re-queues via upsert.
         record.status = DownloadTaskStatus.waitingRetry;
-        _start(source, book, info, chapters, null);
+        _start(source, book, info, chapters, null,
+            priority: record.priority);
       }
     } catch (_) {
       // Recovery must never block app startup.
@@ -401,6 +560,7 @@ class BookDownloadManager {
         intro: info.intro.isEmpty ? book.intro : info.intro,
         tocUrl: info.tocUrl,
         totalChapters: chapters.length,
+        priority: task.priority,
       ));
       final rec = record;
       task.taskId = rec.id;
@@ -718,22 +878,44 @@ class BookDownloadManager {
         await bookSourceDao.getChapter(source.bookSourceUrl, chapter.url);
     if (text == null) {
       Object? lastError;
-      for (var attempt = 0; attempt < 2; attempt++) {
+      // Classified retry with exponential backoff + jitter (V2 plan
+      // 4.7): timeouts/server errors retry, rule/login/empty don't.
+      // Global + per-source gates bound real network concurrency;
+      // cache hits above never consume a slot.
+      var attempt = 0;
+      while (true) {
+        attempt++;
+        await _globalGate.acquire(task.priority);
         try {
-          text = await bookSourceService.content(source, chapter.url);
-          if (text.trim().isEmpty) {
-            throw StateError('正文为空');
+          await _gateFor(source.bookSourceUrl).acquire(task.priority);
+          try {
+            text = await bookSourceService.content(source, chapter.url);
+          } finally {
+            _gateFor(source.bookSourceUrl).release();
           }
-          await bookSourceDao.putChapter(
-              source.bookSourceUrl, chapter.url, chapter.title, text);
-          break;
         } catch (e) {
           lastError = e;
           text = null;
-          if (attempt == 0) {
-            await Future<void>.delayed(const Duration(seconds: 1));
-          }
+        } finally {
+          _globalGate.release();
         }
+        if (text != null && text.trim().isEmpty) {
+          lastError = StateError('正文为空');
+          text = null;
+        }
+        if (text != null) {
+          await bookSourceDao.putChapter(
+              source.bookSourceUrl, chapter.url, chapter.title, text);
+          break;
+        }
+        final code = classifyDownloadError(lastError ?? 'unknown');
+        if (attempt >= maxDownloadAttempts(code) ||
+            task.cancelRequested ||
+            task.pauseRequested) {
+          break;
+        }
+        await Future<void>.delayed(downloadRetryDelay(code, attempt,
+            jitter: Random().nextDouble()));
       }
       if (text == null) {
         task.failed++;

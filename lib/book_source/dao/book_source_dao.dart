@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS download_tasks(
   error_code TEXT, error_message TEXT,
   created_at INTEGER, updated_at INTEGER, started_at INTEGER,
   finished_at INTEGER, retry_count INTEGER DEFAULT 0,
-  user_confirmed_partial INTEGER DEFAULT 0)''');
+  user_confirmed_partial INTEGER DEFAULT 0,
+  priority INTEGER DEFAULT 0)''');
     await db.execute('''
 CREATE TABLE IF NOT EXISTS download_chapters(
   id TEXT PRIMARY KEY, task_id TEXT NOT NULL,
@@ -110,6 +111,24 @@ CREATE TABLE IF NOT EXISTS download_chapters(
             'ALTER TABLE source_books ADD COLUMN ${col.key} ${col.value}');
       }
     }
+    final taskCols = await db.rawQuery('PRAGMA table_info(download_tasks)');
+    if (!taskCols.any((c) => c['name'] == 'priority')) {
+      await db.execute(
+          'ALTER TABLE download_tasks ADD COLUMN priority INTEGER DEFAULT 0');
+    }
+    await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_dt_priority ON download_tasks(priority DESC, updated_at ASC)');
+  }
+
+  Future<List<String>> listDownloadedEpubPaths() async {
+    final database = await db;
+    final rows = await database.query('source_books',
+        columns: ['epub_path'], where: 'epub_path IS NOT NULL');
+    return rows
+        .map((r) => r['epub_path'] as String?)
+        .whereType<String>()
+        .where((e) => e.isNotEmpty)
+        .toList();
   }
 
   /// Link a downloaded source book to its library record (V2).

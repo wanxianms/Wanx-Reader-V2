@@ -411,6 +411,24 @@ class Prefs extends ChangeNotifier {
     return prefs.getInt('awakeTime') ?? 5;
   }
 
+  /// V2 download queue: global chapter concurrency (1-10, default 5).
+  set downloadConcurrency(int value) {
+    prefs.setInt('downloadConcurrency', value.clamp(1, 10));
+    notifyListeners();
+  }
+
+  int get downloadConcurrency =>
+      (prefs.getInt('downloadConcurrency') ?? 5).clamp(1, 10);
+
+  /// V2 download queue: per-source chapter concurrency (1-5, default 2).
+  set downloadPerSourceConcurrency(int value) {
+    prefs.setInt('downloadPerSourceConcurrency', value.clamp(1, 5));
+    notifyListeners();
+  }
+
+  int get downloadPerSourceConcurrency =>
+      (prefs.getInt('downloadPerSourceConcurrency') ?? 2).clamp(1, 5);
+
   set shownUpdateVersion(String version) {
     prefs.setString('shownUpdateVersion', version);
   }

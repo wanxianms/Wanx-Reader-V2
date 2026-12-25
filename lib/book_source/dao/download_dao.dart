@@ -30,6 +30,7 @@ class DownloadDao {
         'toc_url': t.tocUrl,
         'status': DownloadTaskStatus.queued.dbValue,
         'total_chapters': t.totalChapters,
+        'priority': t.priority,
         'created_at': _now,
         'updated_at': _now,
       });
@@ -48,6 +49,7 @@ class DownloadDao {
         'status': DownloadTaskStatus.queued.dbValue,
         'error_code': null,
         'error_message': null,
+        'priority': t.priority,
         'retry_count': existing.retryCount + 1,
         'updated_at': _now,
       },
@@ -75,7 +77,7 @@ class DownloadDao {
     final rows = await db.query('download_tasks',
         where: 'status IN ($marks)',
         whereArgs: statuses.map((s) => s.dbValue).toList(),
-        orderBy: 'updated_at ASC');
+        orderBy: 'priority DESC, updated_at ASC');
     return rows.map(DownloadTaskRecord.fromMap).toList();
   }
 
@@ -206,8 +208,15 @@ class DownloadDao {
   Future<List<DownloadTaskRecord>> listAll() async {
     final db = await _db;
     final rows =
-        await db.query('download_tasks', orderBy: 'updated_at DESC');
+        await db.query('download_tasks', orderBy: 'priority DESC, updated_at DESC');
     return rows.map(DownloadTaskRecord.fromMap).toList();
+  }
+
+  Future<void> setPriority(String taskId, int priority) async {
+    final db = await _db;
+    await db.update('download_tasks',
+        {'priority': priority.clamp(-10, 10), 'updated_at': _now},
+        where: 'id = ?', whereArgs: [taskId]);
   }
 
   Future<void> deleteTask(String taskId) async {
