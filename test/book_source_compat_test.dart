@@ -4,6 +4,8 @@
 import 'package:anx_reader/book_source/engine/analyze_rule.dart';
 import 'package:anx_reader/book_source/engine/analyze_url.dart';
 import 'package:anx_reader/book_source/engine/chinese_convert.dart';
+import 'package:anx_reader/book_source/engine/js_engine.dart';
+import 'package:anx_reader/book_source/engine/webview_js_engine.dart';
 import 'package:anx_reader/book_source/models/book_source.dart';
 import 'package:anx_reader/book_source/service/source_service.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -384,4 +386,34 @@ void main() {
           isEmpty);
     });
   });
+
+  group('cross-source isolation helpers', () {
+    test('stripScriptWrapper removes rule wrappers only', () {
+      expect(WebViewJsEngine.stripScriptWrapper('<js>result</js>'), 'result');
+      expect(WebViewJsEngine.stripScriptWrapper(' @js: result '), 'result');
+      expect(WebViewJsEngine.stripScriptWrapper('result'), 'result');
+      expect(WebViewJsEngine.stripScriptWrapper('{a:1}'), '{a:1}');
+    });
+
+    test('chained rule after </js> applies to script output', () async {
+      final service = SourceService(jsEngine: _FixedJsEngine());
+      final source = BookSource.fromJson(<String, dynamic>{
+        'bookSourceUrl': 'https://example.com',
+        'bookSourceName': 'x',
+      });
+      final value = await service.getValue(
+          source, html, '<js>fetchBooks()</js>\$.data.books');
+      expect(value, contains('"name":"甲"'));
+      expect(value, contains('"name":"乙"'));
+      final scalar = await service.getValue(
+          source, html, '<js>fetchTitle()</js>\$.title');
+      expect(scalar, '总标题');
+    });
+  });
+}
+
+class _FixedJsEngine implements JsEngine {
+  @override
+  Future<String> eval(String script, JsContext context) async =>
+      script.contains('fetchTitle') ? _json : _json;
 }

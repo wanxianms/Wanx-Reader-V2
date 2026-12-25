@@ -130,7 +130,32 @@ class WebViewJsEngine implements JsEngine {
       await _webView!.run();
       await ready.future.timeout(const Duration(seconds: 15),
           onTimeout: () {});
-    }();
+      if (_controller == null) {
+        // Startup timed out without a controller: do not cache the
+        // failed attempt forever, the next eval must retry fresh.
+        _starting = null;
+        _webView = null;
+      }
+    }().catchError((Object e) {
+      _starting = null;
+      _controller = null;
+      _webView = null;
+      throw e;
+    });
+  }
+
+  /// Dispose the headless WebView so the next eval starts from a
+  /// clean JS realm. Used when a script hangs (evaluateJavascript
+  /// timed out but the JS thread is still busy): without this, one
+  /// bad source blocks every later source behind the serial queue.
+  void _resetWebView() {
+    final view = _webView;
+    _webView = null;
+    _controller = null;
+    _starting = null;
+    if (view != null) {
+      unawaited(view.dispose().catchError((_) {}));
+    }
   }
 
   @override
@@ -140,7 +165,24 @@ class WebViewJsEngine implements JsEngine {
     return run;
   }
 
-  Future<String> _evalNow(String script, JsContext context) async {
+  /// Strip Legado rule wrappers some callers pass through raw
+  /// (loginUrl / action / formatJs / preUpdateJs may carry them):
+  /// `<js>...</js>`, a leading `@js:` and a BOM. Plain scripts are
+  /// returned unchanged.
+  static String stripScriptWrapper(String script) {
+    var s = script.trim();
+    if (s.startsWith('\uFEFF')) s = s.substring(1).trimLeft();
+    if (s.startsWith('<js>')) {
+      final end = s.indexOf('</js>');
+      s = (end < 0 ? s.substring(4) : s.substring(4, end)).trim();
+    } else if (s.startsWith('@js:')) {
+      s = s.substring(4).trim();
+    }
+    return s;
+  }
+
+  Future<String> _evalNow(String rawScript, JsContext context) async {
+    final script = stripScriptWrapper(rawScript);
     await _ensureStarted();
     final controller = _controller;
     if (controller == null) {
@@ -173,16 +215,36 @@ class WebViewJsEngine implements JsEngine {
     // Two-pass: a cache miss aborts the script with a marker; fetch the
     // missing bodies, then re-run. Scripts are expected to be idempotent
     // up to the ajax call (same assumption as other two-pass engines).
-    for (var pass = 0; pass < 12; pass++) {
+    // Sequential java.ajax in a loop (e.g. paging through a bookcase)
+    // needs one pass per request, so allow many passes but bound the
+    // total time (browser-login waiting does not count) so one source
+    // cannot occupy the serial queue indefinitely.
+    var deadline = DateTime.now().add(const Duration(seconds: 150));
+    for (var pass = 0; pass < 80; pass++) {
+      if (DateTime.now().isAfter(deadline)) {
+        await _saveStore(sourceUrl, store, storeBefore);
+        throw const JsNotSupported('JS 执行超时（请求过多或脚本过慢），已停止该书源脚本');
+      }
       final wrapped = _wrap(script, context,
           loginInfo: loginInfo,
           store: store,
           ajaxCache: ajaxCache,
           browserResults: browserResults);
-      final raw = await controller
-          .evaluateJavascript(source: wrapped)
-          .timeout(const Duration(seconds: 30));
+      final Object? raw;
+      try {
+        raw = await controller
+            .evaluateJavascript(source: wrapped)
+            .timeout(const Duration(seconds: 30));
+      } on TimeoutException {
+        // The JS thread is still busy (infinite/long loop): every
+        // later eval would queue behind it and time out too, making
+        // all sources look broken. Recreate the WebView instead.
+        _resetWebView();
+        await _saveStore(sourceUrl, store, storeBefore);
+        throw const JsNotSupported('JS 执行超时，引擎已重置，请重试');
+      }
       if (raw == null) {
+        _resetWebView();
         // Wrapper always returns a JSON string; null means the JS threw
         // outside its try/catch (or a syntax error). Surface it instead
         // of silently returning '' (which blanked the explore page).
@@ -227,6 +289,7 @@ class WebViewJsEngine implements JsEngine {
         final title = '${browser['title'] ?? ''}';
         if (url.isNotEmpty && !browserResults.containsKey(url)) {
           String? body;
+          final waitStart = DateTime.now();
           if (onStartBrowser != null) {
             // In-app WebView page; it syncs cookies into http and
             // returns the final page HTML for the script.
@@ -238,6 +301,7 @@ class WebViewJsEngine implements JsEngine {
                 mode: LaunchMode.externalApplication);
           }
           browserResults[url] = body ?? '';
+          deadline = deadline.add(DateTime.now().difference(waitStart));
           await _syncLoginState(context, store, url);
         }
         continue;
@@ -427,6 +491,113 @@ class WebViewJsEngine implements JsEngine {
     }
     return '''
 (function(){ try {
+  // ---- Cross-source isolation -------------------------------------
+  // One headless WebView serves every source serially, so anything a
+  // jsLib/script leaves on window, document, built-in prototypes,
+  // web storage or timers would leak into the next source (the
+  // "one source works, then all break" failure). Snapshot that state
+  // before running and restore it on every return path below.
+  var __snap = (function(){
+    var targets = [window];
+    try { targets.push(document); } catch (e) {}
+    [String, Array, Object, Number, Boolean, RegExp, Function, Date,
+     Promise, Error].forEach(function(C){
+      if (C && C.prototype) targets.push(C.prototype);
+    });
+    var saved = targets.map(function(t){
+      var keys = {};
+      try {
+        Object.getOwnPropertyNames(t).forEach(function(k){
+          try { keys[k] = Object.getOwnPropertyDescriptor(t, k); }
+          catch (e) {}
+        });
+      } catch (e) {}
+      return {t: t, keys: keys};
+    });
+    var storage = {};
+    ['localStorage', 'sessionStorage'].forEach(function(n){
+      try {
+        var s = window[n], o = {};
+        for (var i = 0; i < s.length; i++) {
+          var k = s.key(i); o[k] = s.getItem(k);
+        }
+        storage[n] = o;
+      } catch (e) {}
+    });
+    var bodyHtml = null;
+    try { bodyHtml = document.body ? document.body.innerHTML : null; }
+    catch (e) {}
+    return {saved: saved, storage: storage, bodyHtml: bodyHtml};
+  })();
+  var __timers = [], __listeners = [];
+  var __origSetTimeout = window.setTimeout;
+  var __origSetInterval = window.setInterval;
+  var __origClearTimeout = window.clearTimeout;
+  var __origClearInterval = window.clearInterval;
+  try {
+    window.setTimeout = function(){
+      var id = __origSetTimeout.apply(window, arguments);
+      __timers.push(id); return id;
+    };
+    window.setInterval = function(){
+      var id = __origSetInterval.apply(window, arguments);
+      __timers.push(id); return id;
+    };
+  } catch (e) {}
+  function __patchListeners(target){
+    if (!target || !target.addEventListener) return;
+    var orig = target.addEventListener;
+    try {
+      target.addEventListener = function(type, fn, opts){
+        __listeners.push([target, type, fn, opts]);
+        return orig.call(target, type, fn, opts);
+      };
+    } catch (e) {}
+  }
+  __patchListeners(window);
+  try { __patchListeners(document); } catch (e) {}
+  function __cleanup(){
+    __timers.forEach(function(id){
+      try { __origClearTimeout(id); } catch (e) {}
+      try { __origClearInterval(id); } catch (e) {}
+    });
+    __listeners.forEach(function(l){
+      try { l[0].removeEventListener(l[1], l[2], l[3]); } catch (e) {}
+    });
+    __snap.saved.forEach(function(entry){
+      var t = entry.t, keys = entry.keys;
+      try {
+        Object.getOwnPropertyNames(t).forEach(function(k){
+          if (!(k in keys)) { try { delete t[k]; } catch (e) {} }
+        });
+      } catch (e) {}
+      Object.keys(keys).forEach(function(k){
+        try {
+          var cur = Object.getOwnPropertyDescriptor(t, k);
+          if (!cur || cur.value !== keys[k].value ||
+              cur.get !== keys[k].get || cur.set !== keys[k].set) {
+            Object.defineProperty(t, k, keys[k]);
+          }
+        } catch (e) {}
+      });
+    });
+    Object.keys(__snap.storage).forEach(function(n){
+      try {
+        var s = window[n], o = __snap.storage[n], cur = [];
+        for (var i = 0; i < s.length; i++) cur.push(s.key(i));
+        cur.forEach(function(k){ if (!(k in o)) s.removeItem(k); });
+        Object.keys(o).forEach(function(k){
+          if (s.getItem(k) !== o[k]) s.setItem(k, o[k]);
+        });
+      } catch (e) {}
+    });
+    try {
+      if (__snap.bodyHtml !== null && document.body &&
+          document.body.innerHTML !== __snap.bodyHtml) {
+        document.body.innerHTML = __snap.bodyHtml;
+      }
+    } catch (e) {}
+  }
   var result = ${jsonEncode(context.result ?? '')};
   var baseUrl = ${jsonEncode(context.baseUrl ?? context.source.bookSourceUrl)};
   var src = baseUrl;
@@ -656,6 +827,55 @@ class WebViewJsEngine implements JsEngine {
     parseBodyFragment: function(html){ return __parseHtml(html); },
     connect: function(url){ return { get: function(){ return __parseHtml(__ajaxBody(url, null)); }, post: function(){ return __parseHtml(__ajaxBody(url, {method:'POST'})); }, header: function(){ return this; }, data: function(){ return this; }, timeout: function(){ return this; }, userAgent: function(){ return this; }, ignoreContentType: function(){ return this; } }; }
   }, nodes: {}, select: {} }, mozilla: { javascript: {} } };
+  // Legado passes `result` as a Jsoup element / response object in
+  // some rules, so scripts call result.select(...) / result.body()
+  // on what is a plain string here. Add those as temporary
+  // String/Array prototype methods (typeof result stays 'string',
+  // which other scripts check); __cleanup removes them after eval.
+  function __defProto(proto, name, fn){
+    try {
+      if (!(name in proto)) {
+        Object.defineProperty(proto, name, {
+          value: fn, writable: true, configurable: true,
+          enumerable: false
+        });
+      }
+    } catch (e) {}
+  }
+  ['select', 'selectFirst', 'text', 'html', 'outerHtml', 'attr']
+      .forEach(function(name){
+    __defProto(String.prototype, name, function(){
+      var doc = __parseHtml(String(this));
+      return doc[name].apply(doc, arguments);
+    });
+  });
+  __defProto(String.prototype, 'body', function(){ return String(this); });
+  __defProto(String.prototype, 'code', function(){ return 200; });
+  __defProto(String.prototype, 'get', function(k){
+    try {
+      var o = JSON.parse(String(this));
+      var v = o == null ? null : o[k];
+      return v == null ? '' : v;
+    } catch (e) { return ''; }
+  });
+  ['select', 'text', 'html', 'outerHtml', 'attr'].forEach(function(name){
+    __defProto(Array.prototype, name, function(){
+      var nodes = [];
+      for (var i = 0; i < this.length; i++) {
+        if (this[i] && this[i]._node) nodes.push(this[i]._node);
+      }
+      var els = nodes.length ? __els(nodes)
+          : __parseHtml(this.join('')).select('body > *');
+      return els[name].apply(els, arguments);
+    });
+  });
+  __defProto(Array.prototype, 'first', function(){
+    return this.length ? this[0] : null;
+  });
+  __defProto(Array.prototype, 'last', function(){
+    return this.length ? this[this.length - 1] : null;
+  });
+  __defProto(Array.prototype, 'size', function(){ return this.length; });
   // ---- Synchronous AES (ECB/CBC/GCM) for Legado crypto APIs ----
   var __aesSbox=null,__aesInvSbox=null;
   function __gfMul(a,b){ var p=0; for(var i=0;i<8;i++){ if(b&1)p^=a; var hi=a&0x80; a=(a<<1)&255; if(hi)a^=0x1b; b>>=1; } return p; }
@@ -2317,15 +2537,24 @@ class WebViewJsEngine implements JsEngine {
       try {
         __out = __run.call(__scope, __script);
       } catch (e) {
-        // Top-level `return` in the script: retry function-wrapped.
-        // (A plain /return/ test would misfire on nested callbacks.)
-        if (e instanceof SyntaxError && /\\breturn\\b/.test(__script)) {
+        if (!(e instanceof SyntaxError)) throw e;
+        // Syntax-only fallbacks, in order:
+        // 1. Object-literal / JSON scripts ("{...}") parse as a block
+        //    in statement position ("Unexpected token '{'"); retry
+        //    parenthesised as an expression.
+        // 2. Top-level `return`: retry function-wrapped.
+        var __done = false;
+        try {
+          __out = __run.call(__scope, '(' + __script + ')');
+          __done = true;
+        } catch (e2) {
+          if (!(e2 instanceof SyntaxError)) throw e2;
+        }
+        if (!__done) {
           var __runFn = function(s){
             with (__scope) { return eval('(function(){' + s + '})'); }
           };
           __out = __runFn.call(__scope, __script).call(__scope);
-        } else {
-          throw e;
         }
       }
     }
@@ -2337,8 +2566,10 @@ class WebViewJsEngine implements JsEngine {
     } else {
       __value = __outToString(__out);
     }
+    __cleanup();
     return JSON.stringify({ok: true, value: __value, store: __store});
   } catch (e) {
+    __cleanup();
     if (e && e.__wanxAjax) {
       return JSON.stringify({ok: false, ajax: e.__wanxAjax, store: __store});
     }
@@ -2351,6 +2582,7 @@ class WebViewJsEngine implements JsEngine {
     return JSON.stringify({ok: false, error: String(e && e.message ? e.message : e) + (e && e.stack ? '\\n' + String(e.stack).substring(0, 500) : ''), store: __store});
   }
   } catch (e) {
+    try { __cleanup(); } catch (ignored) {}
     return JSON.stringify({ok: false, error: 'JS包装层错误: ' + String(e && e.message ? e.message : e) + (e && e.stack ? '\\n' + String(e.stack).substring(0, 500) : ''), store: (typeof __store !== 'undefined' && __store) ? __store : {}});
   }
 })()

@@ -143,7 +143,11 @@ class SourceService {
             _ctx(source, result: value, baseUrl: node.baseUrl));
       }
       if (rest.startsWith('##')) return _purify(value, rest);
-      return value + rest;
+      // Chained rule after </js>, e.g. bookList:
+      // `<js>return java.ajax(url)</js>$.data.books` or
+      // `<js>...</js>.novel_cell`: the rest is a rule applied to the
+      // script output, not literal text to append.
+      return _applyChainedRule(source, value, node.baseUrl, rest);
     }
     // @js: form (jsIdx >= 0 here, since ruleNeedsJs matched something).
     final base = rule.substring(0, jsIdx).trim();
@@ -152,6 +156,42 @@ class SourceService {
         base.isEmpty ? node.nodeContent : await _baseResult(source, node, base);
     return jsEngine.eval(
         script, _ctx(source, result: result, baseUrl: node.baseUrl));
+  }
+
+  /// Apply a rule chained after `</js>` to the script [value].
+  /// List-shaped results (several nodes, or a `[*]`/`||`/`&&` rule)
+  /// are returned as a JSON array so list callers (_getElements)
+  /// can expand them; a single scalar keeps getString semantics.
+  Future<String> _applyChainedRule(
+      BookSource source, String value, String baseUrl, String rest) async {
+    final node = AnalyzeRule(value, baseUrl: baseUrl);
+    if (ruleNeedsJs(rest)) return getValue(source, node, rest);
+    final List<AnalyzeRule> nodes;
+    try {
+      nodes = node.getElements(rest);
+    } catch (_) {
+      return node.getString(rest);
+    }
+    final listLike = rest.contains('[*]') ||
+        rest.contains('||') ||
+        rest.contains('&&') ||
+        nodes.length > 1;
+    if (!listLike) {
+      final scalar = node.getString(rest);
+      return scalar.isNotEmpty
+          ? scalar
+          : (nodes.isEmpty ? '' : nodes.first.nodeContent);
+    }
+    if (nodes.isEmpty) return '[]';
+    final items = nodes.map((n) {
+      final content = n.nodeContent;
+      try {
+        return jsonDecode(content);
+      } catch (_) {
+        return content;
+      }
+    }).toList();
+    return jsonEncode(items);
   }
 
   /// Base part of a JS rule: recurse if it contains JS itself, else
@@ -232,7 +272,16 @@ class SourceService {
         return [AnalyzeRule.fromJsonNode(decoded, baseUrl: baseUrl)];
       }
     } catch (_) {}
-    if (text.contains('<')) return [AnalyzeRule(text, baseUrl: baseUrl)];
+    if (text.contains('<')) {
+      // JS list rules may return sibling elements as one HTML string;
+      // split top-level children so each becomes a book/chapter node.
+      try {
+        final children =
+            AnalyzeRule(text, baseUrl: baseUrl).getElements('body > *');
+        if (children.length > 1) return children;
+      } catch (_) {}
+      return [AnalyzeRule(text, baseUrl: baseUrl)];
+    }
     return text
         .split('\n')
         .map((e) => e.trim())
@@ -394,10 +443,16 @@ class SourceService {
     }
   }
 
+  /// Node count from the most recent _parseBookList, for empty-list
+  /// diagnostics without re-running the (possibly JS) list rule.
+  int _lastNodeCount = 0;
+
   Future<List<SearchBook>> _parseBookList(
       BookSource source, AnalyzeRule rule, SearchRule r) async {
     final books = <SearchBook>[];
-    for (final node in await _getElements(source, rule, r.bookList)) {
+    final nodes = await _getElements(source, rule, r.bookList);
+    _lastNodeCount = nodes.length;
+    for (final node in nodes) {
       Future<String> g(String x) =>
           x.isEmpty ? Future.value('') : getValue(source, node, x);
       final name = await g(r.name);
@@ -580,11 +635,14 @@ class SourceService {
         : source.ruleExplore;
     final books = await _parseBookList(source, rule, exploreRule);
     if (books.isEmpty) {
-      final nodes = exploreRule.bookList.trim().isEmpty
-          ? 0
-          : (await _getElements(source, rule, exploreRule.bookList)).length;
+      // Do not re-run the list rule for diagnostics: a JS bookList
+      // would repeat its requests (and queue behind other sources).
+      final nodes = exploreRule.bookList.trim().isEmpty ? 0 : _lastNodeCount;
+      final listRule = exploreRule.bookList.trim();
+      final shownRule =
+          listRule.length > 80 ? '${listRule.substring(0, 80)}…' : listRule;
       lastEmptyReason = nodes == 0
-          ? '列表规则未匹配到任何节点(bookList: ${exploreRule.bookList})，'
+          ? '列表规则未匹配到任何节点(bookList: $shownRule)，'
               '响应长度 ${rule.content.length}'
           : '匹配到 $nodes 个节点但书名/链接为空(name: ${exploreRule.name}, '
               'bookUrl: ${exploreRule.bookUrl})';
