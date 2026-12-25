@@ -154,6 +154,23 @@ class WebViewJsEngine implements JsEngine {
       await realm.webView!.run();
       await ready.future.timeout(const Duration(seconds: 15),
           onTimeout: () {});
+      // onLoadStop can fire before the JS context actually answers
+      // evaluateJavascript (fresh headless realm): the first eval
+      // then returns null even though the wrapper is fine. Probe
+      // until the context responds so the first real eval of a new
+      // realm does not fail as "no return value".
+      final controller = realm.controller;
+      if (controller != null) {
+        for (var i = 0; i < 15; i++) {
+          try {
+            final probe = await controller
+                .evaluateJavascript(source: '1')
+                .timeout(const Duration(seconds: 2));
+            if (probe != null && '$probe' != 'null') break;
+          } catch (_) {}
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+      }
       if (realm.controller == null) {
         // Startup timed out without a controller: do not cache the
         // failed attempt forever, the next eval must retry fresh.
@@ -254,17 +271,29 @@ class WebViewJsEngine implements JsEngine {
         await _saveStore(sourceUrl, store, storeBefore);
         throw const JsNotSupported('JS 执行超时（请求过多或脚本过慢），已停止该书源脚本');
       }
-      final wrapped = _wrap(script, context,
-          loginInfo: loginInfo,
-          store: store,
-          ajaxCache: ajaxCache,
-          browserResults: browserResults);
-      final Object? raw;
-      try {
-        raw = await controller
-            .evaluateJavascript(source: wrapped)
-            .timeout(const Duration(seconds: 30));
-      } on TimeoutException {
+      // A null return means the wrapper never produced its JSON:
+      // either the fresh realm was not answering yet, or the raw
+      // jsLib interpolated into the wrapper broke parsing of the
+      // whole script (outer try never runs). Retry once as-is
+      // (readiness race), then once with jsLib handed over as an
+      // eval string so its syntax errors are caught and reported
+      // instead of blanking the eval. Only reset the realm after
+      // all attempts fail: resetting on first null makes the next
+      // source start from another fresh realm and hit the same race.
+      Object? raw;
+      var nullAttempts = 0;
+      while (true) {
+        final wrapped = _wrap(script, context,
+            loginInfo: loginInfo,
+            store: store,
+            ajaxCache: ajaxCache,
+            browserResults: browserResults,
+            libViaEval: nullAttempts >= 2);
+        try {
+          raw = await controller
+              .evaluateJavascript(source: wrapped)
+              .timeout(const Duration(seconds: 30));
+        } on TimeoutException {
         // The JS thread is still busy (infinite/long loop): dispose
         // this source's realm so its next eval starts clean instead
         // of queueing behind the wedged script.
@@ -276,14 +305,18 @@ class WebViewJsEngine implements JsEngine {
         // it so later evals of this source self-heal.
         _resetRealm(sourceUrl);
         await _saveStore(sourceUrl, store, storeBefore);
-        throw JsNotSupported('JS 执行失败，引擎已重置，请重试: $e');
-      }
-      if (raw == null) {
-        _resetRealm(sourceUrl);
-        // Wrapper always returns a JSON string; null means the JS threw
-        // outside its try/catch (or a syntax error). Surface it instead
-        // of silently returning '' (which blanked the explore page).
-        throw const JsNotSupported('JS 执行无返回值（包装层语法错误或 WebView 未就绪）');
+          throw JsNotSupported('JS 执行失败，引擎已重置，请重试: $e');
+        }
+        if (raw != null && '$raw' != 'null') break;
+        nullAttempts++;
+        if (nullAttempts > 2) {
+          _resetRealm(sourceUrl);
+          await _saveStore(sourceUrl, store, storeBefore);
+          throw const JsNotSupported(
+              'JS 执行无返回值（重试后仍无响应，脚本或其公共库可能有语法错误）');
+        }
+        await Future<void>.delayed(
+            Duration(milliseconds: 300 * nullAttempts));
       }
       var text = raw.toString();
       // Android may return the JS string JSON-quoted.
@@ -472,6 +505,7 @@ class WebViewJsEngine implements JsEngine {
     required Map<String, dynamic> store,
     required Map<String, String> ajaxCache,
     required Map<String, String> browserResults,
+    bool libViaEval = false,
   }) {
     final loginJson = jsonEncode(loginInfo);
     // Names declared by jsLib (top-level function/var/let/const) so the
@@ -2614,7 +2648,7 @@ class WebViewJsEngine implements JsEngine {
       };
       __bindLib(${jsonEncode(libFuncNames)}, true);
       __bindLib(${jsonEncode(libVarNames)}, false);
-      ${context.source.jsLib}
+      ${libViaEval ? 'eval(${jsonEncode(context.source.jsLib)});' : context.source.jsLib}
       __bindLib(${jsonEncode(libFuncNames)}, true);
       __bindLib(${jsonEncode(libVarNames)}, false);
       ${jsonEncode(libThisNames)}.forEach(function(n){

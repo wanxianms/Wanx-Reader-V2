@@ -8,7 +8,9 @@ import 'package:anx_reader/book_source/engine/webview_js_engine.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/page/book_source/source_edit_page.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:anx_reader/utils/share_file.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SourceListPage extends StatefulWidget {
@@ -252,6 +254,8 @@ class _SourceListPageState extends State<SourceListPage> {
       return;
     }
     final results = <String>[];
+    final records = <Map<String, dynamic>>[];
+    final startedAt = DateTime.now();
     var cancelled = false;
     var done = false;
     void Function(void Function())? refresh;
@@ -272,6 +276,12 @@ class _SourceListPageState extends State<SourceListPage> {
               ),
             ),
             actions: [
+              TextButton(
+                onPressed: records.isEmpty
+                    ? null
+                    : () => _exportCheckResults(records, startedAt),
+                child: const Text('导出'),
+              ),
               TextButton(
                 onPressed: () {
                   cancelled = true;
@@ -296,10 +306,46 @@ class _SourceListPageState extends State<SourceListPage> {
               ));
       results.add(
           '${result.ok ? '✓' : '✗'} ${source.bookSourceName}：${result.message}');
+      records.add({
+        'name': source.bookSourceName,
+        'url': source.bookSourceUrl,
+        'ok': result.ok,
+        'keyword': result.keyword,
+        'count': result.count,
+        'message': result.message,
+        'time': DateTime.now().toIso8601String(),
+      });
       if (!cancelled) refresh?.call(() {});
     }
     done = true;
     if (!cancelled) refresh?.call(() {});
+  }
+
+  /// Export check results as a JSON file (with a readable text
+  /// summary inside the share title flow): write to temp dir and
+  /// hand to the system share sheet so the user can save/send it.
+  Future<void> _exportCheckResults(
+      List<Map<String, dynamic>> records, DateTime startedAt) async {
+    try {
+      final payload = {
+        'startedAt': startedAt.toIso8601String(),
+        'exportedAt': DateTime.now().toIso8601String(),
+        'total': records.length,
+        'ok': records.where((r) => r['ok'] == true).length,
+        'results': records,
+      };
+      final dir = await getTemporaryDirectory();
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(RegExp(r'[:.]'), '-')
+          .substring(0, 19);
+      final file = File('${dir.path}/book-source-check-$stamp.json');
+      await file.writeAsString(
+          const JsonEncoder.withIndent('  ').convert(payload));
+      await shareFile(file: file, title: '书源校验结果');
+    } catch (e) {
+      sourceToast('导出失败：$e');
+    }
   }
 
   Widget _compactIcon(IconData icon, String tooltip, VoidCallback onPressed) {
