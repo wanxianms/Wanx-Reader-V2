@@ -436,7 +436,7 @@ class AnalyzeRule {
     if (cssRest != null) {
       selector = cssRest;
       final at = selector.lastIndexOf('@');
-      if (at > 0) {
+      if (at > 0 && _isAttrSuffix(selector.substring(at + 1))) {
         attr = selector.substring(at + 1);
         selector = selector.substring(0, at);
       }
@@ -450,10 +450,13 @@ class AnalyzeRule {
       return _xpath(selector);
     }
     // Default rule chain: class.x.0@tag.a@text / id.x@href / text.关键词
+    // The last segment is an attribute suffix only when it names an
+    // attribute; a trailing element step (.book-img-text@ul@li) is
+    // part of the chain, with text as the default extraction.
     final parts = selector.split('@');
-    attr = parts.last;
-    if (parts.length == 1) attr = 'text';
-    final chain = parts.length == 1 ? parts : parts.sublist(0, parts.length - 1);
+    final hasAttr = parts.length > 1 && _isAttrSuffix(parts.last);
+    attr = hasAttr ? parts.last : 'text';
+    final chain = hasAttr ? parts.sublist(0, parts.length - 1) : parts;
     List<dom.Element> current = [
       if (_element != null) _element!,
       if (_element == null && _doc?.documentElement != null)
@@ -464,6 +467,45 @@ class AnalyzeRule {
       if (current.isEmpty) break;
     }
     return (current, attr);
+  }
+
+  /// Whether a trailing @segment names an attribute to extract
+  /// (text/href/data-src/...) rather than an element step (li/ul/a).
+  static bool _isAttrSuffix(String seg) {
+    final t = seg.trim();
+    if (t.isEmpty) return false;
+    const attrs = {
+      'text', 'ownText', 'textNodes', 'html', 'all', 'href', 'src',
+      'title', 'alt', 'value', 'content', 'id', 'class', 'name',
+    };
+    if (attrs.contains(t)) return true;
+    if (t.startsWith('data-') || t.startsWith('aria-')) return true;
+    const tags = {
+      'a', 'abbr', 'article', 'aside', 'b', 'blockquote', 'body', 'br',
+      'button', 'dd', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure',
+      'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header',
+      'i', 'img', 'input', 'label', 'li', 'main', 'nav', 'ol', 'option',
+      'p', 'pre', 'section', 'select', 'small', 'span', 'strong',
+      'table', 'tbody', 'td', 'textarea', 'th', 'thead', 'tr', 'u',
+      'ul', 'video',
+    };
+    if (tags.contains(t.toLowerCase())) return false;
+    // class.x / id.x / tag.x / text.x / .cls / #id steps are elements.
+    if (t.contains('.') || t.startsWith('#') || t.startsWith('[')) {
+      return false;
+    }
+    // Unknown bare word: attribute names contain '-' or are camelCase
+    // in practice; a plain lowercase word is more likely a tag step.
+    return t.contains('-') || RegExp(r'[A-Z]').hasMatch(t);
+  }
+
+  /// Quote unquoted attribute-selector values ([href^=/book/] ->
+  /// [href^="/book/"]): Jsoup tolerates them, strict CSS parsers
+  /// reject values containing '/' etc.
+  static String _normalizeAttrSelectors(String selector) {
+    return selector.replaceAllMapped(
+        RegExp(r"\[([^\]=\s~|^$*]+)\s*([~|^$*]?=)\s*([^\s\]'\x22]+)(\s+[isIS])?\]"),
+        (m) => '[${m.group(1)}${m.group(2)}"${m.group(3)}"${m.group(4) ?? ''}]');
   }
 
   static bool _isIndexSeg(String seg) =>
@@ -518,7 +560,7 @@ class AnalyzeRule {
       sel = sel.substring(0, idxMatch.start);
     }
     final (clean, containsTexts, eq) = _extractPseudos(sel);
-    sel = clean;
+    sel = _normalizeAttrSelectors(clean);
     if (sel.isEmpty) sel = '*';
     if (RegExp(r'[>+~]$').hasMatch(sel)) sel = '$sel *';
     var found = <dom.Element>[];

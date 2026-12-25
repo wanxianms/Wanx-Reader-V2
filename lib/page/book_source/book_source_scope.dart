@@ -23,7 +23,7 @@ final _bookSourceHttp = SourceHttp()
 /// fallback: loads the page like a browser (JS, cookies), waits for
 /// load, syncs cookies back into the shared jar, returns outerHTML.
 Future<String?> _headlessWebViewFetch(
-    String url, Map<String, String> headers) async {
+    String url, Map<String, String> headers, String sourceUrl) async {
   final done = Completer<String?>();
   HeadlessInAppWebView? webView;
   Future<void> finish(InAppWebViewController controller) async {
@@ -46,13 +46,16 @@ Future<String?> _headlessWebViewFetch(
       final cookies =
           await CookieManager.instance().getCookies(url: WebUri(url));
       if (cookies.isNotEmpty) {
+        // Anti-bot fetch cookies belong to this source only and are
+        // not login cookies: they must not leak into other sources
+        // or bypass the source's cookie-jar toggle.
         _bookSourceHttp.setCookieString(
             url,
             cookies
                 .where((c) => c.name.isNotEmpty)
                 .map((c) => '${c.name}=${c.value}')
                 .join('; '),
-            fromLogin: true);
+            sourceUrl: sourceUrl);
       }
     } catch (_) {}
     if (!done.isCompleted) done.complete(html);

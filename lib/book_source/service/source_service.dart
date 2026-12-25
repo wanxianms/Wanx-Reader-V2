@@ -548,14 +548,27 @@ class SourceService {
   Future<List<ExploreCategory>> exploreCategories(
       BookSource source) async {
     var text = source.exploreUrl.trim();
+    // Some sources ship exploreUrl as a bare JS expression (no
+    // @js:/<js> marker) returning the category array; recognise the
+    // obvious shapes instead of reporting "no categories". Plain
+    // "name::url" line lists never match these.
+    final looksLikeScript = !text.contains('::') &&
+        (text.contains('JSON.stringify') ||
+            RegExp(r'^(var|let|const|function|return)\b')
+                .hasMatch(text) ||
+            text.contains('java.') ||
+            text.contains('source.'));
     final isScript = text.startsWith('@js:') ||
         text.startsWith('<js>') ||
-        (ruleNeedsJs(text) && !text.contains('::'));
+        (ruleNeedsJs(text) && !text.contains('::')) ||
+        looksLikeScript;
     if (isScript) {
       final tagEnd = text.indexOf('</js>');
       final script = text.startsWith('<js>')
           ? text.substring(4, tagEnd < 0 ? null : tagEnd)
-          : text.substring(text.indexOf('@js:') + 4);
+          : text.contains('@js:')
+              ? text.substring(text.indexOf('@js:') + 4)
+              : text;
       text = await jsEngine.eval(script.trim(), _ctx(source));
       if (text.trim().isEmpty) {
         throw SourceException(
@@ -610,7 +623,8 @@ class SourceService {
     return text
         .split('\n')
         .map((line) => line.trim())
-        .where((line) => line.contains('::'))
+        .where((line) =>
+            line.contains('::') && !line.startsWith('//'))
         .map((line) {
           final i = line.indexOf('::');
           return (

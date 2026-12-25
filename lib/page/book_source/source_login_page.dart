@@ -48,7 +48,8 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   /// previous login session is reused.
   Future<void> _prepare() async {
     try {
-      final existing = widget.http.cookieString(widget.url);
+      final existing = widget.http.cookieString(widget.url,
+          sourceUrl: widget.source?.bookSourceUrl ?? '');
       if (existing.isNotEmpty) {
         final uri = Uri.tryParse(widget.url);
         final manager = CookieManager.instance();
@@ -104,7 +105,9 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
             .map((c) => '${c.name}=${c.value}')
             .join('; ');
         if (str.isEmpty) continue;
-        widget.http.setCookieString(u, str, fromLogin: true);
+        widget.http.setCookieString(u, str,
+            fromLogin: true,
+            sourceUrl: widget.source?.bookSourceUrl ?? '');
         sourceCookie ??= str;
       }
       // Also query bare domains (cookies may be scoped to a parent domain
@@ -120,7 +123,9 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
               .map((c) => '${c.name}=${c.value}')
               .join('; ');
           if (str.isNotEmpty) {
-            widget.http.setCookieString(u, str, fromLogin: true);
+            widget.http.setCookieString(u, str,
+            fromLogin: true,
+            sourceUrl: widget.source?.bookSourceUrl ?? '');
           }
         } catch (_) {}
       }

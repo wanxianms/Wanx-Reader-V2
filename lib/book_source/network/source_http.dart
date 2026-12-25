@@ -23,7 +23,13 @@ class SourceHttp {
   final Duration minInterval;
   final Map<String, DateTime> _lastByHost = {};
   final Map<String, Future<void>> _throttleChains = {};
-  final Map<String, Map<String, String>> _cookiesByHost = {};
+  /// Cookie jars keyed by '<bookSourceUrl>\n<host>': cookies are
+  /// per-source state (Legado model), never shared across sources
+  /// that happen to hit the same host.
+  final Map<String, Map<String, String>> _cookiesBySourceHost = {};
+
+  static String _jarKey(String sourceUrl, String host) =>
+      '$sourceUrl\n$host';
 
   /// Headers produced by evaluating a source's script `header`
   /// (<js>/@js), keyed by bookSourceUrl. SourceService fills this in
@@ -34,12 +40,13 @@ class SourceHttp {
   /// returns page HTML for URLs flagged webView in their options, and
   /// as a fallback when a plain request gets an anti-bot stub page.
   /// Cookies the WebView collects are synced back into the jar there.
-  Future<String?> Function(String url, Map<String, String> headers)?
+  Future<String?> Function(
+          String url, Map<String, String> headers, String sourceUrl)?
       webViewFetch;
 
-  /// Hosts whose cookies came from an in-app WebView login; those are
-  /// sent even when a source has its cookie jar toggle off.
-  final Set<String> _loginHosts = {};
+  /// Jar keys whose cookies came from an in-app WebView login; those
+  /// are sent even when that source's cookie jar toggle is off.
+  final Set<String> _loginJars = {};
   Future<void>? _cookiesLoading;
 
   static const _cookiesPrefsKey = 'book_source_cookies';
@@ -52,18 +59,27 @@ class SourceHttp {
         if (raw == null || raw.isEmpty) return;
         final decoded = jsonDecode(raw);
         if (decoded is! Map) return;
+        // Only the per-source format (v2) is loaded. The old
+        // shared-by-host jars are dropped on purpose: they mixed
+        // cookies across sources and could keep a poisoned cookie
+        // alive across restarts. Login cookies are re-collected on
+        // next login.
+        if (decoded['v'] != 2) {
+          await prefs.remove(_cookiesPrefsKey);
+          return;
+        }
         final cookies = decoded['cookies'];
         if (cookies is Map) {
-          cookies.forEach((host, jar) {
+          cookies.forEach((key, jar) {
             if (jar is Map) {
-              _cookiesByHost.putIfAbsent('$host', () => {}).addAll(
+              _cookiesBySourceHost.putIfAbsent('$key', () => {}).addAll(
                   jar.map((k, v) => MapEntry('$k', '${v ?? ''}')));
             }
           });
         }
-        final loginHosts = decoded['loginHosts'];
-        if (loginHosts is List) {
-          _loginHosts.addAll(loginHosts.map((e) => '$e'));
+        final loginJars = decoded['loginJars'];
+        if (loginJars is List) {
+          _loginJars.addAll(loginJars.map((e) => '$e'));
         }
       } catch (_) {}
     }();
@@ -77,8 +93,9 @@ class SourceHttp {
         await prefs.setString(
             _cookiesPrefsKey,
             jsonEncode({
-              'cookies': _cookiesByHost,
-              'loginHosts': _loginHosts.toList(),
+              'v': 2,
+              'cookies': _cookiesBySourceHost,
+              'loginJars': _loginJars.toList(),
             }));
       } catch (_) {}
     }();
@@ -164,21 +181,36 @@ class SourceHttp {
       ...target.headers,
     };
     final host = Uri.tryParse(target.url)?.host ?? '';
-    // Always send cookies held for this exact host: anti-bot flows set
-    // a cookie on the stub response and expect it back on the retry,
-    // even when the source's cookie-jar toggle is off.
-    if (_cookiesByHost[host]?.isNotEmpty == true) {
-      headers['Cookie'] = _cookiesByHost[host]!
-          .entries
-          .map((e) => '${e.key}=${e.value}')
-          .join('; ');
+    final jarKey = _jarKey(source.bookSourceUrl, host);
+    // Respect the source's cookie-jar toggle: persisted cookies are
+    // sent only when the jar is on or they came from that source's
+    // own login. Cookies set during this fetch chain (anti-bot stub
+    // -> retry) are tracked separately below and always echoed back
+    // within the chain, but never persisted when the jar is off.
+    final jarAllowed =
+        source.enabledCookieJar || _loginJars.contains(jarKey);
+    final chainCookies = <String, String>{};
+    void applyCookieHeader() {
+      final merged = <String, String>{
+        if (jarAllowed) ...?_cookiesBySourceHost[jarKey],
+        ...chainCookies,
+      };
+      if (merged.isNotEmpty) {
+        headers['Cookie'] =
+            merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
+      }
     }
+
+    applyCookieHeader();
     Object? lastError;
     var triedWebView = false;
+    var tlsFailed = false;
     for (var attempt = 0; attempt <= retries; attempt++) {
       try {
         await _throttle(target.url, source);
-        final useFallback = attempt >= 2;
+        // Handshake/socket failures switch to the fallback client
+        // immediately instead of burning retries on the same stack.
+        final useFallback = attempt >= 2 || tlsFailed;
         final resp = await (useFallback ? _getFallbackDio() : _dio)
             .request<List<int>>(
           target.url,
@@ -191,13 +223,15 @@ class SourceHttp {
                   : headers),
         );
         final bytes = Uint8List.fromList(resp.data ?? []);
-        _saveCookies(host, resp.headers['set-cookie']);
+        _saveCookies(source, host, resp.headers['set-cookie'],
+            chainCookies);
         final status = resp.statusCode ?? 0;
         final body = _decode(bytes, target.charset, resp.headers);
         if ((target.webView || _looksBlocked(status, body)) &&
             !triedWebView) {
           triedWebView = true;
-          final html = await _webViewBody(target.url, headers);
+          final html = await _webViewBody(
+              target.url, headers, source.bookSourceUrl);
           if (html != null && html.length > body.length) {
             return SourceResponse(
                 200, resp.realUri.toString(), html,
@@ -206,11 +240,7 @@ class SourceHttp {
           if (!target.webView && attempt < retries &&
               _looksBlocked(status, body)) {
             // Retry once with the cookies the stub just set.
-            final jar = _cookiesByHost[host];
-            if (jar != null && jar.isNotEmpty) {
-              headers['Cookie'] =
-                  jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
-            }
+            applyCookieHeader();
             await Future.delayed(
                 Duration(milliseconds: 800 * (attempt + 1)));
             continue;
@@ -220,8 +250,25 @@ class SourceHttp {
       } catch (e) {
         lastError = e;
         if (e is DioException && CancelToken.isCancel(e)) rethrow;
+        final msg = '$e';
+        if (msg.contains('HandshakeException') ||
+            msg.contains('Connection terminated') ||
+            msg.contains('SocketException')) {
+          tlsFailed = true;
+        }
         if (attempt < retries) {
           await Future.delayed(Duration(milliseconds: 600 * (1 << attempt)));
+        } else if (!triedWebView) {
+          // Plain HTTP stack cannot reach this host at all (TLS
+          // reset etc.): last resort is the browser stack, which
+          // often succeeds where dio cannot handshake.
+          triedWebView = true;
+          final html = await _webViewBody(
+              target.url, headers, source.bookSourceUrl);
+          if (html != null && html.trim().isNotEmpty) {
+            return SourceResponse(200, target.url, html,
+                Uint8List.fromList(utf8.encode(html)));
+          }
         }
       }
     }
@@ -258,58 +305,119 @@ class SourceHttp {
       );
   }
 
-  /// Cookie header string for [url]'s host ('' when none). For the JS
-  /// cookie.getCookie bridge.
-  String cookieString(String url) {
+  /// Cookie header string for [url]'s host in [sourceUrl]'s jar
+  /// ('' when none). For the JS cookie.getCookie bridge.
+  String cookieString(String url, {String sourceUrl = ''}) {
     final host = Uri.tryParse(url)?.host ?? url;
-    final jar = _cookiesByHost[host];
+    final jar = _cookiesBySourceHost[_jarKey(sourceUrl, host)];
     if (jar == null || jar.isEmpty) return '';
     return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }
 
-  /// Snapshot of all jars as host -> cookie header string.
-  Map<String, String> allCookieStrings() => {
-        for (final host in _cookiesByHost.keys)
-          if (cookieString(host).isNotEmpty) host: cookieString(host),
-      };
+  /// Snapshot of [sourceUrl]'s jars as host -> cookie header string.
+  /// Only that source's cookies are exposed to its scripts.
+  Map<String, String> allCookieStrings({String sourceUrl = ''}) {
+    final prefix = '$sourceUrl\n';
+    return {
+      for (final key in _cookiesBySourceHost.keys)
+        if (key.startsWith(prefix) &&
+            cookieString(key.substring(prefix.length),
+                    sourceUrl: sourceUrl)
+                .isNotEmpty)
+          key.substring(prefix.length): cookieString(
+              key.substring(prefix.length),
+              sourceUrl: sourceUrl),
+    };
+  }
 
-  /// Replace [url]'s host jar from a "a=b; c=d" string (JS setCookie,
-  /// or WebView login sync with [fromLogin]).
-  void setCookieString(String url, String cookie, {bool fromLogin = false}) {
+  /// Replace [url]'s host jar in [sourceUrl]'s scope from a
+  /// "a=b; c=d" string (JS setCookie, or WebView login sync with
+  /// [fromLogin]).
+  void setCookieString(String url, String cookie,
+      {bool fromLogin = false, String sourceUrl = ''}) {
     final host = Uri.tryParse(url)?.host ?? url;
     if (host.isEmpty) return;
+    final key = _jarKey(sourceUrl, host);
     final jar = <String, String>{};
     for (final part in cookie.split(';')) {
       final pair = part.split('=');
       if (pair.length >= 2 && pair[0].trim().isNotEmpty) {
-        jar[pair[0].trim()] = pair.sublist(1).join('=').trim();
+        final value = pair.sublist(1).join('=').trim();
+        if (value.isNotEmpty) jar[pair[0].trim()] = value;
       }
     }
     if (jar.isEmpty) {
-      _cookiesByHost.remove(host);
-      if (fromLogin) _loginHosts.remove(host);
+      _cookiesBySourceHost.remove(key);
+      if (fromLogin) _loginJars.remove(key);
     } else {
-      _cookiesByHost[host] = jar;
-      if (fromLogin) _loginHosts.add(host);
+      _cookiesBySourceHost[key] = jar;
+      if (fromLogin) _loginJars.add(key);
     }
     _persistCookies();
   }
 
-  void removeCookies(String url) {
+  void removeCookies(String url, {String sourceUrl = ''}) {
     final host = Uri.tryParse(url)?.host ?? url;
-    _cookiesByHost.remove(host);
-    _loginHosts.remove(host);
+    final key = _jarKey(sourceUrl, host);
+    _cookiesBySourceHost.remove(key);
+    _loginJars.remove(key);
     _persistCookies();
   }
 
-  void _saveCookies(String host, List<String>? setCookies) {
+  /// Merge Set-Cookie headers into the chain jar and, when the
+  /// source's cookie jar is enabled (or this is a login jar), into
+  /// the persisted per-source jar. Deletion semantics are honoured:
+  /// empty value, Max-Age<=0 or a past Expires removes the cookie
+  /// instead of keeping it forever.
+  void _saveCookies(BookSource source, String host,
+      List<String>? setCookies, Map<String, String> chainCookies) {
     if (setCookies == null) return;
-    final jar = _cookiesByHost.putIfAbsent(host, () => {});
+    final key = _jarKey(source.bookSourceUrl, host);
+    final persist = source.enabledCookieJar || _loginJars.contains(key);
+    final jar = persist
+        ? _cookiesBySourceHost.putIfAbsent(key, () => {})
+        : null;
+    var changed = false;
     for (final c in setCookies) {
-      final pair = c.split(';').first.split('=');
-      if (pair.length >= 2) jar[pair[0].trim()] = pair.sublist(1).join('=');
+      final parts = c.split(';');
+      final pair = parts.first.split('=');
+      if (pair.length < 2) continue;
+      final name = pair[0].trim();
+      if (name.isEmpty) continue;
+      final value = pair.sublist(1).join('=').trim();
+      var delete = value.isEmpty;
+      for (final attr in parts.skip(1)) {
+        final kv = attr.split('=');
+        final attrName = kv.first.trim().toLowerCase();
+        final attrValue =
+            kv.length > 1 ? kv.sublist(1).join('=').trim() : '';
+        if (attrName == 'max-age' &&
+            (int.tryParse(attrValue) ?? 1) <= 0) {
+          delete = true;
+        } else if (attrName == 'expires') {
+          try {
+            if (HttpDate.parse(attrValue).isBefore(DateTime.now())) {
+              delete = true;
+            }
+          } catch (_) {}
+        }
+      }
+      if (delete) {
+        chainCookies.remove(name);
+        if (jar?.remove(name) != null) changed = true;
+      } else {
+        chainCookies[name] = value;
+        if (jar != null && jar[name] != value) {
+          jar[name] = value;
+          changed = true;
+        }
+      }
     }
-    _persistCookies();
+    if (jar != null && jar.isEmpty) {
+      _cookiesBySourceHost.remove(key);
+      changed = true;
+    }
+    if (changed) _persistCookies();
   }
 
   /// Anti-bot stub: tiny body, or a verify/captcha interstitial.
@@ -333,11 +441,11 @@ class SourceHttp {
   }
 
   Future<String?> _webViewBody(
-      String url, Map<String, String> headers) async {
+      String url, Map<String, String> headers, String sourceUrl) async {
     final fetch = webViewFetch;
     if (fetch == null) return null;
     try {
-      final html = await fetch(url, headers)
+      final html = await fetch(url, headers, sourceUrl)
           .timeout(const Duration(seconds: 25));
       return (html == null || html.trim().isEmpty) ? null : html;
     } catch (_) {

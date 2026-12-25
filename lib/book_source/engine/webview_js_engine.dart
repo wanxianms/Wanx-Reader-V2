@@ -312,7 +312,7 @@ class WebViewJsEngine implements JsEngine {
         store
           ..clear()
           ..addAll(newStore.map((k, v) => MapEntry('$k', v)));
-        _applyCookies(store);
+        _applyCookies(store, sourceUrl);
       }
 
       if (decoded['ok'] == true) {
@@ -376,7 +376,8 @@ class WebViewJsEngine implements JsEngine {
   /// (source.getLoginInfo), preserving existing login-info keys.
   Future<void> _syncLoginState(
       JsContext context, Map<String, dynamic> store, String url) async {
-    final cookie = http.cookieString(url);
+    final cookie = http.cookieString(url,
+        sourceUrl: context.source.bookSourceUrl);
     if (cookie.isEmpty) return;
     final host = Uri.tryParse(url)?.host ?? '';
     final cookies = store['cookie'] is Map
@@ -400,11 +401,12 @@ class WebViewJsEngine implements JsEngine {
     } catch (_) {}
   }
 
-  void _applyCookies(Map<String, dynamic> store) {
+  void _applyCookies(Map<String, dynamic> store, String sourceUrl) {
     final cookies = store['cookie'];
     if (cookies is Map) {
       cookies.forEach((host, value) {
-        http.setCookieString('$host', '${value ?? ''}');
+        http.setCookieString('$host', '${value ?? ''}',
+            sourceUrl: sourceUrl);
       });
     }
   }
@@ -442,7 +444,8 @@ class WebViewJsEngine implements JsEngine {
     }
     // Cookies set from JS should be sent even when the source's cookie
     // jar toggle is off (SourceHttp only adds them when it is on).
-    final cookie = http.cookieString(analyzed.url);
+    final cookie = http.cookieString(analyzed.url,
+        sourceUrl: source.bookSourceUrl);
     if (cookie.isNotEmpty &&
         !analyzed.headers.keys.any((k) => k.toLowerCase() == 'cookie')) {
       analyzed = AnalyzedUrl(
@@ -517,7 +520,9 @@ class WebViewJsEngine implements JsEngine {
     final libThisNames =
         declaredNames(RegExp(r'this\.([A-Za-z_$][\w$]*)\s*=(?![=>])'));
     // Cookie snapshot: live jar merged under JS-set cookies.
-    final cookieSnapshot = <String, String>{...http.allCookieStrings()};
+    final cookieSnapshot = <String, String>{
+      ...http.allCookieStrings(sourceUrl: context.source.bookSourceUrl)
+    };
     final storedCookies = store['cookie'];
     if (storedCookies is Map) {
       storedCookies.forEach((k, v) {
@@ -806,6 +811,17 @@ class WebViewJsEngine implements JsEngine {
     for(var i=0;i<4;i++) for(var j=0;j<4;j++) out[i*4+j]=(words[i]>>(j*8))&255;
     return out;
   }
+  // Quote unquoted attribute-selector values ([href^=/book/] ->
+  // [href^="/book/"]): Jsoup tolerates them, the browser CSS parser
+  // rejects values containing '/' etc.
+  function __normCss(css){
+    try {
+      return String(css).replace(/\\[([^\\]=\\s~|^$*]+)\\s*([~|^$*]?=)\\s*([^\\s\\]'"]+)(\\s+[isIS])?\\]/g, '[\\$1\\$2\\"\\$3\\"\\$4]');
+    } catch (e) { return css; }
+  }
+  function __qsa(node, css){
+    return node.querySelectorAll ? node.querySelectorAll(__normCss(css)) : [];
+  }
   // Jsoup-like wrapper over DOM
   function __el(node){
     if (!node) return null;
@@ -817,8 +833,8 @@ class WebViewJsEngine implements JsEngine {
       outerHtml: function(){ return node.outerHTML || ''; },
       attr: function(k, v){ if (v !== undefined){ node.setAttribute(k, v); return e; } return node.getAttribute ? (node.getAttribute(k) || '') : ''; },
       hasAttr: function(k){ return node.hasAttribute ? node.hasAttribute(k) : false; },
-      select: function(css){ return __els(node.querySelectorAll ? node.querySelectorAll(css) : []); },
-      selectFirst: function(css){ var r = node.querySelector ? node.querySelector(css) : null; return r ? __el(r) : null; },
+      select: function(css){ return __els(__qsa(node, css)); },
+      selectFirst: function(css){ var r = null; try { r = node.querySelector ? node.querySelector(__normCss(css)) : null; } catch (e) {} return r ? __el(r) : __emptyEl(); },
       parent: function(){ return node.parentElement ? __el(node.parentElement) : null; },
       children: function(){ return __els(node.children || []); },
       child: function(i){ return node.children && node.children[i] ? __el(node.children[i]) : null; },
@@ -829,16 +845,25 @@ class WebViewJsEngine implements JsEngine {
       className: function(){ return node.className || ''; },
       val: function(){ return node.value || e.attr('value'); },
       data: function(){ return node.textContent || ''; },
+      toArray: function(){ return [e]; },
       toString: function(){ return node.outerHTML || String(node.textContent || ''); }
     };
+    return e;
+  }
+  // Empty element stand-in: scripts chaining .select/.toArray/.text
+  // on a missing element degrade to empty results instead of
+  // throwing "Cannot read properties of null".
+  function __emptyEl(){
+    var e = __el(document.createElement('div'));
+    e.toArray = function(){ return []; };
     return e;
   }
   function __els(list){
     var arr = []; for (var i=0;i<list.length;i++) arr.push(__el(list[i]));
     arr.size = function(){ return arr.length; };
-    arr.first = function(){ return arr.length ? arr[0] : null; };
+    arr.first = function(){ return arr.length ? arr[0] : __emptyEl(); };
     arr.last = function(){ return arr.length ? arr[arr.length-1] : null; };
-    arr.get = function(i){ return arr[i] || null; };
+    arr.get = function(i){ return arr[i] || __emptyEl(); };
     arr.text = function(){ return arr.map(function(e){return e.text();}).join(' '); };
     arr.html = function(){ return arr.map(function(e){return e.html();}).join(''); };
     arr.outerHtml = function(){ return arr.map(function(e){return e.outerHtml();}).join(''); };
@@ -850,7 +875,7 @@ class WebViewJsEngine implements JsEngine {
   function __parseHtml(html){
     var doc = new DOMParser().parseFromString(String(html == null ? '' : html), 'text/html');
     var root = __el(doc.documentElement);
-    root.select = function(css){ return __els(doc.querySelectorAll(css)); };
+    root.select = function(css){ return __els(__qsa(doc, css)); };
     root.body = function(){ return __el(doc.body); };
     root.title = function(){ return doc.title || ''; };
     root.text = function(){ return doc.body ? (doc.body.textContent||'').replace(/\\s+/g,' ').trim() : ''; };
@@ -1197,7 +1222,7 @@ class WebViewJsEngine implements JsEngine {
   java.setContent = function(c){ result = String(c); };
   java.getElement = function(rule){
     var els = java.getElements(rule);
-    return els.length ? els[0] : null;
+    return els.length ? els[0] : __emptyEl();
   };
   java.getElements = function(rule){
     var doc = __parseHtml(result);
@@ -1216,7 +1241,7 @@ class WebViewJsEngine implements JsEngine {
         else if (step.indexOf('id.')===0) { var e=document; var x=node.querySelector('#'+step.split('.')[1]); if(x)found=[x]; }
         else if (step.indexOf('tag.')===0) found = node.getElementsByTagName(step.split('.')[1]);
         else if (/^[a-zA-Z][\\w-]*\$/.test(step)) found = node.getElementsByTagName(step);
-        else { try { found = node.querySelectorAll(step); } catch(e){} }
+        else { try { found = __qsa(node, step); } catch(e){} }
         for (var j=0;j<found.length;j++) next.push(found[j]);
       });
       cur = next;
@@ -1924,7 +1949,7 @@ class WebViewJsEngine implements JsEngine {
       var bm = /^([.#][\\w-]+)\\.(-?\\d+)\$/.exec(step);
       index = parseInt(bm[2], 10);
       collect(function(node){
-        try { return node.querySelectorAll ? node.querySelectorAll(bm[1]) : []; } catch (e) { return []; }
+        try { return __qsa(node, bm[1]); } catch (e) { return []; }
       });
     } else if (step === '') {
       collect(function(node){
@@ -1934,7 +1959,7 @@ class WebViewJsEngine implements JsEngine {
       collect(function(node){ return node.getElementsByTagName ? node.getElementsByTagName(step) : []; });
     } else {
       collect(function(node){
-        try { return node.querySelectorAll ? node.querySelectorAll(step) : []; } catch (e) { return []; }
+        try { return __qsa(node, step); } catch (e) { return []; }
       });
     }
     if (containsText !== null) {
