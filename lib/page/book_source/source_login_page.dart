@@ -1,0 +1,226 @@
+// [book-source] In-app WebView login page. Opens a source loginUrl (or a
+// java.startBrowserAwait URL) inside the app instead of an external
+// browser, then syncs the WebView cookies into SourceHttp's jar (per
+// host, persisted) and into the saved login info for
+// source.getLoginInfo().
+import 'dart:convert';
+
+import 'package:anx_reader/book_source/book_source.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class SourceLoginPage extends StatefulWidget {
+  const SourceLoginPage({
+    super.key,
+    required this.url,
+    required this.http,
+    this.source,
+    this.title = '',
+  });
+
+  final String url;
+  final SourceHttp http;
+  final BookSource? source;
+  final String title;
+
+  @override
+  State<SourceLoginPage> createState() => _SourceLoginPageState();
+}
+
+class _SourceLoginPageState extends State<SourceLoginPage> {
+  InAppWebViewController? _controller;
+  String _currentUrl = '';
+  double _progress = 0;
+  bool _ready = false;
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentUrl = widget.url;
+    _prepare();
+  }
+
+  /// Seed the WebView with cookies we already have for this host, so a
+  /// previous login session is reused.
+  Future<void> _prepare() async {
+    try {
+      final existing = widget.http.cookieString(widget.url);
+      if (existing.isNotEmpty) {
+        final uri = Uri.tryParse(widget.url);
+        final manager = CookieManager.instance();
+        for (final part in existing.split(';')) {
+          final pair = part.split('=');
+          if (pair.length < 2) continue;
+          await manager.setCookie(
+            url: WebUri(widget.url),
+            name: pair[0].trim(),
+            value: pair.sublist(1).join('=').trim(),
+            domain: uri?.host,
+            path: '/',
+          );
+        }
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _ready = true);
+  }
+
+  /// Copy WebView cookies for the current/initial/source hosts into
+  /// SourceHttp (persisted, marked as login cookies) and merge the
+  /// cookie string into the saved login info.
+  Future<void> _syncCookies() async {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final manager = CookieManager.instance();
+      final urls = <String>{
+        if (_currentUrl.isNotEmpty) _currentUrl,
+        widget.url,
+        if (widget.source != null) widget.source!.bookSourceUrl,
+      };
+      final domains = <String>{};
+      for (final u in urls) {
+        final host = Uri.tryParse(u)?.host ?? '';
+        if (host.isNotEmpty) domains.add(host);
+      }
+      String? sourceCookie;
+      for (final u in urls) {
+        List<Cookie> cookies;
+        try {
+          cookies = await manager.getCookies(url: WebUri(u));
+        } catch (_) {
+          continue;
+        }
+        for (final c in cookies) {
+          final d = c.domain?.replaceFirst(RegExp(r'^\.'), '');
+          if (d != null && d.isNotEmpty) domains.add(d);
+        }
+        if (cookies.isEmpty) continue;
+        final str = cookies
+            .where((c) => c.name.isNotEmpty)
+            .map((c) => '${c.name}=${c.value}')
+            .join('; ');
+        if (str.isEmpty) continue;
+        widget.http.setCookieString(u, str, fromLogin: true);
+        sourceCookie ??= str;
+      }
+      // Also query bare domains (cookies may be scoped to a parent domain
+      // that the login page URL host does not match exactly).
+      for (final d in domains) {
+        final u = 'https://$d/';
+        if (urls.contains(u)) continue;
+        try {
+          final cookies = await manager.getCookies(url: WebUri(u));
+          if (cookies.isEmpty) continue;
+          final str = cookies
+              .where((c) => c.name.isNotEmpty)
+              .map((c) => '${c.name}=${c.value}')
+              .join('; ');
+          if (str.isNotEmpty) {
+            widget.http.setCookieString(u, str, fromLogin: true);
+          }
+        } catch (_) {}
+      }
+      final source = widget.source;
+      if (source != null && sourceCookie != null) {
+        final prefs = await SharedPreferences.getInstance();
+        final key = WebViewJsEngine.loginInfoKey(source.bookSourceUrl);
+        final info = <String, String>{};
+        final raw = prefs.getString(key);
+        if (raw != null) {
+          try {
+            (jsonDecode(raw) as Map)
+                .forEach((k, v) => info['$k'] = '${v ?? ''}');
+          } catch (_) {}
+        }
+        info['cookie'] = sourceCookie;
+        await prefs.setString(key, jsonEncode(info));
+      }
+    } catch (_) {
+      // Cookie sync is best-effort; the page itself must stay usable.
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  Future<void> _finish() async {
+    await _syncCookies();
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.title.isNotEmpty
+        ? widget.title
+        : (widget.source?.bookSourceName ?? '登录');
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _syncCookies();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: '刷新',
+              onPressed: () => _controller?.reload(),
+            ),
+            TextButton(
+              onPressed: _finish,
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            if (_progress < 1)
+              LinearProgressIndicator(value: _progress == 0 ? null : _progress),
+            Expanded(
+              child: !_ready
+                  ? const Center(child: CircularProgressIndicator())
+                  : InAppWebView(
+                      initialUrlRequest:
+                          URLRequest(url: WebUri(widget.url)),
+                      initialSettings: InAppWebViewSettings(
+                        javaScriptEnabled: true,
+                        domStorageEnabled: true,
+                        thirdPartyCookiesEnabled: true,
+                        javaScriptCanOpenWindowsAutomatically: true,
+                        supportMultipleWindows: true,
+                        userAgent: SourceHttp.defaultUa,
+                      ),
+                      onWebViewCreated: (controller) =>
+                          _controller = controller,
+                      onLoadStart: (controller, url) {
+                        if (url != null) _currentUrl = url.toString();
+                      },
+                      onLoadStop: (controller, url) async {
+                        if (url != null) _currentUrl = url.toString();
+                        // Sync as we go, so backing out still keeps the
+                        // session.
+                        await _syncCookies();
+                      },
+                      onProgressChanged: (controller, progress) {
+                        if (mounted) {
+                          setState(() => _progress = progress / 100);
+                        }
+                      },
+                      onCreateWindow:
+                          (controller, createWindowAction) async {
+                        final url = createWindowAction.request.url;
+                        if (url != null) {
+                          await controller.loadUrl(
+                              urlRequest: URLRequest(url: url));
+                        }
+                        return true;
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
