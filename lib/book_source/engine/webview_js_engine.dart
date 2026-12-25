@@ -1742,10 +1742,10 @@ class WebViewJsEngine implements JsEngine {
           } else if (n && typeof n === 'object' && k3 in n) nx.push(n[k3]);
         });
         cur = nx;
-      } else if ((m = /^\\[\\?\\((.*?)\)\\]/.exec(rest))) {
+      } else if ((m = /^\\[\\?\\((.*?)\\)\\]/.exec(rest))) {
         rest = rest.substring(m[0].length);
         var expr = m[1].trim(), nx3 = [];
-        var fm = /^(!)?@\.([A-Za-z0-9_.-]+)(?:\\s*(==|!=|>=|<=|>|<|=~)\\s*(?:'([^']*)'|"([^"]*)"|(-?[0-9.]+)))?\$/.exec(expr);
+        var fm = /^(!)?@\\.([A-Za-z0-9_.-]+)(?:\\s*(==|!=|>=|<=|>|<|=~)\\s*(?:'([^']*)'|"([^"]*)"|(-?[0-9.]+)))?\$/.exec(expr);
         cur.forEach(function(n){
           var cands = Array.isArray(n) ? n : [n];
           cands.forEach(function(c){
