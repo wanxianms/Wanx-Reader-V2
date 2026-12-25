@@ -30,6 +30,13 @@ class SourceHttp {
   /// before fetching; java.ajax fetches share the same instance.
   final Map<String, Map<String, String>> dynamicHeaders = {};
 
+  /// Optional headless-WebView fetch (wired in book_source_scope):
+  /// returns page HTML for URLs flagged webView in their options, and
+  /// as a fallback when a plain request gets an anti-bot stub page.
+  /// Cookies the WebView collects are synced back into the jar there.
+  Future<String?> Function(String url, Map<String, String> headers)?
+      webViewFetch;
+
   /// Hosts whose cookies came from an in-app WebView login; those are
   /// sent even when a source has its cookie jar toggle off.
   final Set<String> _loginHosts = {};
@@ -134,27 +141,40 @@ class SourceHttp {
     int retries = 3,
   }) async {
     await _ensureCookiesLoaded();
+    final referer = source.bookSourceUrl.startsWith('http')
+        ? source.bookSourceUrl
+        : (Uri.tryParse(target.url) != null
+            ? '${Uri.parse(target.url).scheme}://${Uri.parse(target.url).host}/'
+            : '');
     final headers = <String, String>{
       'User-Agent': defaultUa,
-      'Accept': '*/*',
+      'Accept': 'text/html,application/xhtml+xml,application/json,'
+          'text/plain,*/*;q=0.8',
       'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
       'Connection': 'keep-alive',
       'Accept-Encoding': 'gzip',
-      if (Uri.tryParse(target.url) != null)
-        'Referer': '${Uri.parse(target.url).scheme}://${Uri.parse(target.url).host}/',
+      'Upgrade-Insecure-Requests': '1',
+      'Sec-Fetch-Dest': 'document',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Site': 'same-origin',
+      'Sec-Fetch-User': '?1',
+      if (referer.isNotEmpty) 'Referer': referer,
       ...source.headerMap,
       ...?dynamicHeaders[source.bookSourceUrl],
       ...target.headers,
     };
     final host = Uri.tryParse(target.url)?.host ?? '';
-    if ((source.enabledCookieJar || _loginHosts.contains(host)) &&
-        _cookiesByHost[host]?.isNotEmpty == true) {
+    // Always send cookies held for this exact host: anti-bot flows set
+    // a cookie on the stub response and expect it back on the retry,
+    // even when the source's cookie-jar toggle is off.
+    if (_cookiesByHost[host]?.isNotEmpty == true) {
       headers['Cookie'] = _cookiesByHost[host]!
           .entries
           .map((e) => '${e.key}=${e.value}')
           .join('; ');
     }
     Object? lastError;
+    var triedWebView = false;
     for (var attempt = 0; attempt <= retries; attempt++) {
       try {
         await _throttle(target.url, source);
@@ -172,12 +192,31 @@ class SourceHttp {
         );
         final bytes = Uint8List.fromList(resp.data ?? []);
         _saveCookies(host, resp.headers['set-cookie']);
-        return SourceResponse(
-          resp.statusCode ?? 0,
-          resp.realUri.toString(),
-          _decode(bytes, target.charset, resp.headers),
-          bytes,
-        );
+        final status = resp.statusCode ?? 0;
+        final body = _decode(bytes, target.charset, resp.headers);
+        if ((target.webView || _looksBlocked(status, body)) &&
+            !triedWebView) {
+          triedWebView = true;
+          final html = await _webViewBody(target.url, headers);
+          if (html != null && html.length > body.length) {
+            return SourceResponse(
+                200, resp.realUri.toString(), html,
+                Uint8List.fromList(utf8.encode(html)));
+          }
+          if (!target.webView && attempt < retries &&
+              _looksBlocked(status, body)) {
+            // Retry once with the cookies the stub just set.
+            final jar = _cookiesByHost[host];
+            if (jar != null && jar.isNotEmpty) {
+              headers['Cookie'] =
+                  jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
+            }
+            await Future.delayed(
+                Duration(milliseconds: 800 * (attempt + 1)));
+            continue;
+          }
+        }
+        return SourceResponse(status, resp.realUri.toString(), body, bytes);
       } catch (e) {
         lastError = e;
         if (e is DioException && CancelToken.isCancel(e)) rethrow;
@@ -273,17 +312,118 @@ class SourceHttp {
     _persistCookies();
   }
 
+  /// Anti-bot stub: tiny body, or a verify/captcha interstitial.
+  static bool _looksBlocked(int status, String body) {
+    if (status == 403 || status == 429 || status == 503) return true;
+    final t = body.trim();
+    if (t.length >= 2000) return false;
+    final lower = t.toLowerCase();
+    const marks = [
+      'captcha', 'cloudflare', 'just a moment', 'verify you are human',
+      '访问频繁', '请完成验证', '安全验证', '人机验证', '滑动验证',
+      '访问被拒绝', '请求过于频繁', '403 forbidden', 'access denied',
+    ];
+    if (marks.any(lower.contains)) return true;
+    // Very short non-JSON HTML with no book-ish markup is usually a
+    // redirect/verify stub (observed 150/209-byte responses).
+    return t.length < 300 &&
+        !t.startsWith('{') &&
+        !t.startsWith('[') &&
+        !lower.contains('<a ');
+  }
+
+  Future<String?> _webViewBody(
+      String url, Map<String, String> headers) async {
+    final fetch = webViewFetch;
+    if (fetch == null) return null;
+    try {
+      final html = await fetch(url, headers)
+          .timeout(const Duration(seconds: 25));
+      return (html == null || html.trim().isEmpty) ? null : html;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static bool _isGb(String cs) =>
+      cs.contains('gbk') || cs.contains('gb2312') || cs.contains('gb18030');
+
+  /// Decode by BOM -> explicit charset option -> Content-Type charset
+  /// -> <meta charset> -> heuristic. Servers often omit charset or
+  /// lie (GBK page labelled utf-8); strict UTF-8 failure falls back
+  /// to GBK instead of producing replacement-char mojibake.
   String _decode(Uint8List bytes, String charset, Headers headers) {
-    var cs = charset.toLowerCase();
-    if (cs == 'utf-8' || cs.isEmpty) {
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+      return utf8.decode(bytes.sublist(3), allowMalformed: true);
+    }
+    if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+      return _decodeUtf16(bytes, littleEndian: true);
+    }
+    if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+      return _decodeUtf16(bytes, littleEndian: false);
+    }
+    var cs = charset.toLowerCase().trim();
+    final explicit = cs.isNotEmpty && cs != 'utf-8' && cs != 'utf8';
+    if (!explicit) {
       final ct = headers.value('content-type') ?? '';
-      final m = RegExp(r'charset=([\w-]+)').firstMatch(ct);
+      final m = RegExp(r'charset=["\']?([\w-]+)', caseSensitive: false)
+          .firstMatch(ct);
       if (m != null) cs = m.group(1)!.toLowerCase();
     }
-    if (cs.contains('gbk') || cs.contains('gb2312') || cs.contains('gb18030')) {
+    if (_isGb(cs) && explicit) return gbk.decode(bytes);
+    // Meta charset (first 4KB is ASCII-safe to scan as latin1).
+    String? meta;
+    final head = latin1.decode(
+        bytes.sublist(0, bytes.length < 4096 ? bytes.length : 4096),
+        allowInvalid: true);
+    final mm = RegExp(r'charset=["\']?([\w-]+)', caseSensitive: false)
+        .firstMatch(head);
+    if (mm != null) meta = mm.group(1)!.toLowerCase();
+    if (meta != null && _isGb(meta) && !_isGb(cs)) {
+      // Meta says GBK but header/default says utf-8: trust strict
+      // UTF-8 only when it actually parses.
+      try {
+        return utf8.decode(bytes);
+      } catch (_) {
+        return gbk.decode(bytes);
+      }
+    }
+    if (_isGb(cs) || (meta != null && _isGb(meta))) {
       return gbk.decode(bytes);
     }
-    return utf8.decode(bytes, allowMalformed: true);
+    try {
+      return utf8.decode(bytes);
+    } catch (_) {
+      // Not valid UTF-8: GBK/GB2312 page without a usable charset.
+      final asGbk = gbk.decode(bytes);
+      final asUtf8 = utf8.decode(bytes, allowMalformed: true);
+      return _cjkScore(asGbk) >= _cjkScore(asUtf8) ? asGbk : asUtf8;
+    }
+  }
+
+  static int _cjkScore(String s) {
+    var score = 0;
+    for (final r in s.runes) {
+      if (r >= 0x4E00 && r <= 0x9FFF) {
+        score += 2;
+      } else if (r == 0xFFFD) {
+        score -= 10;
+      } else if (r >= 0xE000 && r <= 0xF8FF) {
+        score -= 3;
+      }
+    }
+    return score;
+  }
+
+  static String _decodeUtf16(Uint8List bytes, {required bool littleEndian}) {
+    final units = <int>[];
+    for (var i = 2; i + 1 < bytes.length; i += 2) {
+      units.add(littleEndian
+          ? bytes[i] | (bytes[i + 1] << 8)
+          : (bytes[i] << 8) | bytes[i + 1]);
+    }
+    return String.fromCharCodes(units);
   }
 
   Future<Uint8List> fetchBytes(String url,

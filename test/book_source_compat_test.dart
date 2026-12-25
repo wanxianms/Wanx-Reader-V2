@@ -410,10 +410,15 @@ void main() {
       expect(scalar, '总标题');
     });
   });
-}
 
-class _FixedJsEngine implements JsEngine {
-  @override
-  Future<String> eval(String script, JsContext context) async =>
-      script.contains('fetchTitle') ? _json : _json;
+  group('json prefix and filter', () {
+    final rule = AnalyzeRule(
+        '{"data":[{"novelName":"甲"},{"novelname":"乙"},{"other":1}]}');
+    test('@JSon case-insensitive with existence filter union', () {
+      final els =
+          rule.getElements(r'@JSon:$.*[?(@.novelName)]&&$.*[?(@.novelname)]');
+      expect(els.length, 2);
+      expect(rule.getString(r'@Json:$.data[0].novelName'), '甲');
+    });
+  });
 }

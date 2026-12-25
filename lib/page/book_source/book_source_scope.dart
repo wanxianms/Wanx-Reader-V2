@@ -4,7 +4,11 @@ import 'package:anx_reader/book_source/engine/webview_js_engine.dart';
 import 'package:anx_reader/main.dart' show navigatorKey;
 import 'package:anx_reader/page/book_source/source_login_page.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 final bookSourceDao = BookSourceDao();
 
@@ -12,7 +16,78 @@ final bookSourceDao = BookSourceDao();
 /// reLoginView actions from source scripts.
 Future<void> Function(Map<String, dynamic> action)? bookSourceActionHandler;
 
-final _bookSourceHttp = SourceHttp();
+final _bookSourceHttp = SourceHttp()
+  ..webViewFetch = _headlessWebViewFetch;
+
+/// Headless WebView fetch for webView-flagged URLs and anti-bot stub
+/// fallback: loads the page like a browser (JS, cookies), waits for
+/// load, syncs cookies back into the shared jar, returns outerHTML.
+Future<String?> _headlessWebViewFetch(
+    String url, Map<String, String> headers) async {
+  final done = Completer<String?>();
+  HeadlessInAppWebView? webView;
+  Future<void> finish(InAppWebViewController controller) async {
+    if (done.isCompleted) return;
+    String? html;
+    try {
+      // Give JS-rendered lists a moment after load stop.
+      await Future.delayed(const Duration(milliseconds: 800));
+      final value = await controller.evaluateJavascript(
+          source: 'document.documentElement.outerHTML');
+      var text = value?.toString() ?? '';
+      if (text.startsWith('"') && text.endsWith('"')) {
+        try {
+          text = jsonDecode(text) as String;
+        } catch (_) {}
+      }
+      if (text.isNotEmpty && text != 'null') html = text;
+    } catch (_) {}
+    try {
+      final cookies =
+          await CookieManager.instance().getCookies(url: WebUri(url));
+      if (cookies.isNotEmpty) {
+        _bookSourceHttp.setCookieString(
+            url,
+            cookies
+                .where((c) => c.name.isNotEmpty)
+                .map((c) => '${c.name}=${c.value}')
+                .join('; '),
+            fromLogin: true);
+      }
+    } catch (_) {}
+    if (!done.isCompleted) done.complete(html);
+  }
+
+  webView = HeadlessInAppWebView(
+    initialUrlRequest: URLRequest(
+      url: WebUri(url),
+      headers: {
+        'User-Agent': SourceHttp.defaultUa,
+        if (headers['Referer'] != null) 'Referer': headers['Referer']!,
+        if (headers['Cookie'] != null) 'Cookie': headers['Cookie']!,
+      },
+    ),
+    initialSettings: InAppWebViewSettings(
+      javaScriptEnabled: true,
+      userAgent: SourceHttp.defaultUa,
+    ),
+    onLoadStop: (controller, _) => finish(controller),
+    onReceivedError: (controller, request, error) {
+      if (request.isForMainFrame == true) finish(controller);
+    },
+  );
+  try {
+    await webView.run();
+    return await done.future
+        .timeout(const Duration(seconds: 20), onTimeout: () => null);
+  } catch (_) {
+    return null;
+  } finally {
+    try {
+      await webView.dispose();
+    } catch (_) {}
+  }
+}
 
 /// Shared HTTP client (same cookie jar/throttle), e.g. for cover fetch.
 final bookSourceHttp = _bookSourceHttp;

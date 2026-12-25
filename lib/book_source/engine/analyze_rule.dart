@@ -42,6 +42,17 @@ class AnalyzeRule {
     }
   }
 
+
+  /// Case-insensitive rule prefix (@JSon:/@Json:/json:/@CSS:/@XPath:),
+  /// returns the remainder or null.
+  static String? _prefixRest(String rule, List<String> prefixes) {
+    final lower = rule.toLowerCase();
+    for (final pre in prefixes) {
+      if (lower.startsWith(pre)) return rule.substring(pre.length).trim();
+    }
+    return null;
+  }
+
   bool get isJson => _json != null || _jsonNode != null;
 
   /// Wrap a decoded JSON node (e.g. one element of a @js bookList result)
@@ -72,10 +83,8 @@ class AnalyzeRule {
   /// scripts can JSON.parse(result). Scalar matches are unchanged.
   String getJsResult(String rule) {
     var r = _stripListMark(rule);
-    if (r.startsWith('@json:') || r.startsWith('json:')) {
-      r = _normalizeJsonPath(
-          r.substring(r.startsWith('@json:') ? 6 : 5).trim());
-    }
+    final jsonRest = _prefixRest(r, const ['@json:', 'json:']);
+    if (jsonRest != null) r = _normalizeJsonPath(jsonRest);
     if (isJson && (r.startsWith('\$.') || r.startsWith('\$[') || r == '\$')) {
       final values = _jsonPath(r);
       if (values.isEmpty) return '';
@@ -169,12 +178,14 @@ class AnalyzeRule {
             (m) => getString(m.group(1)!.trim()))
       ];
     }
-    if (rule.startsWith('@json:') || rule.startsWith('json:')) {
-      final path = _normalizeJsonPath(
-          rule.substring(rule.startsWith('@json:') ? 6 : 5).trim());
-      return _jsonPath(path).map((e) => e?.toString() ?? '').toList();
+    final jsonRest = _prefixRest(rule, const ['@json:', 'json:']);
+    if (jsonRest != null) {
+      return _jsonPath(_normalizeJsonPath(jsonRest))
+          .map((e) => e?.toString() ?? '')
+          .toList();
     }
-    if (rule.startsWith('css:') || rule.startsWith('xpath:')) {
+    if (_prefixRest(rule, const ['@css:', 'css:', '@xpath:', 'xpath:']) !=
+        null) {
       return _htmlRule(rule);
     }
     if (rule.startsWith('\$.') || rule.startsWith('\$[') || rule == '\$') {
@@ -294,6 +305,42 @@ class AnalyzeRule {
   /// Basic filter form: @.field<op>'string' or @.field<op>number, with
   /// op one of ==, !=, >, <, >=, <=. Field may be dotted (@.a.b).
   static bool _jsonFilterMatches(dynamic node, String expr) {
+    // Existence: [?(@.field)] / [?(!@.field)] / [?(@.a.b)]
+    final exist =
+        RegExp(r'^(!)?@\.([A-Za-z0-9_.-]+)$').firstMatch(expr);
+    if (exist != null) {
+      if (node is! Map) return false;
+      dynamic value = node;
+      for (final seg in exist.group(2)!.split('.')) {
+        if (value is Map && value.containsKey(seg)) {
+          value = value[seg];
+        } else {
+          return exist.group(1) != null;
+        }
+      }
+      final present = value != null && '$value'.isNotEmpty;
+      return exist.group(1) != null ? !present : present;
+    }
+    // Regex match: [?(@.field =~ /pattern/)] or =~ 'pattern'
+    final rx = RegExp(
+            r"^@\.([A-Za-z0-9_.-]+)\s*=~\s*(?:/(.+)/|'([^']*)'|\x22([^\x22]*)\x22)$")
+        .firstMatch(expr);
+    if (rx != null && node is Map) {
+      dynamic value = node;
+      for (final seg in rx.group(1)!.split('.')) {
+        if (value is Map && value.containsKey(seg)) {
+          value = value[seg];
+        } else {
+          return false;
+        }
+      }
+      try {
+        return RegExp(rx.group(2) ?? rx.group(3) ?? rx.group(4) ?? '')
+            .hasMatch('${value ?? ''}');
+      } catch (_) {
+        return false;
+      }
+    }
     final m = RegExp(
             r"^@\.([A-Za-z0-9_.-]+)\s*(==|!=|>=|<=|>|<)\s*(?:'([^']*)'|\x22([^\x22]*)\x22|(-?\d+(?:\.\d+)?))$")
         .firstMatch(expr);
@@ -385,8 +432,9 @@ class AnalyzeRule {
   (List<dom.Element>, String)? _selectElements(String rule) {
     var selector = rule;
     var attr = 'text';
-    if (selector.startsWith('@css:') || selector.startsWith('css:')) {
-      selector = selector.substring(selector.startsWith('@css:') ? 5 : 4);
+    final cssRest = _prefixRest(selector, const ['@css:', 'css:']);
+    if (cssRest != null) {
+      selector = cssRest;
       final at = selector.lastIndexOf('@');
       if (at > 0) {
         attr = selector.substring(at + 1);
@@ -397,8 +445,7 @@ class AnalyzeRule {
       return (_cssQuery([root], selector), attr);
     }
     if (selector.startsWith('//') ||
-        selector.startsWith('@xpath:') ||
-        selector.startsWith('xpath:') ||
+        _prefixRest(selector, const ['@xpath:', 'xpath:']) != null ||
         selector.startsWith('.//')) {
       return _xpath(selector);
     }
@@ -578,8 +625,7 @@ class AnalyzeRule {
   /// /child, [n], [last()], trailing /text() or /@attr.
   (List<dom.Element>, String)? _xpath(String rule) {
     var expr = rule.trim();
-    if (expr.startsWith('@xpath:')) expr = expr.substring(7).trim();
-    if (expr.startsWith('xpath:')) expr = expr.substring(6).trim();
+    expr = _prefixRest(expr, const ['@xpath:', 'xpath:']) ?? expr;
     var attr = 'text';
     final attrMatch = RegExp(r'/@([A-Za-z_][\w-]*)$').firstMatch(expr);
     if (attrMatch != null) {
@@ -665,10 +711,22 @@ class AnalyzeRule {
       }
       return [];
     }
+    if (main.contains('&&')) {
+      // Union of both sides (e.g. @JSon:$.*[?(@.a)]&&$.*[?(@.b)]),
+      // de-duplicated by node content.
+      final out = <AnalyzeRule>[];
+      final seen = <String>{};
+      for (final part in main.split('&&')) {
+        for (final el in getElements(part.trim())) {
+          if (seen.add(el.nodeContent)) out.add(el);
+        }
+      }
+      return out;
+    }
     String? jsonPath;
-    if (main.startsWith('@json:') || main.startsWith('json:')) {
-      jsonPath = _normalizeJsonPath(
-          main.substring(main.startsWith('@json:') ? 6 : 5).trim());
+    final jsonRest = _prefixRest(main, const ['@json:', 'json:']);
+    if (jsonRest != null) {
+      jsonPath = _normalizeJsonPath(jsonRest);
     } else if (main.startsWith('\$.') ||
         main.startsWith('\$[') ||
         main == '\$') {

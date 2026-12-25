@@ -1742,6 +1742,39 @@ class WebViewJsEngine implements JsEngine {
           } else if (n && typeof n === 'object' && k3 in n) nx.push(n[k3]);
         });
         cur = nx;
+      } else if ((m = /^\\[\\?\\((.*?)\)\\]/.exec(rest))) {
+        rest = rest.substring(m[0].length);
+        var expr = m[1].trim(), nx3 = [];
+        var fm = /^(!)?@\.([A-Za-z0-9_.-]+)(?:\\s*(==|!=|>=|<=|>|<|=~)\\s*(?:'([^']*)'|"([^"]*)"|(-?[0-9.]+)))?\$/.exec(expr);
+        cur.forEach(function(n){
+          var cands = Array.isArray(n) ? n : [n];
+          cands.forEach(function(c){
+            if (!fm || !c || typeof c !== 'object') return;
+            var v = c, segs = fm[2].split('.');
+            for (var si = 0; si < segs.length; si++) {
+              if (v && typeof v === 'object' && segs[si] in v) v = v[segs[si]];
+              else { v = undefined; break; }
+            }
+            var present = v !== undefined && v !== null && String(v) !== '';
+            if (!fm[3]) { if (fm[1] ? !present : present) nx3.push(c); return; }
+            if (!present) { if (fm[3] === '!=') nx3.push(c); return; }
+            var rhs = fm[4] !== undefined ? fm[4] : (fm[5] !== undefined ? fm[5] : fm[6]);
+            var ok = false;
+            if (fm[3] === '=~') { try { ok = new RegExp(rhs).test(String(v)); } catch (e) {} }
+            else if (fm[6] !== undefined) {
+              var nv = parseFloat(v), nr = parseFloat(rhs);
+              ok = fm[3] === '==' ? nv === nr : fm[3] === '!=' ? nv !== nr :
+                   fm[3] === '>' ? nv > nr : fm[3] === '<' ? nv < nr :
+                   fm[3] === '>=' ? nv >= nr : nv <= nr;
+            } else {
+              ok = fm[3] === '==' ? String(v) === rhs : fm[3] === '!=' ? String(v) !== rhs :
+                   fm[3] === '>' ? String(v) > rhs : fm[3] === '<' ? String(v) < rhs :
+                   fm[3] === '>=' ? String(v) >= rhs : String(v) <= rhs;
+            }
+            if (ok) nx3.push(c);
+          });
+        });
+        cur = nx3;
       } else if ((m = /^\\[\\s*([^\\]]+)\\]/.exec(rest))) {
         rest = rest.substring(m[0].length);
         var inner = m[1].trim(), nx2 = [];
@@ -2002,7 +2035,7 @@ class WebViewJsEngine implements JsEngine {
       var p = r.split('##');
       return __applyReplace(java.getString(p[0], content), p);
     }
-    var jr = r.indexOf('@json:') === 0 ? r.substring(6) : r;
+    var jr = /^@?json:/i.test(r) ? r.replace(/^@?json:/i, '') : r;
     if (jr.charAt(0) === '\$') {
       try {
         var raw = __contentStr(content);
@@ -2021,7 +2054,7 @@ class WebViewJsEngine implements JsEngine {
       var p = r.split('##');
       return java.getStringList(p[0], content).map(function(v){ return __applyReplace(v, p); });
     }
-    var jr = r.indexOf('@json:') === 0 ? r.substring(6) : r;
+    var jr = /^@?json:/i.test(r) ? r.replace(/^@?json:/i, '') : r;
     if (jr.charAt(0) === '\$') {
       try {
         var raw = __contentStr(content);
