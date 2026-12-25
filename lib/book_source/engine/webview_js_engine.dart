@@ -161,7 +161,7 @@ class WebViewJsEngine implements JsEngine {
       // realm does not fail as "no return value".
       final controller = realm.controller;
       if (controller != null) {
-        for (var i = 0; i < 15; i++) {
+        for (var i = 0; i < 50; i++) {
           try {
             final probe = await controller
                 .evaluateJavascript(source: '1')
@@ -229,8 +229,8 @@ class WebViewJsEngine implements JsEngine {
 
   Future<String> _evalNow(String rawScript, JsContext context) async {
     final script = stripScriptWrapper(rawScript);
-    final realm = await _realmFor(context.source.bookSourceUrl);
-    final controller = realm.controller;
+    var realm = await _realmFor(context.source.bookSourceUrl);
+    var controller = realm.controller;
     if (controller == null) {
       throw const JsNotSupported('WebView JS 引擎启动失败');
     }
@@ -282,6 +282,7 @@ class WebViewJsEngine implements JsEngine {
       // source start from another fresh realm and hit the same race.
       Object? raw;
       var nullAttempts = 0;
+      var probeResult = '';
       while (true) {
         final wrapped = _wrap(script, context,
             loginInfo: loginInfo,
@@ -290,9 +291,24 @@ class WebViewJsEngine implements JsEngine {
             browserResults: browserResults,
             libViaEval: nullAttempts >= 2);
         try {
-          raw = await controller
-              .evaluateJavascript(source: wrapped)
-              .timeout(const Duration(seconds: 30));
+          if (nullAttempts == 3 || nullAttempts >= 5) {
+            // Alternate channel: evaluateJavascript returning null
+            // for a fresh realm does not mean the script failed;
+            // callAsyncJavaScript reports value/error separately.
+            final r = await controller!
+                .callAsyncJavaScript(functionBody: 'return ($wrapped);')
+                .timeout(const Duration(seconds: 30));
+            if (r?.error != null && '${r!.error}'.isNotEmpty) {
+              throw JsNotSupported('JS 执行失败: ${r.error}');
+            }
+            raw = r?.value;
+          } else {
+            raw = await controller!
+                .evaluateJavascript(source: wrapped)
+                .timeout(const Duration(seconds: 30));
+          }
+        } on JsNotSupported {
+          rethrow;
         } on TimeoutException {
         // The JS thread is still busy (infinite/long loop): dispose
         // this source's realm so its next eval starts clean instead
@@ -309,14 +325,35 @@ class WebViewJsEngine implements JsEngine {
         }
         if (raw != null && '$raw' != 'null') break;
         nullAttempts++;
-        if (nullAttempts > 2) {
+        if (nullAttempts > 5) {
           _resetRealm(sourceUrl);
           await _saveStore(sourceUrl, store, storeBefore);
-          throw const JsNotSupported(
-              'JS 执行无返回值（重试后仍无响应，脚本或其公共库可能有语法错误）');
+          throw JsNotSupported(
+              'JS 执行无返回值（重试6次仍无响应，探针=$probeResult，'
+              '脚本${script.length}字，公共库${context.source.jsLib.length}字）');
+        }
+        if (nullAttempts == 4) {
+          // Fresh-realm churn (batch checking creates/disposes many
+          // headless WebViews): rebuild this source's realm once
+          // and retry instead of giving up on a dead context.
+          _resetRealm(sourceUrl);
+          realm = await _realmFor(sourceUrl);
+          controller = realm.controller;
+          if (controller == null) {
+            throw const JsNotSupported('WebView JS 引擎启动失败（重建后）');
+          }
+        } else {
+          try {
+            final probe = await controller!
+                .evaluateJavascript(source: '1+1')
+                .timeout(const Duration(seconds: 2));
+            probeResult = '$probe';
+          } catch (e) {
+            probeResult = 'probeError:$e';
+          }
         }
         await Future<void>.delayed(
-            Duration(milliseconds: 300 * nullAttempts));
+            Duration(milliseconds: 400 * nullAttempts));
       }
       var text = raw.toString();
       // Android may return the JS string JSON-quoted.
@@ -1194,6 +1231,26 @@ class WebViewJsEngine implements JsEngine {
     io: { legado: { app: { help: { http: { StrResponse: function(url, body){ return __response(String(body), url); } } } } } },
     okhttp3: {}
   };
+  // Unknown Packages.* classes degrade to a callable no-op object
+  // instead of throwing TypeError and blanking the whole eval.
+  function __pkgFallback(obj){
+    if (typeof Proxy === 'undefined' || !obj || typeof obj !== 'object') return obj;
+    return new Proxy(obj, {
+      get: function(target, prop){
+        if (prop in target) {
+          var v = target[prop];
+          return (v && typeof v === 'object') ? __pkgFallback(v) : v;
+        }
+        if (typeof prop === 'symbol' || prop === 'then') return undefined;
+        var f = function(){ return ''; };
+        return __pkgFallback(f);
+      },
+      apply: function(target, thisArg, args){
+        try { return target.apply(thisArg, args); } catch (e) { return ''; }
+      }
+    });
+  }
+  Packages = __pkgFallback(Packages);
   // Extra java.* APIs (overwrite/add; previous semantics kept where noted)
   java.get = function(a, b){
     if (typeof a === 'string' && /^https?:\\/\\//.test(a)) {
