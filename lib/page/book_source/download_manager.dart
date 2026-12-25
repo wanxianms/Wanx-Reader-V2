@@ -19,6 +19,7 @@ import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/service/book.dart' show getBookMetadata;
 import 'package:anx_reader/service/md5_service.dart';
+import 'package:anx_reader/service/download_notification.dart';
 import 'package:anx_reader/service/storage_space.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -55,7 +56,10 @@ class BookDownloadTask extends ChangeNotifier {
 }
 
 class BookDownloadManager {
-  BookDownloadManager._();
+  BookDownloadManager._() {
+    // Notification pause/resume/cancel buttons (Android FGS).
+    DownloadNotification.setActionHandler(_onNotificationAction);
+  }
   static final BookDownloadManager instance = BookDownloadManager._();
 
   static const int concurrency = 5;
@@ -146,6 +150,8 @@ class BookDownloadManager {
 
   Future<void> deleteRecord(DownloadTaskRecord record) async {
     cancelRecord(record);
+    await DownloadNotification.remove(
+        keyOf(record.sourceUrl, record.bookUrl));
     _tasks.remove(keyOf(record.sourceUrl, record.bookUrl));
     await _downloadDao.deleteTask(record.id);
     try {
@@ -209,6 +215,77 @@ class BookDownloadManager {
     _start(source, book, info, chapters, container);
     return true;
   }
+
+  void _onNotificationAction(String action, String key) {
+    final task = _tasks[key];
+    switch (action) {
+      case 'pause':
+        if (task != null && task.running) task.pauseRequested = true;
+      case 'cancel':
+        if (task != null && task.running) {
+          task.cancelRequested = true;
+        } else {
+          unawaited(_cancelPersisted(key));
+        }
+      case 'resume':
+        unawaited(_resumeByKey(key));
+    }
+  }
+
+  Future<void> _resumeByKey(String key) async {
+    final parts = key.split('\n');
+    if (parts.length != 2) return;
+    final record = await _downloadDao
+        .getByKey(downloadTaskKey(parts[0], parts[1]));
+    if (record != null) await resumeRecord(record);
+  }
+
+  Future<void> _cancelPersisted(String key) async {
+    final parts = key.split('\n');
+    if (parts.length != 2) return;
+    final record = await _downloadDao
+        .getByKey(downloadTaskKey(parts[0], parts[1]));
+    if (record != null) {
+      await _downloadDao.transition(record, DownloadTaskStatus.cancelled);
+    }
+    await DownloadNotification.remove(key);
+  }
+
+  String _statusLabel(DownloadTaskStatus s) => switch (s) {
+        DownloadTaskStatus.queued => '等待中',
+        DownloadTaskStatus.preparing => '准备中',
+        DownloadTaskStatus.downloading => '下载中',
+        DownloadTaskStatus.paused => '已暂停',
+        DownloadTaskStatus.waitingRetry => '待重试',
+        DownloadTaskStatus.building => '生成电子书',
+        DownloadTaskStatus.validating => '校验中',
+        DownloadTaskStatus.importing => '加入书架',
+        DownloadTaskStatus.completed => '已完成',
+        DownloadTaskStatus.completedPartial => '部分完成',
+        DownloadTaskStatus.failed => '失败',
+        DownloadTaskStatus.cancelled => '已取消',
+      };
+
+  void _notifyTask(BookDownloadTask task, {bool paused = false}) {
+    unawaited(DownloadNotification.show(
+      key: task.key,
+      title: '《${task.name}》',
+      text: DownloadNotification.progressText(
+        done: task.done,
+        total: task.total,
+        failed: task.failed,
+        statusLabel: paused ? '已暂停' : _statusLabel(task.status),
+      ),
+      done: task.done,
+      total: task.total,
+      state: paused ? 'paused' : 'running',
+    ));
+  }
+
+  /// Chapters of a persisted task, for the task detail page.
+  Future<List<DownloadChapterRecord>> listChapters(
+          DownloadTaskRecord record) =>
+      _downloadDao.listChapters(record.id);
 
   /// Startup recovery scan: tasks left in a non-terminal state by a
   /// killed process are resumed from persisted chapter cache. Safe to
@@ -303,6 +380,8 @@ class BookDownloadManager {
     ProviderContainer? container,
   ) async {
     DownloadTaskRecord? record;
+    unawaited(DownloadNotification.requestPermission());
+    _notifyTask(task);
     try {
       // V2: fail early with a clear message when the disk is full.
       final storageWarning =
@@ -367,6 +446,9 @@ class BookDownloadManager {
           rec.failedChapters = task.failed;
           unawaited(_downloadDao.updateProgress(rec));
           task._tick(force: task.done >= task.total);
+          if (task.done % 5 == 0 || task.done >= task.total) {
+            _notifyTask(task);
+          }
         }
       }
 
@@ -377,12 +459,14 @@ class BookDownloadManager {
       final cover = await coverFuture;
 
       if (task.cancelRequested) {
+        await DownloadNotification.remove(task.key);
         await _setStatus(task, rec, DownloadTaskStatus.cancelled);
         sourceToast('《${task.name}》下载已取消');
         return;
       }
       if (task.pauseRequested) {
         await _setStatus(task, rec, DownloadTaskStatus.paused);
+        _notifyTask(task, paused: true);
         return;
       }
 
@@ -476,6 +560,7 @@ class BookDownloadManager {
             : DownloadTaskStatus.completedPartial,
         finalBookId: libraryBookId,
       );
+      await DownloadNotification.remove(task.key);
       sourceToast(task.failed == 0
           ? '《${task.name}》已下载并加入书架'
           : '《${task.name}》已加入书架，${task.failed} 章下载失败');
@@ -492,6 +577,7 @@ class BookDownloadManager {
         }
         task.status = record.status;
       }
+      await DownloadNotification.remove(task.key);
       sourceToast('《${task.name}》下载失败：$e');
     } finally {
       task.running = false;
@@ -510,6 +596,9 @@ class BookDownloadManager {
         epubTempPath: epubTempPath, finalBookId: finalBookId);
     task.status = record.status;
     task._tick(force: true);
+    if (task.running && next != DownloadTaskStatus.paused) {
+      _notifyTask(task);
+    }
   }
 
   Future<List<EpubImage>> _fetchChapterImages(

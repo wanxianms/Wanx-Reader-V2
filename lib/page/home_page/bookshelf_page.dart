@@ -13,6 +13,7 @@ import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/book_filters.dart';
 import 'package:anx_reader/providers/tags.dart';
 import 'package:anx_reader/service/book.dart';
+import 'package:anx_reader/page/book_source/book_source_home_page.dart';
 import 'package:anx_reader/page/search/search_page.dart';
 import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
 import 'package:anx_reader/utils/color/hash_color.dart';
@@ -392,7 +393,16 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
               }
             }
             return books.isEmpty
-                ? const Center(child: BookshelfTips())
+                ? Center(
+                    child: BookshelfTips(
+                      onImport: _importBook,
+                      onGoSource: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const BookSourceHomePage(),
+                        ),
+                      ),
+                    ),
+                  )
                 : ReorderableBuilder(
                     // lock all index of books
                     lockedIndices: lockedIndices,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
@@ -85,6 +86,10 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   bool _isResizingAiChat = false;
   bool bookmarkExists = false;
 
+  /// V2: local book file missing/empty/unreadable. Reading is fully
+  /// local; never fall back to fetching chapters from a source.
+  String? _localFileError;
+
   late final FocusNode _readerFocusNode;
   // late final VolumeKeyBoard _volumeKeyBoard;
   // bool _volumeKeyListenerAttached = false;
@@ -113,6 +118,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     setAwakeTimer(Prefs().awakeTime);
 
     _book = widget.book;
+    _localFileError = _checkLocalFile(_book);
     heroTag = widget.heroTag ?? 'preventHeroWhenStart';
     // _volumeKeyBoard = VolumeKeyBoard.instance;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -132,6 +138,25 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       });
     }
     super.initState();
+  }
+
+  static String? _checkLocalFile(Book book) {
+    try {
+      final file = File(book.fileFullPath);
+      if (!file.existsSync()) {
+        return '本地书籍文件不存在，可能已被删除或尚未同步完成。'
+            '请先在书架同步，或重新导入这本书。';
+      }
+      if (file.lengthSync() == 0) {
+        return '本地书籍文件为空（0 字节），可能下载或同步未完成。'
+            '请重新下载或重新导入这本书。';
+      }
+      final raf = file.openSync();
+      raf.closeSync();
+      return null;
+    } catch (e) {
+      return '本地书籍文件无法读取：$e。请检查文件后重新导入。';
+    }
   }
 
   @override
@@ -707,6 +732,51 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   @override
   Widget build(BuildContext context) {
+    if (_localFileError != null) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(_book.title, overflow: TextOverflow.ellipsis),
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.broken_image_outlined, size: 56),
+                const SizedBox(height: 16),
+                const Text('无法打开这本书',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text(_localFileError!, textAlign: TextAlign.center),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('返回书架'),
+                    ),
+                    FilledButton(
+                      onPressed: () {
+                        setState(
+                            () => _localFileError = _checkLocalFile(_book));
+                      },
+                      child: const Text('重新检查文件'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     var aiButton = IconButton(
       tooltip: L10n.of(context).aiChat,
       icon: const Icon(Icons.auto_awesome),

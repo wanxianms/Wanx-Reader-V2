@@ -1,5 +1,6 @@
 package com.wanx.reader.v2
 
+import android.Manifest
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.os.Build
@@ -58,9 +59,68 @@ class MainActivity : AudioServiceActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        val downloadChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DOWNLOAD_CHANNEL
+        )
+        DownloadForegroundService.actionChannel = downloadChannel
+        downloadChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(
+                            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                            9101,
+                        )
+                    }
+                    result.success(null)
+                }
+                "showDownload" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val intent = Intent(this, DownloadForegroundService::class.java).apply {
+                        action = DownloadForegroundService.ACTION_SHOW
+                        putExtra(DownloadForegroundService.EXTRA_KEY, args?.get("key") as? String)
+                        putExtra(DownloadForegroundService.EXTRA_TITLE, args?.get("title") as? String)
+                        putExtra(DownloadForegroundService.EXTRA_TEXT, args?.get("text") as? String)
+                        putExtra(DownloadForegroundService.EXTRA_DONE, (args?.get("done") as? Number)?.toInt() ?: 0)
+                        putExtra(DownloadForegroundService.EXTRA_TOTAL, (args?.get("total") as? Number)?.toInt() ?: 0)
+                        putExtra(DownloadForegroundService.EXTRA_STATE, args?.get("state") as? String)
+                    }
+                    startDownloadService(intent)
+                    result.success(null)
+                }
+                "removeDownload" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val intent = Intent(this, DownloadForegroundService::class.java).apply {
+                        action = DownloadForegroundService.ACTION_REMOVE
+                        putExtra(DownloadForegroundService.EXTRA_KEY, args?.get("key") as? String)
+                    }
+                    startDownloadService(intent)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun startDownloadService(intent: Intent) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (e: Exception) {
+            // Foreground-service start restrictions: download itself
+            // continues in Dart; notification is best-effort.
+        }
     }
 
     companion object {
         private const val INSTALL_INFO_CHANNEL = "com.wanx.reader.v2/install_info"
+        private const val DOWNLOAD_CHANNEL = "com.wanx.reader.v2/download_service"
     }
 }

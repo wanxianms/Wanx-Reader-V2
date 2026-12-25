@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:anx_reader/book_source/book_source.dart';
 import 'package:anx_reader/page/book_source/download_manager.dart';
+import 'package:anx_reader/page/book_source/download_task_detail_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -174,7 +175,13 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
           final error = runtime?.error ?? r.errorMessage;
           return Card(
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Padding(
+            child: InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => DownloadTaskDetailPage(record: r),
+                ),
+              ),
+              child: Padding(
               padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -217,6 +224,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                       ),
                     ),
                 ],
+              ),
               ),
             ),
           );

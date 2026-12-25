@@ -18,6 +18,7 @@ import 'package:anx_reader/providers/iap.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/toc_search.dart';
 import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
+import 'package:anx_reader/service/import_format.dart';
 import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/storage_space.dart';
 import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
@@ -42,15 +43,17 @@ final allowBookExtensions = ["epub", "mobi", "azw3", "fb2", "txt", "pdf"];
 void importBookList(List<File> fileList, BuildContext context, WidgetRef ref) {
   AnxLog.info('importBook fileList: ${fileList.toString()}');
 
-  List<File> supportedFiles = fileList.where((file) {
-    return allowBookExtensions
-        .contains(file.path.split('.').last.toLowerCase());
-  }).toList();
+  // V2: identify each file by extension + magic bytes so unsupported
+  // or misnamed files are explained in the import dialog.
+  final formatInfo = <String, ImportFormatResult>{
+    for (final file in fileList) file.path: classifyImportFile(file),
+  };
 
-  List<File> unsupportedFiles = fileList.where((file) {
-    return !allowBookExtensions
-        .contains(file.path.split('.').last.toLowerCase());
-  }).toList();
+  List<File> supportedFiles =
+      fileList.where((file) => formatInfo[file.path]!.supported).toList();
+
+  List<File> unsupportedFiles =
+      fileList.where((file) => !formatInfo[file.path]!.supported).toList();
 
   _checkDuplicatesAndShowDialog(
     supportedFiles,
@@ -58,6 +61,7 @@ void importBookList(List<File> fileList, BuildContext context, WidgetRef ref) {
     fileList,
     context,
     ref,
+    formatInfo: formatInfo,
   );
 }
 
@@ -66,7 +70,9 @@ void _checkDuplicatesAndShowDialog(
     List<File> unsupportedFiles,
     List<File> fileList,
     BuildContext context,
-    WidgetRef ref) async {
+    WidgetRef ref, {
+    Map<String, ImportFormatResult> formatInfo = const {},
+}) async {
   showDialog(
     context: context,
     barrierDismissible: false,
@@ -140,6 +146,7 @@ void _checkDuplicatesAndShowDialog(
       ref,
       sha256Info: sha256Info,
       batchDuplicateOf: batchDuplicateOf,
+      formatInfo: formatInfo,
     );
   } catch (e) {
     Navigator.of(navigatorKey.currentContext!).pop();
@@ -151,6 +158,7 @@ void _checkDuplicatesAndShowDialog(
       unsupportedFiles,
       fileList,
       ref,
+      formatInfo: formatInfo,
     );
   }
 }
@@ -164,6 +172,7 @@ void _showImportDialog(
   WidgetRef ref, {
   Map<String, String> sha256Info = const {},
   Map<String, String> batchDuplicateOf = const {},
+  Map<String, ImportFormatResult> formatInfo = const {},
 }) {
   // delete unsupported files
   for (var file in unsupportedFiles) {
@@ -180,6 +189,7 @@ void _showImportDialog(
     String? errorMessage,
     String? sha256,
   }) {
+    final format = formatInfo[filePath];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -222,6 +232,18 @@ void _showImportDialog(
               ),
           ],
         ),
+        if (format != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 28, top: 2),
+            child: Text(
+              '识别格式：${format.label}'
+              '${format.warning != null ? ' · ${format.warning}' : ''}',
+              style: TextStyle(
+                fontSize: 12,
+                color: format.warning != null ? Colors.orange : Colors.grey,
+              ),
+            ),
+          ),
         if (isDuplicate && duplicateTitle != null)
           Padding(
             padding: const EdgeInsets.only(left: 28, top: 2),
@@ -473,9 +495,17 @@ Future<void> pushToReadingPage(
   }
 
   if (!File(book.fileFullPath).existsSync()) {
+    AnxToast.show('本地书籍文件不存在，正在尝试同步下载；'
+        '如未开启同步，请重新导入或重新下载');
     ref.read(syncProvider.notifier).downloadBook(book);
     return;
   }
+  try {
+    if (File(book.fileFullPath).lengthSync() == 0) {
+      AnxToast.show('本地书籍文件为空，可能下载或同步未完成，请重新下载或重新导入');
+      return;
+    }
+  } catch (_) {}
 
   if (EnvVar.enableInAppPurchase) {
     final iapAsync = ref.read(iapProvider);

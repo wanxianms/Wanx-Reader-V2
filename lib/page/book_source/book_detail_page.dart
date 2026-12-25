@@ -1,7 +1,10 @@
 // [book-source] Book detail + toc + download into bookshelf (EPUB import).
 import 'package:anx_reader/book_source/book_source.dart';
+import 'package:anx_reader/dao/book.dart' show bookDao;
+import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/page/book_source/download_manager.dart';
+import 'package:anx_reader/service/book.dart' show pushToReadingPage;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -23,6 +26,12 @@ class _SourceBookDetailPageState
   String? _error;
   bool _loading = true;
 
+  /// Already-downloaded library copy, if any (V2): detail page offers
+  /// opening it directly instead of only re-downloading.
+  Book? _libraryBook;
+  BookDownloadTask? _watchedTask;
+  VoidCallback? _taskListener;
+
   @override
   void initState() {
     super.initState();
@@ -41,12 +50,28 @@ class _SourceBookDetailPageState
         _chapters = chapters;
         _loading = false;
       });
+      await _loadLibraryBook();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = '$e';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadLibraryBook() async {
+    try {
+      final row = await bookSourceDao.getSourceBook(
+          widget.source.bookSourceUrl, widget.book.bookUrl);
+      final idText = row?['library_book_id'] as String?;
+      final id = idText == null ? null : int.tryParse(idText);
+      if (id == null) return;
+      final book = await bookDao.selectBookById(id);
+      if (!mounted || book.isDeleted) return;
+      setState(() => _libraryBook = book);
+    } catch (_) {
+      // No library copy (or it was deleted): download entry stays.
     }
   }
 
@@ -63,6 +88,21 @@ class _SourceBookDetailPageState
     );
     setState(() {});
     sourceToast('已开始下载，返回上一页也会继续');
+    final task = bookDownloadManager.taskFor(
+        widget.source.bookSourceUrl, widget.book.bookUrl);
+    if (task != null) {
+      _watchedTask = task;
+      void onTaskChanged() {
+        if (!task.running) {
+          task.removeListener(onTaskChanged);
+          _loadLibraryBook();
+          if (mounted) setState(() {});
+        }
+      }
+
+      _taskListener = onTaskChanged;
+      task.addListener(onTaskChanged);
+    }
   }
 
   /// Detail cover first; fall back to the search/explore cover when the
@@ -92,6 +132,14 @@ class _SourceBookDetailPageState
         return placeholder;
       },
     );
+  }
+
+  @override
+  void dispose() {
+    if (_watchedTask != null && _taskListener != null) {
+      _watchedTask!.removeListener(_taskListener!);
+    }
+    super.dispose();
   }
 
   @override
@@ -156,6 +204,15 @@ class _SourceBookDetailPageState
                         if (task == null || !task.running) {
                           return Column(
                             children: [
+                              if (_libraryBook != null) ...[
+                                FilledButton.icon(
+                                  onPressed: () => pushToReadingPage(
+                                      ref, context, _libraryBook!),
+                                  icon: const Icon(Icons.menu_book),
+                                  label: const Text('已在书架，打开本地书籍'),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
                               FilledButton.icon(
                                 onPressed:
                                     _chapters.isEmpty ? null : _download,
