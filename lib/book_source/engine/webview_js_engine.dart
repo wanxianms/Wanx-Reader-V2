@@ -893,7 +893,7 @@ class WebViewJsEngine implements JsEngine {
       decrypt: function(d){ return __cipherRun(transformation, key, iv, d, true); },
       encryptBase64: function(d){ return __b64enc(__cipherRun(transformation, key, iv, d, false)); },
       decryptStr: function(d){
-        var bytes = (typeof d === 'string' && /^[A-Za-z0-9+/=\\s]+$/.test(d) && d.length % 4 === 0)
+        var bytes = (typeof d === 'string' && /^[A-Za-z0-9+/=\\s]+\$/.test(d) && d.length % 4 === 0)
           ? __b64dec(d) : __bytes(d);
         return __str(__cipherRun(transformation, key, iv, bytes, true));
       },
