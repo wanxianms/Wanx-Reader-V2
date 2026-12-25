@@ -816,7 +816,7 @@ class WebViewJsEngine implements JsEngine {
   // rejects values containing '/' etc.
   function __normCss(css){
     try {
-      return String(css).replace(/\\[([^\\]=\\s~|^$*]+)\\s*([~|^$*]?=)\\s*([^\\s\\]'"]+)(\\s+[isIS])?\\]/g, '[\\$1\\$2\\"\\$3\\"\\$4]');
+      return String(css).replace(/\\[([^\\]=\\s~|^\$*]+)\\s*([~|^\$*]?=)\\s*([^\\s\\]'"]+)(\\s+[isIS])?\\]/g, '[\$1\$2\\"\$3\\"\$4]');
     } catch (e) { return css; }
   }
   function __qsa(node, css){
