@@ -2638,7 +2638,7 @@ class WebViewJsEngine implements JsEngine {
         //    parenthesised as an expression.
         // 2. Top-level `return`: retry function-wrapped.
         var __done = false;
-        var __trimmed = __script.trim().replace(/;+\s*$/, '');
+        var __trimmed = __script.trim().replace(/;+\s*\$/, '');
         var __attempts = [
           '(' + __script + ')',
           '(' + __trimmed + ')',
