@@ -1,4 +1,6 @@
 // [book-source] Explore (发现) page: pick source, category chips, book list.
+import 'dart:async';
+
 import 'package:anx_reader/book_source/book_source.dart';
 import 'package:anx_reader/page/book_source/book_detail_page.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
@@ -14,6 +16,12 @@ class SourceExplorePage extends StatefulWidget {
   State<SourceExplorePage> createState() => _SourceExplorePageState();
 }
 
+/// Which lane currently owns the book list. Search results and
+/// explore-category results are separate states: next-page and
+/// retry dispatch by this mode, so paging after a search never
+/// appends category books (or vice versa).
+enum _ListMode { none, explore, search }
+
 class _SourceExplorePageState extends State<SourceExplorePage> {
   List<BookSource> _sources = [];
   BookSource? _source;
@@ -22,28 +30,71 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
   final Map<String, dynamic> _infoMap = {};
   List<SearchBook> _books = [];
   int _page = 1;
-  bool _loading = false;
-  String? _error;
+  _ListMode _listMode = _ListMode.none;
+  String _searchKey = '';
+  Timer? _filterDebounce;
 
-  /// Monotonic request generation: every new source/category/page/
-  /// action request supersedes the previous one. A response whose
-  /// generation is no longer current is discarded instead of
-  /// overwriting newer state (switching source or category while a
-  /// slow request is in flight). The matching [CancelToken] also
-  /// aborts the underlying HTTP fetch where the stack supports it;
-  /// JS evaluation cannot be cancelled, so generation discard is
-  /// the guarantee there.
-  int _generation = 0;
-  CancelToken? _cancelToken;
+  /// Category and list state are independent: a list failure must
+  /// not clear categories, a category failure keeps the source
+  /// picker (with retry), and empty is shown separately from error.
+  bool _isLoadingCategories = true;
+  bool _isLoadingBooks = false;
+  String? _categoryError;
+  String? _listError;
+  String? _categoryEmptyMessage;
+  String? _listEmptyMessage;
 
-  int _beginRequest() {
-    final gen = ++_generation;
-    _cancelToken?.cancel('superseded');
-    _cancelToken = CancelToken();
-    return gen;
+  /// Separate monotonic request ids + cancel tokens per lane.
+  /// Switching category supersedes only the list lane; switching
+  /// source supersedes both; dispose cancels both. A response is
+  /// applied only when mounted, its id is still current, and the
+  /// source (and category, for the list lane) still match.
+  int _sourceRequestId = 0;
+  int _listRequestId = 0;
+  CancelToken? _categoryCancelToken;
+  CancelToken? _listCancelToken;
+
+  int _beginCategoryRequest() {
+    final id = ++_sourceRequestId;
+    _categoryCancelToken?.cancel('superseded');
+    _categoryCancelToken = CancelToken();
+    return id;
   }
 
-  bool _isCurrent(int gen) => mounted && gen == _generation;
+  int _beginListRequest() {
+    final id = ++_listRequestId;
+    _listCancelToken?.cancel('superseded');
+    _listCancelToken = CancelToken();
+    return id;
+  }
+
+  /// Cancel/invalidate the list lane without starting a new request
+  /// (source switch, dispose).
+  void _cancelListRequest() {
+    _listRequestId++;
+    _listCancelToken?.cancel('superseded');
+    _listCancelToken = null;
+  }
+
+  bool _isCurrentCategory(int id, String sourceUrl) =>
+      mounted &&
+      id == _sourceRequestId &&
+      _source?.bookSourceUrl == sourceUrl;
+
+  bool _isCurrentList(int id, String sourceUrl,
+          {ExploreCategory? category, String? searchKey}) =>
+      mounted &&
+      id == _listRequestId &&
+      _source?.bookSourceUrl == sourceUrl &&
+      (category == null ||
+          (_listMode == _ListMode.explore &&
+              _category?.name == category.name &&
+              _category?.url == category.url)) &&
+      (searchKey == null ||
+          (_listMode == _ListMode.search && _searchKey == searchKey));
+
+  static bool _isCancel(Object e) =>
+      e is DioException && CancelToken.isCancel(e);
 
   @override
   void initState() {
@@ -54,11 +105,13 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
 
   @override
   void dispose() {
-    // Invalidate and cancel any in-flight request so its result
-    // can never land after the page is gone.
-    _generation++;
-    _cancelToken?.cancel('disposed');
-    _cancelToken = null;
+    _filterDebounce?.cancel();
+    // Invalidate and cancel both lanes so no result can land
+    // after the page is gone.
+    _sourceRequestId++;
+    _categoryCancelToken?.cancel('disposed');
+    _categoryCancelToken = null;
+    _cancelListRequest();
     if (bookSourceActionHandler == _handleAction) {
       bookSourceActionHandler = null;
     }
@@ -74,25 +127,11 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
           sourceToast('请输入关键字');
           return;
         }
-        final source = _source;
-        if (source == null) {
+        if (_source == null) {
           sourceToast('请先选择书源');
           return;
         }
-        final gen = _beginRequest();
-        final token = _cancelToken!;
-        setState(() { _loading = true; _error = null; _books = []; });
-        try {
-          final books =
-              await bookSourceService.search(source, key, cancelToken: token);
-          if (!_isCurrent(gen)) return;
-          setState(() { _books = books; _loading = false;
-            if (books.isEmpty) _error = '搜索无结果'; });
-        } catch (e) {
-          if (_isCurrent(gen)) {
-            setState(() { _loading = false; _error = '$e'; });
-          }
-        }
+        await _searchBooks(key, 1);
       case 'refreshExplore':
         if (_source != null) {
           await _selectSource(_source!, restoreCategory: true);
@@ -110,16 +149,31 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
 
   Future<void> _runCategoryAction(ExploreCategory c) async {
     final source = _source;
-    if (source == null || c.action.trim().isEmpty) return;
-    final gen = _beginRequest();
-    setState(() { _loading = true; _error = null; });
+    if (source == null) return;
+    if (c.action.trim().isEmpty) {
+      await _applyFilterChange(c);
+      return;
+    }
+    // List lane: an action that itself starts a search/explore/
+    // refresh supersedes this continuation via the list id (a
+    // source refresh cancels the list lane too). The action runs
+    // with this lane's cancel token and the service's hard
+    // deadline (Header JS included), so a hung script ends in a
+    // timeout error instead of spinning forever.
+    final id = _beginListRequest();
+    final token = _listCancelToken!;
+    setState(() {
+      _isLoadingBooks = true;
+      _listError = null;
+    });
     try {
-      await bookSourceService.evalAction(source, c.action, infoMap: _infoMap);
-      // The action may itself have started a search / explore /
-      // refresh via the action handler; that newer request owns
-      // the state now, so this continuation must not touch it.
-      if (!_isCurrent(gen)) return;
-      setState(() => _loading = false);
+      await bookSourceService.evalAction(source, c.action,
+          infoMap: Map<String, dynamic>.from(_infoMap),
+          cancelToken: token,
+          key: _listMode == _ListMode.search ? _searchKey : '',
+          page: _page);
+      if (!_isCurrentList(id, source.bookSourceUrl)) return;
+      setState(() => _isLoadingBooks = false);
       // Actions usually change config; refresh categories to reflect
       // it, restoring the category the user was viewing (with the
       // new filter values). Search actions already filled the
@@ -128,47 +182,168 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
         await _selectSource(source, restoreCategory: true);
       }
     } catch (e) {
-      if (_isCurrent(gen)) {
-        setState(() { _loading = false; _error = '$e'; });
+      if (!_isCurrentList(id, source.bookSourceUrl)) return;
+      setState(() {
+        _isLoadingBooks = false;
+        if (!_isCancel(e)) _listError = '$e';
+      });
+    }
+  }
+
+  /// A filter value changed (select/text). With an action, run it;
+  /// without one, the value feeds the category script and the
+  /// list-parse JS, so regenerate categories and reload the
+  /// viewed category with the new values — the change takes
+  /// effect immediately instead of waiting for a manual refresh.
+  /// When nothing is being viewed yet, the next category tap
+  /// simply picks the stored value up.
+  Future<void> _applyFilterChange(ExploreCategory c) async {
+    if (!mounted || _source == null) return;
+    if (c.action.trim().isNotEmpty) {
+      await _runCategoryAction(c);
+      return;
+    }
+    if (_listMode == _ListMode.explore && _category != null) {
+      await _selectSource(_source!, restoreCategory: true);
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _onTextFilterChanged(ExploreCategory c, String value) {
+    _infoMap[c.name] = value;
+    _filterDebounce?.cancel();
+    _filterDebounce = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) _applyFilterChange(c);
+    });
+  }
+
+  /// Search lane: own mode/key/page, hard deadline like the
+  /// explore list, results never mixed with category books.
+  Future<void> _searchBooks(String key, int page) async {
+    final source = _source;
+    if (source == null || !mounted) return;
+    _filterDebounce?.cancel();
+    final id = _beginListRequest();
+    final token = _listCancelToken!;
+    setState(() {
+      _listMode = _ListMode.search;
+      _searchKey = key;
+      _isLoadingBooks = true;
+      _listError = null;
+      if (page == 1) {
+        _listEmptyMessage = null;
+        _books = [];
+        _page = 1;
       }
+    });
+    try {
+      final books = await bookSourceService.search(source, key,
+          page: page,
+          cancelToken: token,
+          deadline: DateTime.now().add(SourceService.exploreListBudget));
+      if (!_isCurrentList(id, source.bookSourceUrl, searchKey: key)) return;
+      setState(() {
+        _books = page == 1 ? books : [..._books, ...books];
+        _page = page;
+        _isLoadingBooks = false;
+        if (books.isEmpty && page == 1) _listEmptyMessage = '搜索无结果';
+      });
+    } catch (e) {
+      if (!_isCurrentList(id, source.bookSourceUrl, searchKey: key)) return;
+      setState(() {
+        _isLoadingBooks = false;
+        if (!_isCancel(e)) _listError = '$e';
+      });
+    }
+  }
+
+  void _loadNextPage() {
+    if (_isLoadingBooks) return;
+    switch (_listMode) {
+      case _ListMode.explore:
+        _loadPage(_page + 1);
+      case _ListMode.search:
+        _searchBooks(_searchKey, _page + 1);
+      case _ListMode.none:
+        break;
+    }
+  }
+
+  void _retryList() {
+    if (_isLoadingBooks) return;
+    final page = _books.isEmpty ? 1 : _page + 1;
+    switch (_listMode) {
+      case _ListMode.explore:
+        _loadPage(page);
+      case _ListMode.search:
+        _searchBooks(_searchKey, page);
+      case _ListMode.none:
+        break;
     }
   }
 
   Future<void> _init() async {
-    final gen = _generation;
-    final sources = await bookSourceDao.listSources(onlyEnabled: true);
-    if (!mounted || gen != _generation) return;
+    final List<BookSource> sources;
+    try {
+      sources = await bookSourceDao.listSources(onlyEnabled: true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoadingCategories = false;
+          _categoryError = '$e';
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
     setState(() => _sources =
         sources.where((s) => s.exploreUrl.trim().isNotEmpty).toList());
-    if (_sources.isNotEmpty) await _selectSource(_sources.first);
+    if (_sources.isNotEmpty) {
+      await _selectSource(_sources.first);
+    } else if (mounted) {
+      setState(() => _isLoadingCategories = false);
+    }
   }
 
-  /// Load [source]'s categories. Switching to a different source
-  /// clears filter values; refreshing the same source keeps them.
-  /// Categories are *not* auto-requested afterwards — the user
-  /// taps a category to load it. [restoreCategory] (explicit
-  /// refresh / filter action) reloads the category already being
-  /// viewed, which is a continuation, not an auto first-category.
+  /// Load [source]'s categories, cancelling both lanes first.
+  /// Switching to a different source clears filter values;
+  /// refreshing the same source keeps them. Categories are *not*
+  /// auto-requested afterwards — the user taps a category to load
+  /// it. [restoreCategory] (explicit refresh / filter action)
+  /// reloads the category already being viewed, which is a
+  /// continuation, not an auto first-category.
   Future<void> _selectSource(BookSource source,
       {bool restoreCategory = false}) async {
     if (!mounted) return;
     final switching = _source?.bookSourceUrl != source.bookSourceUrl;
     final prevCategory =
         (restoreCategory && !switching) ? _category : null;
-    final gen = _beginRequest();
+    _filterDebounce?.cancel();
+    _cancelListRequest();
+    final id = _beginCategoryRequest();
+    final token = _categoryCancelToken!;
     setState(() {
       _source = source;
       if (switching) _infoMap.clear();
       _categories = [];
       _category = null;
       _books = [];
-      _loading = true;
-      _error = null;
+      _page = 1;
+      _listMode = _ListMode.none;
+      _searchKey = '';
+      _isLoadingCategories = true;
+      _isLoadingBooks = false;
+      _categoryError = null;
+      _listError = null;
+      _categoryEmptyMessage = null;
+      _listEmptyMessage = null;
     });
     try {
       final categories = await bookSourceService.exploreCategories(source,
-          infoMap: Map<String, dynamic>.from(_infoMap));
-      if (!_isCurrent(gen)) return;
+          infoMap: Map<String, dynamic>.from(_infoMap),
+          cancelToken: token);
+      if (!_isCurrentCategory(id, source.bookSourceUrl)) return;
       for (final c in categories) {
         if (c.defaultValue.isNotEmpty) {
           _infoMap.putIfAbsent(c.name, () => c.defaultValue);
@@ -176,9 +351,10 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       }
       setState(() {
         _categories = categories;
-        _loading = false;
+        _isLoadingCategories = false;
         if (categories.isEmpty) {
-          _error = '该书源没有发现分类（exploreUrl 返回为空或无法解析）';
+          _categoryEmptyMessage =
+              '该书源没有发现分类（exploreUrl 返回为空或无法解析），可刷新重试或切换书源';
         }
       });
       if (prevCategory != null) {
@@ -203,28 +379,35 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
             }
           }
         }
-        if (restore != null && _isCurrent(gen)) {
+        if (restore != null && _isCurrentCategory(id, source.bookSourceUrl)) {
           await _selectCategory(restore);
         }
       }
     } catch (e) {
-      if (_isCurrent(gen)) {
-        setState(() {
-          _loading = false;
-          _error = '$e';
-        });
-      }
+      if (!_isCurrentCategory(id, source.bookSourceUrl)) return;
+      setState(() {
+        _isLoadingCategories = false;
+        // Cancellation is not an error; the source picker and
+        // refresh stay available either way for a retry.
+        if (!_isCancel(e)) _categoryError = '$e';
+      });
     }
   }
 
   Future<void> _selectCategory(ExploreCategory category) async {
-    if (category.url.isEmpty) return;
+    if (category.url.isEmpty || _source == null || !mounted) return;
+    // Only the list lane is superseded (in _loadPage); an
+    // in-flight category load is untouched.
+    _filterDebounce?.cancel();
     setState(() {
+      _listMode = _ListMode.explore;
+      _searchKey = '';
       _category = category;
       _books = [];
       _page = 1;
-      _loading = true;
-      _error = null;
+      _isLoadingBooks = true;
+      _listError = null;
+      _listEmptyMessage = null;
     });
     await _loadPage(1);
   }
@@ -233,39 +416,44 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
     final source = _source;
     final category = _category;
     if (source == null || category == null || !mounted) return;
-    final gen = _beginRequest();
-    final token = _cancelToken!;
+    final id = _beginListRequest();
+    final token = _listCancelToken!;
     // Snapshot filters at request start so mid-flight edits do not
     // change what this request asks for.
     final infoMap = Map<String, dynamic>.from(_infoMap);
-    setState(() => _loading = true);
+    setState(() {
+      _isLoadingBooks = true;
+      _listError = null;
+      if (page == 1) _listEmptyMessage = null;
+    });
     try {
       final books = await bookSourceService.explore(source, category.url,
           page: page, cancelToken: token, infoMap: infoMap);
-      if (!_isCurrent(gen)) return;
+      if (!_isCurrentList(id, source.bookSourceUrl, category: category)) return;
       setState(() {
         _books = page == 1 ? books : [..._books, ...books];
         _page = page;
-        _loading = false;
+        _isLoadingBooks = false;
         if (books.isEmpty && page == 1) {
-          _error = bookSourceService.lastEmptyReason.isEmpty
+          _listEmptyMessage = bookSourceService.lastEmptyReason.isEmpty
               ? '该分类没有书籍'
               : '该分类没有书籍：${bookSourceService.lastEmptyReason}';
         }
       });
     } catch (e) {
-      if (_isCurrent(gen)) {
-        setState(() {
-          _loading = false;
-          _error = '$e';
-        });
-      }
+      if (!_isCurrentList(id, source.bookSourceUrl, category: category)) return;
+      setState(() {
+        _isLoadingBooks = false;
+        // Categories (and already-loaded books) stay; cancellation
+        // shows no error.
+        if (!_isCancel(e)) _listError = '$e';
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_sources.isEmpty && !_loading) {
+    if (_sources.isEmpty && !_isLoadingCategories) {
       return EmptySourcesHint(
           onManage: () => Navigator.push(context,
               CupertinoPageRoute(builder: (_) => const SourceListPage())));
@@ -305,6 +493,29 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
             ],
           ),
         ),
+        if (_isLoadingCategories) const LinearProgressIndicator(),
+        if (_categoryError != null)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                Text('发现分类加载失败：${_categoryError!}',
+                    textAlign: TextAlign.center),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                  onPressed: _source == null
+                      ? null
+                      : () => _selectSource(_source!),
+                  child: const Text('重试加载分类'),
+                ),
+              ],
+            ),
+          ),
+        if (_categoryEmptyMessage != null)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(_categoryEmptyMessage!, textAlign: TextAlign.center),
+          ),
         if (_categories.isNotEmpty)
           SizedBox(
             height: 56,
@@ -318,24 +529,33 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                 if (c.type == 'text') {
                   return SizedBox(
                     width: 180,
-                    child: TextField(
+                    child: TextFormField(
+                      key: ValueKey(
+                          'filter-${_source?.bookSourceUrl}-${c.name}'),
+                      initialValue: '${_infoMap[c.name] ?? ''}',
                       decoration:
                           InputDecoration(labelText: c.name, isDense: true),
-                      onChanged: (v) => _infoMap[c.name] = v,
+                      onChanged: (v) => _onTextFilterChanged(c, v),
+                      onFieldSubmitted: (v) {
+                        _infoMap[c.name] = v;
+                        _filterDebounce?.cancel();
+                        _applyFilterChange(c);
+                      },
                     ),
                   );
                 } else if (c.type == 'select' && c.chars.isNotEmpty) {
+                  final selected = _infoMap[c.name] as String? ??
+                      (c.defaultValue.isEmpty ? null : c.defaultValue);
                   return DropdownButton<String>(
                     hint: Text(c.name),
-                    value: _infoMap[c.name] as String? ??
-                        (c.defaultValue.isEmpty ? null : c.defaultValue),
+                    value: c.chars.contains(selected) ? selected : null,
                     items: [
                       for (final ch in c.chars)
                         DropdownMenuItem(value: ch, child: Text(ch)),
                     ],
                     onChanged: (v) async {
                       setState(() => _infoMap[c.name] = v);
-                      await _runCategoryAction(c);
+                      await _applyFilterChange(c);
                     },
                   );
                 } else if (c.type == 'button' || c.action.isNotEmpty) {
@@ -351,28 +571,48 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                 } else {
                   return ChoiceChip(
                     label: Text(c.name),
-                    selected:
-                        _category?.url == c.url && _category?.name == c.name,
+                    selected: _listMode == _ListMode.explore &&
+                        _category?.url == c.url &&
+                        _category?.name == c.name,
                     onSelected: (_) => _selectCategory(c),
                   );
                 }
               },
             ),
           ),
-        if (!_loading &&
-            _error == null &&
-            _category == null &&
+        if (!_isLoadingCategories &&
+            !_isLoadingBooks &&
+            _categoryError == null &&
+            _listError == null &&
+            _categoryEmptyMessage == null &&
+            _listMode == _ListMode.none &&
             _books.isEmpty &&
             _categories.any((c) => c.url.isNotEmpty && c.action.isEmpty))
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text('请选择分类查看书籍', textAlign: TextAlign.center),
           ),
-        if (_loading) const LinearProgressIndicator(),
-        if (_error != null)
+        if (_isLoadingBooks) const LinearProgressIndicator(),
+        if (_listError != null)
           Padding(
             padding: const EdgeInsets.all(16),
-            child: Text(_error!, textAlign: TextAlign.center),
+            child: Column(
+              children: [
+                Text(_listError!, textAlign: TextAlign.center),
+                if (_listMode != _ListMode.none) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: _isLoadingBooks ? null : _retryList,
+                    child: const Text('重试'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        if (_listEmptyMessage != null && _listError == null)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(_listEmptyMessage!, textAlign: TextAlign.center),
           ),
         Expanded(
           child: ListView.builder(
@@ -382,7 +622,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                 return Padding(
                   padding: const EdgeInsets.all(16),
                   child: OutlinedButton(
-                    onPressed: _loading ? null : () => _loadPage(_page + 1),
+                    onPressed: _isLoadingBooks ? null : _loadNextPage,
                     child: const Text('加载下一页'),
                   ),
                 );

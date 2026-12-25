@@ -21,9 +21,21 @@
 // indexes/:contains/suffixes, basic XPath), source/book/chapter fields
 // from context, header Map-like, cache files, CryptoJS subset,
 // loginCheck result wrapping, setContent/result return fallback.
+// Rhino first, WebView fallback: the same wrapper runs on the
+// native Rhino channel (sync java.ajax, compiled jsLib) and
+// only falls back for syntax Rhino cannot parse / missing
+// browser APIs; ordinary script errors, native prelude/sealed
+// errors, RHINO_CANCELLED / RHINO_TIMEOUT / RHINO_BUSY /
+// RHINO_DUPLICATE_EVAL_ID surface as-is, never as a WebView
+// retry that would repeat side effects. Cancel and
+// deadline are a hard budget counted from enqueue (queue, slot,
+// realm startup, login/action waiting, both engines, every
+// fetch); work that outlives its eval is source-busy so the
+// next same-source eval never runs concurrently with it.
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,7 +50,13 @@ class WebViewJsEngine implements JsEngine {
   WebViewJsEngine({this.onToast, this.onStartBrowser, this.onAction, SourceHttp? http})
       : http = http ?? SourceHttp() {
     _rhinoChannel.setMethodCallHandler((call) async {
-      if (call.method == 'toast') onToast?.call('${call.arguments}');
+      if (call.method == 'toast') {
+        onToast?.call('${call.arguments}');
+      } else if (call.method == 'cookies') {
+        // Reverse call from Rhino ajax: raw Set-Cookie headers
+        // (redirect hops included) for the per-source jar.
+        _handleRhinoCookies(call.arguments);
+      }
       return null;
     });
   }
@@ -56,7 +74,653 @@ class WebViewJsEngine implements JsEngine {
   /// downloaded once and concatenated, Legado style).
   final Map<String, String> _libCache = {};
 
-  Future<String> _resolveJsLib(JsContext context) async {
+  /// Native eval sequence, for evalIds sent to Rhino.
+  int _rhinoSeq = 0;
+
+  /// Last known enabledCookieJar per bookSourceUrl, so the
+  /// reverse 'cookies' call (which only carries sourceKey) can
+  /// respect the source's jar toggle when merging Set-Cookie.
+  final Map<String, bool> _rhinoCookieJarEnabledBySource = {};
+
+  /// evalId -> bookSourceUrl for live/recent Rhino evals, as a
+  /// fallback when a reverse 'cookies' call has no sourceKey.
+  final Map<String, String> _rhinoSourceByEvalId = {};
+
+  /// Set-Cookie updates already merged into the live jar from
+  /// reverse calls during the current eval, kept so they can be
+  /// re-applied after the wrapper store is applied (the store
+  /// snapshot predates them and would otherwise clobber them).
+  final Map<String, List<_RhinoCookieUpdate>> _pendingRhinoCookies = {};
+
+  /// Cookie hosts seen per source (store keys, reverse calls,
+  /// fetch write-back). Needed to snapshot the jar host by
+  /// host: SourceHttp.allCookieStrings looks jars up by bare
+  /// host, which parses with an empty Uri.host, so it cannot
+  /// enumerate real host jars on its own.
+  final Map<String, Set<String>> _knownCookieHostsBySource = {};
+
+  /// Per-source work that outlived its eval: a Rhino eval the
+  /// caller cancelled / timed out on, a wedged WebView script, an
+  /// open login page or action. The eval that spawned it has
+  /// already returned (cancel/timeout), but the work itself is
+  /// still really running, so the next eval of the same source
+  /// must wait for this future (bounded, see [_waitSourceIdle])
+  /// instead of running concurrently with the zombie and racing
+  /// its store/cookie writes.
+  final Map<String, Future<void>> _sourceBusy = {};
+
+  /// Queued + running evals per source, and the bounds on queue
+  /// growth. Generous on purpose (batch source checking queues
+  /// many sources at once); they exist so a wedged source cannot
+  /// accumulate unbounded stale work, not to throttle normal use.
+  final Map<String, int> _queuedPerSource = {};
+  static const int _maxQueuedPerSource = 32;
+  static const int _maxEvalWaiters = 256;
+
+  /// How long a later same-source eval waits for zombie work
+  /// before being rejected as busy (its own deadline / cancel
+  /// usually fires first).
+  static const Duration _maxBusyWait = Duration(seconds: 30);
+
+  /// Browser-login / action waiting cap when the caller set no
+  /// deadline (a caller deadline is absolute and wins). Login
+  /// waiting extends the legacy budget, but not forever.
+  static const Duration _maxLoginWait = Duration(minutes: 10);
+
+  // ---- Caller cancellation / deadline (JsContext) ----------------
+  // Hard budget: queue wait, slot wait, realm startup, login /
+  // action waiting, Rhino + WebView execution and every fetch
+  // (jsLib, two-pass java.ajax) race the cancel token and count
+  // against the effective deadline (min of caller deadline and
+  // the legacy 60s counted from enqueue). Cancellation always
+  // surfaces as a dio cancel DioException (CancelToken.isCancel
+  // recognises it), expiry as JsTimeoutException; neither is
+  // ever wrapped into a plain script error or a WebView retry.
+
+  static bool _isCancelled(JsContext context) =>
+      context.cancelToken?.isCancelled ?? false;
+
+  static DioException _cancelException(JsContext context) =>
+      DioException(
+        requestOptions: RequestOptions(
+            path: context.baseUrl ?? context.source.bookSourceUrl),
+        type: DioExceptionType.cancel,
+        error: 'JS 执行已取消',
+      );
+
+  static void _throwIfCancelled(JsContext context) {
+    if (_isCancelled(context)) throw _cancelException(context);
+  }
+
+  /// [deadline] is the eval's effective deadline when known;
+  /// falls back to the caller's own deadline.
+  static bool _isDeadlinePassed(JsContext context, [DateTime? deadline]) {
+    final d = deadline ?? context.deadline;
+    return d != null && !DateTime.now().isBefore(d);
+  }
+
+  /// Cancel wins over deadline: a caller that cancelled gets the
+  /// recognisable cancel error even if the deadline also passed.
+  static void _throwIfCancelledOrDeadline(JsContext context,
+      [DateTime? deadline]) {
+    _throwIfCancelled(context);
+    if (_isDeadlinePassed(context, deadline)) {
+      throw const JsTimeoutException(
+          'JS 执行超时（已超过时限），已停止该书源脚本');
+    }
+  }
+
+  /// Whether the caller bounded this eval (drives retry policy:
+  /// bounded explore-style calls retry fetches once, legacy
+  /// calls keep their retry count inside the hard budget).
+  static bool _isBounded(JsContext context) =>
+      context.cancelToken != null || context.deadline != null;
+
+  /// Remaining budget for an HTTP fetch until the effective
+  /// [deadline] (or the caller's deadline). Throws (cancel /
+  /// timeout) instead of returning a non-positive budget, so a
+  /// fetch is never started with no time to finish it.
+  static Duration _fetchBudget(JsContext context, [DateTime? deadline]) {
+    _throwIfCancelledOrDeadline(context, deadline);
+    final d = deadline ?? context.deadline;
+    if (d == null) {
+      // No effective deadline known yet (should not happen on
+      // the eval path): fall back to the legacy total budget.
+      return const Duration(seconds: 60);
+    }
+    final remaining = d.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      throw const JsTimeoutException(
+          'JS 执行超时（已超过时限），已停止该书源脚本');
+    }
+    return remaining;
+  }
+
+  /// Race [future] against the cancel token and [deadline]
+  /// (effective deadline; the caller's when omitted). The
+  /// underlying work is not aborted — [onAbort] receives it so
+  /// the caller can register it as source-busy / ask the native
+  /// side to cancel — but this eval exits promptly with the
+  /// cancel / timeout error instead of waiting it out.
+  Future<T> _raceAbort<T>(Future<T> future, JsContext context,
+      {DateTime? deadline,
+      void Function(Future<T> future)? onAbort}) async {
+    final d = deadline ?? context.deadline;
+    if (context.cancelToken == null && d == null) return future;
+    try {
+      _throwIfCancelledOrDeadline(context, d);
+    } catch (_) {
+      // Already aborted before the race started: the work is
+      // nevertheless running, so register it exactly like a
+      // mid-race abort and swallow its eventual error.
+      unawaited(future.then((_) {}, onError: (_) {}));
+      try {
+        onAbort?.call(future);
+      } catch (_) {}
+      rethrow;
+    }
+    final done = Completer<T>();
+    Timer? timer;
+    var aborted = false;
+    void abort() {
+      if (done.isCompleted || aborted) return;
+      aborted = true;
+      try {
+        onAbort?.call(future);
+      } catch (_) {}
+      if (_isCancelled(context)) {
+        done.completeError(_cancelException(context));
+      } else {
+        done.completeError(const JsTimeoutException(
+            'JS 执行超时（已超过时限），已停止该书源脚本'));
+      }
+    }
+
+    future.then((v) {
+      if (!done.isCompleted) done.complete(v);
+    }, onError: (Object e, StackTrace s) {
+      if (!done.isCompleted) done.completeError(e, s);
+    });
+    context.cancelToken?.whenCancel.then((_) => abort());
+    if (d != null) {
+      final remaining = d.difference(DateTime.now());
+      timer = Timer(
+          remaining.isNegative ? Duration.zero : remaining, abort);
+    }
+    try {
+      return await done.future;
+    } finally {
+      timer?.cancel();
+    }
+  }
+
+  /// Register [work] as still-running for [sourceUrl]; see
+  /// [_sourceBusy]. Errors of the zombie are swallowed here —
+  /// its own eval already reported cancel/timeout.
+  void _registerSourceBusy(String sourceUrl, Future<dynamic> work) {
+    final settled = work.then((_) {}, onError: (_) {});
+    final existing = _sourceBusy[sourceUrl];
+    final combined = existing == null
+        ? settled
+        : Future.wait([existing, settled]).then((_) {});
+    _sourceBusy[sourceUrl] = combined;
+    unawaited(combined.then((_) {
+      if (identical(_sourceBusy[sourceUrl], combined)) {
+        _sourceBusy.remove(sourceUrl);
+      }
+    }));
+  }
+
+  /// Wait (bounded by cancel / effective [deadline] /
+  /// [_maxBusyWait]) for zombie work of this source to really
+  /// finish. On expiry the eval is rejected as busy rather
+  /// than running concurrently with the zombie.
+  Future<void> _waitSourceIdle(
+      String sourceUrl, JsContext context, DateTime deadline) async {
+    var busy = _sourceBusy[sourceUrl];
+    while (busy != null) {
+      final cap = DateTime.now().add(_maxBusyWait);
+      final waitUntil = cap.isBefore(deadline) ? cap : deadline;
+      final settled = await _waitOrAbort(busy, context,
+          deadline: waitUntil);
+      if (!settled) {
+        _throwIfCancelledOrDeadline(context, deadline);
+        throw const JsSourceBusyException();
+      }
+      final next = _sourceBusy[sourceUrl];
+      if (identical(next, busy)) {
+        // Settled future still registered (removal callback not
+        // run yet): treat as idle instead of looping on it. A
+        // different future is new zombie work: wait for it too.
+        _sourceBusy.remove(sourceUrl);
+        busy = null;
+      } else {
+        busy = next;
+      }
+    }
+  }
+
+  // ---- Shared snapshots for Rhino bindings / ajax headers -------
+
+  static int _pageValue(JsContext context) {
+    final p = context.variables['page'];
+    if (p is int) return p;
+    if (p is num) return p.toInt();
+    return int.tryParse('${p ?? ''}') ?? 1;
+  }
+
+  static String _stringVar(JsContext context, String name) {
+    final v = context.variables[name];
+    return v == null ? '' : '$v';
+  }
+
+  /// JSON / method-channel safe copy of arbitrary context data:
+  /// maps get string keys, non-JSON leaves become strings, so a
+  /// stray object in variables can never break _wrap's
+  /// jsonEncode or the Rhino channel codec.
+  static dynamic _jsonSafe(dynamic v) {
+    if (v == null || v is num || v is bool || v is String) return v;
+    if (v is Map) {
+      return v.map((k, value) => MapEntry('$k', _jsonSafe(value)));
+    }
+    if (v is Iterable) return v.map(_jsonSafe).toList();
+    return '$v';
+  }
+
+  /// Host key for cookie maps: lower-case, no port, no brackets
+  /// (the Rhino protocol keys its cookie seed by bare host).
+  static String _normalizeCookieHost(String raw) {
+    var h = raw.trim().toLowerCase();
+    if (h.contains('://')) {
+      h = Uri.tryParse(h)?.host.toLowerCase() ?? h;
+    }
+    if (h.startsWith('[')) {
+      final end = h.indexOf(']');
+      if (end > 0) h = h.substring(1, end);
+    } else if (h.contains(':')) {
+      h = h.split(':').first;
+    }
+    return h;
+  }
+
+  /// URL form of a bare cookie host for SourceHttp's
+  /// cookieString/setCookieString, which parse a URL (a bare
+  /// host would parse with an empty Uri.host and key the jar
+  /// by ''). IPv6 hosts need brackets.
+  static String _cookieHostUrl(String host) =>
+      host.contains(':') ? 'https://[$host]/' : 'https://$host/';
+
+  static String _hostOfUrl(String? url) {
+    if (url == null || url.trim().isEmpty) return '';
+    final host = Uri.tryParse(url.trim())?.host ?? '';
+    return host.isNotEmpty
+        ? host.toLowerCase()
+        : _normalizeCookieHost(url);
+  }
+
+  static Map<String, String> _parseCookiePairs(String header) {
+    final out = <String, String>{};
+    for (final part in header.split(';')) {
+      final eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      final name = part.substring(0, eq).trim();
+      final value = part.substring(eq + 1).trim();
+      if (name.isNotEmpty && value.isNotEmpty) out[name] = value;
+    }
+    return out;
+  }
+
+  static String _cookiePairsToString(Map<String, String> pairs) =>
+      pairs.entries.map((e) => '${e.key}=${e.value}').join('; ');
+
+  void _rememberCookieHost(String sourceKey, String host) {
+    final h = _normalizeCookieHost(host);
+    if (sourceKey.isEmpty || h.isEmpty) return;
+    final hosts = _knownCookieHostsBySource.putIfAbsent(sourceKey, () => {});
+    hosts.add(h);
+    while (hosts.length > 512) {
+      hosts.remove(hosts.first);
+    }
+  }
+
+  /// Candidate cookie hosts for [context]: store cookie keys,
+  /// source/baseUrl hosts, plus hosts remembered from reverse
+  /// calls and fetch write-back.
+  Set<String> _cookieHostsFor(
+      JsContext context, Map<String, dynamic> store) {
+    final hosts = <String>{
+      ...?_knownCookieHostsBySource[context.source.bookSourceUrl],
+    };
+    final stored = store['cookie'];
+    if (stored is Map) {
+      for (final k in stored.keys) {
+        final h = _normalizeCookieHost('$k');
+        if (h.isNotEmpty) hosts.add(h);
+      }
+    }
+    for (final url in [
+      context.source.bookSourceUrl,
+      context.baseUrl ?? '',
+    ]) {
+      final h = _hostOfUrl(url);
+      if (h.isNotEmpty) hosts.add(h);
+    }
+    return hosts;
+  }
+
+  /// This source's live cookie jars as host (no port) -> cookie
+  /// string, the Rhino eval 'cookies' seed. Only this source's
+  /// jars are exposed; duplicate hosts (host / host:port keys)
+  /// merge with the later jar winning per cookie name. Hosts
+  /// are read individually by URL form (see
+  /// [_knownCookieHostsBySource]); allCookieStrings is still
+  /// consulted so a fixed enumeration there is picked up.
+  Map<String, String> _rhinoCookieSnapshot(String sourceUrl,
+      {Iterable<String> knownHosts = const []}) {
+    final byHost = <String, Map<String, String>>{};
+    void add(String host, String value) {
+      final h = _normalizeCookieHost(host);
+      if (h.isEmpty || value.isEmpty) return;
+      byHost.putIfAbsent(h, () => {}).addAll(_parseCookiePairs(value));
+      _rememberCookieHost(sourceUrl, h);
+    }
+
+    http.allCookieStrings(sourceUrl: sourceUrl).forEach(add);
+    final candidates = <String>{
+      ...?_knownCookieHostsBySource[sourceUrl],
+      for (final h in knownHosts) _normalizeCookieHost(h),
+    };
+    for (final h in candidates) {
+      if (h.isEmpty) continue;
+      add(h, http.cookieString(_cookieHostUrl(h), sourceUrl: sourceUrl));
+    }
+    return {
+      for (final e in byHost.entries)
+        if (e.value.isNotEmpty) e.key: _cookiePairsToString(e.value),
+    };
+  }
+
+  /// Cookie snapshot for scripts: JS-set cookies from the store
+  /// under the live jar, so cookies a Dart java.ajax fetch just
+  /// saved (Set-Cookie write-back) win over the store copy the
+  /// previous pass returned. Hosts only in the store (jar off /
+  /// not yet applied) are still exposed. Keys are bare hosts.
+  Map<String, String> _cookieSnapshot(
+      JsContext context, Map<String, dynamic> store) {
+    final snapshot = <String, String>{};
+    final stored = store['cookie'];
+    if (stored is Map) {
+      stored.forEach((k, v) {
+        final s = '${v ?? ''}';
+        final h = _normalizeCookieHost('$k');
+        if (s.isNotEmpty && h.isNotEmpty) snapshot[h] = s;
+      });
+    }
+    snapshot.addAll(_rhinoCookieSnapshot(context.source.bookSourceUrl,
+        knownHosts: _cookieHostsFor(context, store)));
+    return snapshot;
+  }
+
+  /// Mirror the live jar into the store's cookie namespace (jar
+  /// wins per host) before a pass, so a stale store copy cannot
+  /// clobber fresher jar cookies (reverse-call merges, Dart
+  /// fetch write-back) when the returned store is applied.
+  /// Store-only hosts (JS-set, jar off) are kept as-is.
+  void _syncStoreCookiesFromJar(
+      JsContext context, Map<String, dynamic> store,
+      {Iterable<String> extraHosts = const []}) {
+    final snapshot = _rhinoCookieSnapshot(context.source.bookSourceUrl,
+        knownHosts: [..._cookieHostsFor(context, store), ...extraHosts]);
+    if (snapshot.isEmpty) return;
+    final cookies = store['cookie'] is Map
+        ? (store['cookie'] as Map).map((k, v) => MapEntry('$k', v))
+        : <String, dynamic>{};
+    cookies.addAll(snapshot);
+    store['cookie'] = cookies;
+  }
+
+  /// Per-host minimum ajax start interval for Rhino, mirroring
+  /// SourceHttp._intervalFor: concurrentRate "100" = one request
+  /// per 100ms, "30/5000" = 30 per 5000ms, never below the HTTP
+  /// layer's minInterval (300ms by default, also the fallback
+  /// when the rate is missing/unparseable). Capped at the
+  /// native channel's 60s maximum.
+  int _ajaxMinIntervalMs(JsContext context) {
+    var base = http.minInterval.inMilliseconds;
+    if (base <= 0) base = 300;
+    int cap(int ms) => ms > 60000 ? 60000 : ms;
+    final rate = context.source.concurrentRate.trim();
+    if (rate.isEmpty) return cap(base);
+    final parts = rate.split('/');
+    final n = int.tryParse(parts.first.trim());
+    if (n == null || n <= 0) return cap(base);
+    final ms = parts.length > 1
+        ? (int.tryParse(parts[1].trim()) ?? 0) ~/ n
+        : n;
+    return cap(ms > base ? ms : base);
+  }
+
+  /// Rhino abort/busy error code embedded in [text], if any.
+  /// These verdicts must never fall back to WebView (the script
+  /// was cancelled / timed out / never ran; a retry would repeat
+  /// side effects or burn the budget again).
+  static String? _rhinoErrorCodeIn(String text) {
+    for (final code in const [
+      'RHINO_CANCELLED',
+      'RHINO_TIMEOUT',
+      'RHINO_BUSY',
+      'RHINO_DUPLICATE_EVAL_ID',
+    ]) {
+      if (text.contains(code)) return code;
+    }
+    return null;
+  }
+
+  static bool _isPastCookieExpires(String value) {
+    final v = value.trim();
+    try {
+      return DateTime.parse(v).isBefore(DateTime.now());
+    } catch (_) {}
+    const months = {
+      'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+      'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+    };
+    // RFC 1123 / RFC 850: Wed, 21 Oct 2015 07:28:00 GMT
+    var m = RegExp(
+            r'(\d{1,2})[ -](Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[ -](\d{2,4})[^\d]*(\d{2}):(\d{2}):(\d{2})',
+            caseSensitive: false)
+        .firstMatch(v);
+    int day = 0, year = 0, hh = 0, mm = 0, ss = 0;
+    int? month;
+    if (m != null) {
+      day = int.parse(m.group(1)!);
+      month = months[m.group(2)!.toLowerCase()];
+      year = int.parse(m.group(3)!);
+      hh = int.parse(m.group(4)!);
+      mm = int.parse(m.group(5)!);
+      ss = int.parse(m.group(6)!);
+    } else {
+      // asctime: Wed Oct 21 07:28:00 2015
+      m = RegExp(
+              r'(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})',
+              caseSensitive: false)
+          .firstMatch(v);
+      if (m == null) return false;
+      month = months[m.group(1)!.toLowerCase()];
+      day = int.parse(m.group(2)!);
+      hh = int.parse(m.group(3)!);
+      mm = int.parse(m.group(4)!);
+      ss = int.parse(m.group(5)!);
+      year = int.parse(m.group(6)!);
+    }
+    if (month == null) return false;
+    if (year < 100) year += year < 70 ? 2000 : 1900;
+    return DateTime.utc(year, month, day, hh, mm, ss)
+        .isBefore(DateTime.now().toUtc());
+  }
+
+  /// Merge raw Set-Cookie headers into [sourceKey]'s jar for
+  /// [host], honouring deletion (empty value, Max-Age<=0, past
+  /// Expires) like SourceHttp._saveCookies. Respects the
+  /// source's enabledCookieJar toggle: with the jar off nothing
+  /// is persisted here (the native per-eval jar still applies
+  /// the cookies to later ajax calls in the same eval).
+  bool _mergeRhinoSetCookies(
+      String sourceKey, String host, List<String> setCookies,
+      {bool recordPending = false}) {
+    if (_rhinoCookieJarEnabledBySource[sourceKey] != true) return false;
+    final h = _normalizeCookieHost(host);
+    if (h.isEmpty || setCookies.isEmpty) return false;
+    final jar = _parseCookiePairs(
+        http.cookieString(_cookieHostUrl(h), sourceUrl: sourceKey));
+    for (final raw in setCookies) {
+      final parts = raw.split(';');
+      final eq = parts.first.indexOf('=');
+      if (eq <= 0) continue;
+      final name = parts.first.substring(0, eq).trim();
+      if (name.isEmpty) continue;
+      final value = parts.first.substring(eq + 1).trim();
+      var delete = value.isEmpty;
+      for (final attr in parts.skip(1)) {
+        final kv = attr.split('=');
+        final attrName = kv.first.trim().toLowerCase();
+        final attrValue =
+            kv.length > 1 ? kv.sublist(1).join('=').trim() : '';
+        if (attrName == 'max-age' &&
+            (int.tryParse(attrValue) ?? 1) <= 0) {
+          delete = true;
+        } else if (attrName == 'expires' &&
+            _isPastCookieExpires(attrValue)) {
+          delete = true;
+        }
+      }
+      if (delete) {
+        jar.remove(name);
+      } else {
+        jar[name] = value;
+      }
+    }
+    http.setCookieString(_cookieHostUrl(h), _cookiePairsToString(jar),
+        sourceUrl: sourceKey);
+    if (recordPending) {
+      _pendingRhinoCookies
+          .putIfAbsent(sourceKey, () => [])
+          .add(_RhinoCookieUpdate(h, List.of(setCookies)));
+    }
+    return true;
+  }
+
+  /// Reverse 'cookies' call: {evalId, sourceKey, url, host,
+  /// setCookies}. Merges into the per-source jar immediately
+  /// (so a later pass/eval sees it even if this eval is already
+  /// finishing) and records the update for re-application after
+  /// the wrapper store is applied.
+  void _handleRhinoCookies(dynamic arguments) {
+    if (arguments is! Map) return;
+    final evalId = '${arguments['evalId'] ?? ''}';
+    var sourceKey = '${arguments['sourceKey'] ?? ''}';
+    if (sourceKey.isEmpty) {
+      sourceKey = _rhinoSourceByEvalId[evalId] ?? '';
+    }
+    if (sourceKey.isEmpty) return;
+    final url = '${arguments['url'] ?? ''}';
+    var host = _normalizeCookieHost('${arguments['host'] ?? ''}');
+    if (host.isEmpty) host = _hostOfUrl(url);
+    final raw = arguments['setCookies'];
+    final setCookies = <String>[];
+    if (raw is List) {
+      for (final c in raw) {
+        if (c != null) setCookies.add('$c');
+      }
+    } else if (raw != null && '$raw'.isNotEmpty) {
+      setCookies.add('$raw');
+    }
+    if (host.isEmpty || setCookies.isEmpty) return;
+    _rememberCookieHost(sourceKey, host);
+    _mergeRhinoSetCookies(sourceKey, host, setCookies,
+        recordPending: true);
+  }
+
+  /// Re-apply reverse-call cookie updates that arrived during
+  /// this pass after the wrapper store was applied to the jar,
+  /// then mirror the live jar back into the store.
+  void _drainRhinoCookieUpdates(
+      JsContext context, Map<String, dynamic> store) {
+    final updates =
+        _pendingRhinoCookies.remove(context.source.bookSourceUrl);
+    if (updates != null) {
+      for (final u in updates) {
+        _mergeRhinoSetCookies(
+            context.source.bookSourceUrl, u.host, u.setCookies);
+      }
+    }
+    _syncStoreCookiesFromJar(context, store,
+        extraHosts: [for (final u in updates ?? const []) u.host]);
+  }
+
+  /// Headers from source.putLoginHeader, persisted in the store.
+  static Map<String, String> _loginHeaders(Map<String, dynamic> store) {
+    final ns = store['source'];
+    final raw = ns is Map ? ns['__loginHeader'] : null;
+    if (raw == null) return const {};
+    try {
+      final decoded = raw is String ? jsonDecode(raw) : raw;
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry('$k', '${v ?? ''}'));
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  /// Base headers for a java.ajax fetch, in winning order:
+  /// static source header < dynamic header-JS headers
+  /// (http.dynamicHeaders) < login header. Per-request options
+  /// headers and the per-host Cookie (added in the wrapper /
+  /// _fetchAjax) win over these. A Cookie present in the
+  /// static/dynamic/login headers stays here as the legacy
+  /// cookie; Rhino scopes it to cookieScopeHost (source host)
+  /// and the two-pass fetch's per-host Cookie wins over it, so
+  /// it never leaks to other ajax hosts.
+  Map<String, String> _ajaxBaseHeaders(
+      JsContext context, Map<String, dynamic> store) {
+    return {
+      ...context.source.headerMap,
+      ...?http.dynamicHeaders[context.source.bookSourceUrl],
+      ..._loginHeaders(store),
+    };
+  }
+
+  /// Mirror the live jar for [url]'s host back into the store
+  /// after a Dart fetch, so the next pass's cookie snapshot
+  /// (and cookie.getCookie) sees Set-Cookie write-back and
+  /// deletions instead of the previous pass's stale copy. With
+  /// the cookie jar off, only a non-empty live jar (JS-set /
+  /// login cookies) is mirrored, never an empty one that would
+  /// wipe JS-set cookies the fetch was not allowed to persist.
+  void _syncStoreCookie(
+      JsContext context, Map<String, dynamic> store, String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    if (host.isEmpty) return;
+    _rememberCookieHost(context.source.bookSourceUrl, host);
+    final live = http.cookieString(url,
+        sourceUrl: context.source.bookSourceUrl);
+    if (live.isEmpty && !context.source.enabledCookieJar) return;
+    final cookies = store['cookie'] is Map
+        ? (store['cookie'] as Map).map((k, v) => MapEntry('$k', v))
+        : <String, dynamic>{};
+    cookies[host] = live;
+    store['cookie'] = cookies;
+  }
+
+  /// Resolve jsLib (downloading a JSON name->URL mapping once).
+  /// The download counts against the effective [deadline] and
+  /// races the cancel token like every other fetch; cancel /
+  /// budget exhaustion throw instead of falling back to the raw
+  /// mapping text, ordinary fetch failures keep the legacy
+  /// raw-lib fallback.
+  Future<String> _resolveJsLib(JsContext context, DateTime deadline,
+      {Map<String, dynamic>? store}) async {
+    _throwIfCancelledOrDeadline(context, deadline);
     final raw = context.source.jsLib;
     final cached = _libCache[context.source.bookSourceUrl];
     if (cached != null) return cached;
@@ -69,67 +733,365 @@ class WebViewJsEngine implements JsEngine {
             decoded.values.every((v) => '$v'.startsWith('http'))) {
           final parts = <String>[];
           for (final url in decoded.values) {
+            // Every lib fetch is inside the remaining hard
+            // budget with the caller's cancel token (the HTTP
+            // layer's WebView fallback included). Bounded
+            // explore-style calls retry once; legacy calls keep
+            // their retry count, still inside the budget.
             final resp = await http.fetch(
               context.source,
               AnalyzeUrl.parse('$url',
                   baseUrl: context.source.bookSourceUrl),
+              cancelToken: context.cancelToken,
+              totalBudget: _fetchBudget(context, deadline),
+              maxRetries: _isBounded(context) ? 1 : 3,
+              scene: _isBounded(context) ? 'explore-js' : null,
             );
+            _throwIfCancelledOrDeadline(context, deadline);
+            if (store != null) {
+              _syncStoreCookie(context, store, resp.finalUrl);
+            }
             parts.add(resp.bodyText);
           }
           lib = parts.join('\n');
         }
+      } on DioException catch (e) {
+        // Cancellation / budget exhaustion are never swallowed
+        // into the raw-lib fallback; other fetch failures keep
+        // the legacy fallback.
+        if (CancelToken.isCancel(e) || _isCancelled(context)) {
+          throw _cancelException(context);
+        }
+        _throwIfCancelledOrDeadline(context, deadline);
+        lib = raw;
+      } on SourceHttpException catch (e) {
+        if (e.kind == SourceHttpErrorKind.budgetExhausted) {
+          _throwIfCancelled(context);
+          throw const JsTimeoutException(
+              'JS 执行超时（公共库下载耗尽时限），已停止该书源脚本');
+        }
+        _throwIfCancelledOrDeadline(context, deadline);
+        lib = raw;
+      } on JsNotSupported {
+        rethrow;
       } catch (_) {
+        _throwIfCancelledOrDeadline(context, deadline);
         lib = raw;
       }
     }
-    return _libCache[context.source.bookSourceUrl] = lib;
+    _libCache[context.source.bookSourceUrl] = lib;
+    _throwIfCancelledOrDeadline(context, deadline);
+    return lib;
   }
 
-  /// Returns the wrapped script's JSON result, or null when Rhino
-  /// could not run it and the caller should fall back to WebView.
-  Future<String?> _tryRhino(String wrapped,
-      {String jsLib = '', Map<String, String> ajaxHeaders = const {}}) async {
-    if (_rhinoUnavailable) return null;
-    try {
-      final text = await _rhinoChannel
-          .invokeMethod<String>('eval', {
-            'script': wrapped,
-            'jsLib': jsLib,
-            'ajaxHeaders': ajaxHeaders,
-            'timeoutMs': 20000,
-          })
-          .timeout(const Duration(seconds: 25));
-      if (text == null) return null;
-      // A wrapper-caught error that smells like a missing browser
-      // API may succeed in WebView: fall back instead of surfacing
-      // it. Genuine script errors and ajax/browser/action markers
-      // are returned as-is. (Store writes of the discarded pass
-      // are not applied; a toast may repeat on the retry.)
-      try {
-        final decoded = jsonDecode(text);
-        if (decoded is Map &&
-            decoded['ok'] != true &&
-            decoded['ajax'] == null &&
-            decoded['browser'] == null &&
-            decoded['action'] == null) {
-          final error = '${decoded['error'] ?? ''}';
-          if (error.contains('is not defined') ||
-              error.contains('is not a function') ||
-              error.contains('Cannot read') ||
-              error.contains('ReferenceError') ||
-              error.contains('TypeError')) {
-            return null;
-          }
+  /// Rhino syntax-error message shapes (EvaluatorException /
+  /// SyntaxError from eval). Modern syntax Rhino cannot parse
+  /// (optional chaining, ??, class fields, BigInt, logical
+  /// assignment, ...) lands here and must fall back to WebView;
+  /// ordinary runtime errors must not.
+  static bool _isRhinoSyntaxError(String errorName, String error) {
+    if (errorName == 'SyntaxError') return true;
+    final e = error.toLowerCase();
+    const marks = [
+      'syntaxerror', 'syntax error', 'unexpected token',
+      'unexpected end of', 'missing ;', 'missing )', 'missing }',
+      'missing ]', 'missing :', 'missing (', 'missing {',
+      'missing name after', 'missing variable name',
+      'missing operand', 'missing argument', 'missing while',
+      'invalid property id', 'invalid assignment',
+      'invalid increment', 'invalid decrement', 'invalid label',
+      'illegal character', 'unterminated string',
+      'unterminated comment', 'unterminated regular expression',
+      'trailing comma is not legal', 'return not in function',
+      'break must be inside', 'continue must be inside',
+      'duplicate label', 'undefined label',
+      'is not a valid identifier', 'missing formal parameter',
+      'missing function name', 'generator function',
+      'invalid return', 'missing ] in index',
+      'expected identifier', 'expected expression',
+    ];
+    return marks.any(e.contains);
+  }
+
+  /// Wrapper-caught error that may succeed in a real WebView:
+  /// syntax Rhino cannot parse, a browser/modern API Rhino's
+  /// prelude does not provide, or a script writing to the
+  /// sealed shared `window`. Everything else (ReferenceError
+  /// for the script's own names, TypeError from script logic,
+  /// thrown Errors, ...) is an ordinary script error and is
+  /// surfaced as-is, never retried in WebView where it would
+  /// just fail again after repeating side effects.
+  static bool _rhinoJsonErrorFallsBack(
+      String errorName, String error, bool syntax) {
+    // Cancel/timeout/busy/duplicate verdicts embedded in a
+    // wrapper-caught error (e.g. java.ajax aborted natively)
+    // surface as-is, never as a WebView retry.
+    if (_rhinoErrorCodeIn(error) != null ||
+        _rhinoErrorCodeIn(errorName) != null) {
+      return false;
+    }
+    if (syntax || errorName == 'SyntaxError') return true;
+    // Message-shape heuristic only when the wrapper could not
+    // name the error; a known non-syntax name (Error/TypeError/
+    // ReferenceError from script logic) must not fall back just
+    // because its message happens to contain a syntax phrase.
+    if (errorName.isEmpty && _isRhinoSyntaxError(errorName, error)) {
+      return true;
+    }
+    final e = error.toLowerCase();
+    if (e.contains('sealed object')) return true;
+    if (errorName == 'ReferenceError' || e.contains('is not defined')) {
+      const browserGlobals = [
+        'document', 'window', 'navigator', 'localstorage',
+        'sessionstorage', 'location', 'history', 'domparser',
+        'xmlhttprequest', 'fetch', 'alert', 'confirm', 'prompt',
+        'textencoder', 'textdecoder', 'urlsearchparams',
+        'structuredclone', 'queuemicrotask', 'crypto',
+        'mutationobserver', 'intersectionobserver', 'eventsource',
+        'websocket', 'indexeddb', 'performance',
+      ];
+      for (final name in browserGlobals) {
+        if (e.contains('$name is not defined')) return true;
+      }
+    }
+    if (errorName == 'TypeError' || e.contains('is not a function')) {
+      const modernApis = [
+        'replaceall', '.at', 'hasown', 'structuredclone',
+        'textencoder', 'textdecoder', 'queuemicrotask',
+        'allsettled', 'fromcharcode', 'padstart', 'padend',
+        'flatmap', 'matchall', 'trimstart', 'trimend',
+      ];
+      for (final name in modernApis) {
+        if (e.contains(name) && e.contains('is not a function')) {
+          return true;
         }
-      } catch (_) {}
-      return text;
+      }
+    }
+    return false;
+  }
+
+  /// Returns the wrapped script's JSON result, or null only
+  /// when WebView fallback is the right verdict: Rhino channel
+  /// absent, syntax Rhino cannot parse (wrapper, jsLib or
+  /// script), a missing browser/modern API, or Java access the
+  /// class shutter blocks (the wrapper's Packages shim may
+  /// cover it in WebView).
+  ///
+  /// Everything else surfaces instead of being swallowed into
+  /// null: ordinary script errors (returned as JSON), native
+  /// prelude / sealed-scope / bad-args engine errors, native
+  /// timeout and cancellation. Swallowing those into a WebView
+  /// retry masked engine bugs and re-ran scripts that had
+  /// already failed for a real reason.
+  ///
+  /// Channel protocol (RhinoJsChannel KDoc): eval params carry
+  /// script/jsLib/ajaxHeaders/timeoutMs plus evalId (unique; a
+  /// later 'cancel' call with {evalId} asks native to abort),
+  /// sourceKey (bookSourceUrl; same-source evals never run
+  /// concurrently natively), deadlineEpochMs (effective
+  /// deadline, queue wait included), cookies (this source's jar
+  /// snapshot, host without port -> cookie string),
+  /// cookieScopeHost (host the ajaxHeaders Cookie belongs to),
+  /// baseUrl (location shims) and ajaxMinIntervalMs
+  /// (concurrentRate-derived per-host ajax interval). Bindings
+  /// are not sent: the wrapper passes its scope object to
+  /// __wanxEvalLib(__scope) and native injects live bindings.
+  /// Reverse calls: 'toast' and 'cookies' (see
+  /// [_handleRhinoCookies]). Native error codes
+  /// RHINO_CANCELLED / RHINO_TIMEOUT / RHINO_BUSY /
+  /// RHINO_DUPLICATE_EVAL_ID / RHINO_BAD_ARGS / RHINO_ERROR:
+  /// the first four surface as cancel/timeout/busy and never
+  /// fall back to WebView; RHINO_ERROR is classified by
+  /// message heuristics (syntax / class shutter fall back,
+  /// ordinary script errors surface).
+  ///
+  /// Cancel / deadline race the channel future: this eval
+  /// exits promptly, native is asked to cancel, and the still
+  /// running native eval is registered source-busy so the next
+  /// same-source eval cannot run concurrently with it.
+  Future<String?> _tryRhino(String wrapped,
+      {String jsLib = '',
+      Map<String, String> ajaxHeaders = const {},
+      Map<String, String>? cookies,
+      required JsContext context,
+      required DateTime deadline}) async {
+    _throwIfCancelledOrDeadline(context, deadline);
+    if (_rhinoUnavailable) return null;
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      _throwIfCancelled(context);
+      throw const JsTimeoutException(
+          'JS 执行超时（已超过时限），已停止该书源脚本');
+    }
+    // Native timeout: legacy 20s cap, tightened to the
+    // remaining budget (small grace so the native verdict
+    // normally arrives before the Dart-side race fires).
+    var timeoutMs = 20000;
+    if (remaining.inMilliseconds < timeoutMs) {
+      timeoutMs = remaining.inMilliseconds > 1000
+          ? remaining.inMilliseconds - 500
+          : remaining.inMilliseconds;
+    }
+    // Dart-side race: the effective deadline, but at most the
+    // legacy 25s grace past the native cap, so a wedged native
+    // eval (blocking socket, instruction observer starved)
+    // cannot hold this eval past its budget.
+    final graceEnd = DateTime.now().add(const Duration(seconds: 25));
+    final raceDeadline = graceEnd.isBefore(deadline) ? graceEnd : deadline;
+    final evalId =
+        'wanx-rhino-${++_rhinoSeq}-${DateTime.now().microsecondsSinceEpoch}';
+    final sourceKey = context.source.bookSourceUrl;
+    final baseUrl = context.baseUrl ?? sourceKey;
+    // The legacy ajaxHeaders Cookie (source/dynamic/login
+    // headers) belongs to the source host; scope it there so
+    // native never sends it to other ajax hosts. Fall back to
+    // the baseUrl host when the source URL has none.
+    var cookieScopeHost = _hostOfUrl(sourceKey);
+    if (cookieScopeHost.isEmpty) cookieScopeHost = _hostOfUrl(baseUrl);
+    // Register before invoking so a reverse 'cookies' call
+    // arriving mid-eval can respect enabledCookieJar.
+    _rhinoCookieJarEnabledBySource[sourceKey] =
+        context.source.enabledCookieJar;
+    _rhinoSourceByEvalId[evalId] = sourceKey;
+    unawaited(Future<void>.delayed(const Duration(minutes: 2), () {
+      _rhinoSourceByEvalId.remove(evalId);
+    }));
+    final Future<String?> channelFuture;
+    try {
+      channelFuture = _rhinoChannel.invokeMethod<String>('eval', {
+        'script': wrapped,
+        'jsLib': jsLib,
+        'ajaxHeaders': ajaxHeaders,
+        'timeoutMs': timeoutMs,
+        'evalId': evalId,
+        'sourceKey': sourceKey,
+        'deadlineEpochMs': deadline.millisecondsSinceEpoch,
+        'cookies': cookies ??
+            _rhinoCookieSnapshot(sourceKey,
+                knownHosts: [_hostOfUrl(sourceKey), _hostOfUrl(baseUrl)]),
+        if (cookieScopeHost.isNotEmpty)
+          'cookieScopeHost': cookieScopeHost,
+        'baseUrl': baseUrl,
+        'ajaxMinIntervalMs': _ajaxMinIntervalMs(context),
+      });
+    } catch (e) {
+      _throwIfCancelled(context);
+      throw JsNotSupported('Rhino JS 通道调用失败: $e');
+    }
+    final String? text;
+    try {
+      text = await _raceAbort(channelFuture, context,
+          deadline: raceDeadline, onAbort: (future) {
+        _registerSourceBusy(context.source.bookSourceUrl, future);
+        unawaited(_rhinoChannel
+            .invokeMethod<bool>('cancel', {'evalId': evalId})
+            .then((_) {}, onError: (_) {}));
+      });
     } on MissingPluginException {
+      _throwIfCancelled(context);
       _rhinoUnavailable = true;
       return null;
-    } catch (_) {
-      // Rhino parse/runtime failure (or deadline): WebView retry.
-      return null;
+    } on PlatformException catch (e) {
+      _throwIfCancelled(context);
+      final code = e.code.toUpperCase();
+      final message = e.message ?? '';
+      final details = '${e.details ?? ''}';
+      final combined = '$code $message $details'.toLowerCase();
+      // Exact native verdicts first: none of these may fall
+      // back to WebView. BUSY/DUPLICATE mean this script never
+      // ran natively (queue full / evalId already live), so
+      // surfacing busy is safe; a WebView retry would run it
+      // concurrently with the live same-source work and repeat
+      // side effects. Cancel/timeout already consumed the
+      // budget; a retry only burns it again.
+      if (code == 'RHINO_CANCELLED') {
+        throw _cancelException(context);
+      }
+      if (code == 'RHINO_TIMEOUT') {
+        throw JsTimeoutException(
+            'JS 执行超时（Rhino ${timeoutMs}ms），已停止该书源脚本');
+      }
+      if (code == 'RHINO_BUSY') {
+        throw JsSourceBusyException(
+            'Rhino JS 队列已满，已拒绝执行，请稍后重试: '
+            '${message.isEmpty ? e.code : message}');
+      }
+      if (code == 'RHINO_DUPLICATE_EVAL_ID') {
+        throw JsSourceBusyException(
+            'Rhino JS evalId 已在执行，已拒绝并发执行: '
+            '${message.isEmpty ? e.code : message}');
+      }
+      final prelude = code.contains('PRELUDE') ||
+          combined.contains('wanx-prelude') ||
+          combined.contains('wanx-per-eval');
+      final sealed = code.contains('SEALED') ||
+          combined.contains('sealed object');
+      if (prelude || sealed || code == 'RHINO_BAD_ARGS' ||
+          code.contains('BAD_ARGS')) {
+        // Engine bug, not a script problem: surface it instead
+        // of silently falling back to WebView forever.
+        throw JsNotSupported(
+            'Rhino JS 引擎错误（${prelude ? 'prelude' : sealed ? 'sealed scope' : 'bad args'}）: '
+            '${message.isEmpty ? e.code : message}');
+      }
+      if (code.contains('SYNTAX') ||
+          code.contains('PARSE') ||
+          _isRhinoSyntaxError('', '$message $details')) {
+        return null;
+      }
+      if (combined.contains('class shutter') ||
+          combined.contains('access to java class') ||
+          combined.contains('is prohibited')) {
+        return null;
+      }
+      // Ordinary script error escaping the wrapper, or an
+      // unclassified native failure: surface, do not retry.
+      // (No message-text cancel/timeout heuristics here: a
+      // script error mentioning "cancelled"/"timed out" is a
+      // script error, not a native verdict.)
+      throw JsNotSupported(
+          'Rhino JS 执行失败: ${message.isEmpty ? e.code : message}');
     }
+    _throwIfCancelledOrDeadline(context, deadline);
+    if (text == null) {
+      // Wrapper always returns a JSON string; a null success
+      // is a native protocol bug, not a fallback signal.
+      throw const JsNotSupported('Rhino JS 引擎无返回值');
+    }
+    // Wrapper-caught error verdict, decided outside the decode
+    // try so cancel/timeout/busy throws are not swallowed.
+    String? rhinoCode;
+    var fallsBack = false;
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map &&
+          decoded['ok'] != true &&
+          decoded['ajax'] == null &&
+          decoded['browser'] == null &&
+          decoded['action'] == null) {
+        final error = '${decoded['error'] ?? ''}';
+        final errorName = '${decoded['errorName'] ?? ''}';
+        rhinoCode =
+            _rhinoErrorCodeIn(error) ?? _rhinoErrorCodeIn(errorName);
+        fallsBack = rhinoCode == null &&
+            _rhinoJsonErrorFallsBack(
+                errorName, error, decoded['syntax'] == true);
+      }
+    } catch (_) {}
+    if (rhinoCode == 'RHINO_CANCELLED') {
+      throw _cancelException(context);
+    }
+    if (rhinoCode == 'RHINO_TIMEOUT') {
+      throw const JsTimeoutException(
+          'JS 执行超时（Rhino），已停止该书源脚本');
+    }
+    if (rhinoCode == 'RHINO_BUSY' ||
+        rhinoCode == 'RHINO_DUPLICATE_EVAL_ID') {
+      throw const JsSourceBusyException(
+          'Rhino JS 繁忙，已拒绝执行，请稍后重试');
+    }
+    if (fallsBack) return null;
+    return text;
   }
 
   final void Function(String message)? onToast;
@@ -161,24 +1123,98 @@ class WebViewJsEngine implements JsEngine {
   final Map<String, Future<void>> _sourceQueues = {};
   static const int _maxConcurrentEvals = 2;
   int _runningEvals = 0;
-  final List<Completer<void>> _evalWaiters = [];
+  final List<_EvalWaiter> _evalWaiters = [];
 
-  Future<void> _acquireEvalSlot() async {
-    if (_runningEvals < _maxConcurrentEvals) {
+  /// Sources with an eval currently inside [_evalNow], so LRU
+  /// realm eviction never disposes a realm mid-eval.
+  final Set<String> _realmInUse = {};
+
+  /// Wait for [future] (queue predecessor or slot grant), exiting
+  /// promptly on caller cancel / deadline. Returns true when
+  /// [future] settled first; false when cancel/deadline won (the
+  /// caller then throws via [_throwIfCancelledOrDeadline], so a
+  /// cancelled waiter never executes its script).
+  Future<bool> _waitOrAbort(Future<void> future, JsContext context,
+      {DateTime? deadline}) async {
+    final d = deadline ?? context.deadline;
+    if (context.cancelToken == null && d == null) {
+      await future;
+      return true;
+    }
+    if (_isCancelled(context) || _isDeadlinePassed(context, d)) {
+      return false;
+    }
+    final done = Completer<bool>();
+    Timer? timer;
+    void finish(bool value) {
+      if (!done.isCompleted) done.complete(value);
+    }
+
+    future.then((_) => finish(true), onError: (_) => finish(true));
+    context.cancelToken?.whenCancel.then((_) => finish(false));
+    if (d != null) {
+      final remaining = d.difference(DateTime.now());
+      timer = Timer(
+          remaining.isNegative ? Duration.zero : remaining,
+          () => finish(false));
+    }
+    try {
+      return await done.future;
+    } finally {
+      timer?.cancel();
+    }
+  }
+
+  /// Acquire a global eval slot. Slot ownership transfers
+  /// directly from releaser to waiter ([_runningEvals] already
+  /// counts a granted waiter), so a grant racing a new arrival
+  /// can never overshoot [_maxConcurrentEvals]. A waiter that is
+  /// cancelled / past deadline while waiting removes itself and
+  /// never runs; one granted at the same moment hands the slot
+  /// straight back via [_releaseEvalSlot].
+  Future<void> _acquireEvalSlot(
+      JsContext context, DateTime deadline) async {
+    _throwIfCancelledOrDeadline(context, deadline);
+    if (_runningEvals < _maxConcurrentEvals && _evalWaiters.isEmpty) {
       _runningEvals++;
       return;
     }
-    final waiter = Completer<void>();
+    if (_evalWaiters.length >= _maxEvalWaiters) {
+      throw const JsSourceBusyException(
+          'JS 执行队列已满，已拒绝排队，请稍后重试');
+    }
+    final waiter = _EvalWaiter();
     _evalWaiters.add(waiter);
-    await waiter.future;
-    _runningEvals++;
+    final granted = await _waitOrAbort(waiter.completer.future, context,
+        deadline: deadline);
+    if (!granted ||
+        _isCancelled(context) ||
+        _isDeadlinePassed(context, deadline)) {
+      if (waiter.granted) {
+        // Slot was transferred to us as cancel/deadline landed:
+        // pass it on instead of leaking or double-counting it.
+        _releaseEvalSlot();
+      } else {
+        _evalWaiters.remove(waiter);
+      }
+      _throwIfCancelledOrDeadline(context, deadline);
+      // Unreachable in practice (abort implies cancel/deadline),
+      // but never fall through holding no slot.
+      throw const JsNotSupported('JS 执行已取消');
+    }
   }
 
   void _releaseEvalSlot() {
-    _runningEvals--;
-    if (_evalWaiters.isNotEmpty && _runningEvals < _maxConcurrentEvals) {
-      _evalWaiters.removeAt(0).complete();
+    while (_evalWaiters.isNotEmpty) {
+      final waiter = _evalWaiters.removeAt(0);
+      waiter.granted = true;
+      // Ownership transfers: _runningEvals stays as-is. If that
+      // waiter was cancelled in the same instant it releases
+      // again from _acquireEvalSlot, handing the slot onwards.
+      waiter.completer.complete();
+      return;
     }
+    _runningEvals--;
   }
 
   static String loginInfoKey(String sourceUrl) =>
@@ -195,7 +1231,12 @@ class WebViewJsEngine implements JsEngine {
     if (cached != null) return cached;
     var store = <String, dynamic>{};
     try {
-      final prefs = await SharedPreferences.getInstance();
+      // Bounded: a stuck prefs read must not eat the eval's
+      // whole deadline before the script even runs. On timeout
+      // the empty store is not cached, so the next eval retries
+      // the load instead of running on a permanently empty one.
+      final prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 5));
       final raw = prefs.getString(_varsKey(sourceUrl));
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
@@ -203,6 +1244,8 @@ class WebViewJsEngine implements JsEngine {
           store = decoded.map((k, v) => MapEntry('$k', v));
         }
       }
+    } on TimeoutException {
+      return store;
     } catch (_) {}
     return _stores[sourceUrl] = store;
   }
@@ -213,8 +1256,16 @@ class WebViewJsEngine implements JsEngine {
     if (afterJson == beforeJson) return;
     _stores[sourceUrl] = store;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_varsKey(sourceUrl), afterJson);
+      // Best-effort persistence with a short cap: saving runs
+      // on error/cancel paths too and must never hold the eval
+      // (or its queue slot) hostage. The in-memory store above
+      // is already updated; the prefs write continues in the
+      // background if it outlives the cap.
+      final prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 2));
+      await prefs
+          .setString(_varsKey(sourceUrl), afterJson)
+          .timeout(const Duration(seconds: 2));
     } catch (_) {}
   }
 
@@ -228,18 +1279,51 @@ class WebViewJsEngine implements JsEngine {
     unawaited(_realmFor(sourceUrl).then((_) {}, onError: (_) {}));
   }
 
-  Future<_JsRealm> _realmFor(String sourceUrl, {Duration? budget}) async {
+  /// Realm for [sourceUrl], started if needed. Startup races
+  /// the caller's cancel token and the earlier of [budget] /
+  /// effective [deadline]: a caller that gives up does not
+  /// cancel the shared startup (the next eval awaits the same
+  /// starting future instead of spawning a second WebView),
+  /// it just stops waiting for it inside its own budget.
+  Future<_JsRealm> _realmFor(String sourceUrl,
+      {Duration? budget, JsContext? context, DateTime? deadline}) async {
     var realm = _realms.remove(sourceUrl);
     if (realm == null) {
       while (_realms.length >= _maxRealms) {
-        final lruKey = _realms.keys.first;
-        _disposeRealm(_realms.remove(lruKey)!);
+        // Evict the least recently used idle realm; never one
+        // mid-eval or still starting. If none is idle, exceed
+        // the cap temporarily rather than dispose live work.
+        String? victim;
+        for (final key in _realms.keys) {
+          final candidate = _realms[key]!;
+          final starting = candidate.controller == null &&
+              candidate.starting != null;
+          if (!_realmInUse.contains(key) && !starting) {
+            victim = key;
+            break;
+          }
+        }
+        if (victim == null) break;
+        _disposeRealm(_realms.remove(victim)!);
       }
       realm = _JsRealm();
     }
     // Re-insert at the end: map order doubles as LRU order.
     _realms[sourceUrl] = realm;
-    await _ensureStarted(realm, budget: budget);
+    final starting = _ensureStarted(realm, budget: budget);
+    if (context != null) {
+      final cap = budget == null
+          ? deadline
+          : DateTime.now().add(budget);
+      final waitUntil = (cap != null &&
+              deadline != null &&
+              deadline.isBefore(cap))
+          ? deadline
+          : cap;
+      await _raceAbort(starting, context, deadline: waitUntil);
+    } else {
+      await starting;
+    }
     return realm;
   }
 
@@ -252,6 +1336,7 @@ class WebViewJsEngine implements JsEngine {
             data: '<html><head><meta charset="utf-8"></head><body></body></html>'),
         initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
         onWebViewCreated: (controller) {
+          if (realm.disposed) return;
           realm.controller = controller;
           controller.addJavaScriptHandler(
             handlerName: 'wanxToast',
@@ -279,7 +1364,15 @@ class WebViewJsEngine implements JsEngine {
           if (!ready.isCompleted) ready.complete();
         },
       );
-      await realm.webView!.run();
+      // run() itself is bounded too: a wedged WebView creation
+      // must settle this starting future (as a failure the next
+      // eval retries) instead of hanging every later eval of
+      // the source on the same never-completing future.
+      try {
+        await realm.webView!
+            .run()
+            .timeout(const Duration(seconds: 6));
+      } catch (_) {}
       // Bounded startup: load-stop wait and readiness probe share
       // the caller's budget (probe at most 1.5s, 100ms interval,
       // each probe capped at 300ms) so a fresh realm can never
@@ -304,19 +1397,38 @@ class WebViewJsEngine implements JsEngine {
         }
         while (DateTime.now().isBefore(probeDeadline)) {
           try {
+            final left = probeDeadline.difference(DateTime.now());
             final probe = await controller
                 .evaluateJavascript(source: '1')
-                .timeout(const Duration(milliseconds: 300));
+                .timeout(left < const Duration(milliseconds: 300)
+                    ? left
+                    : const Duration(milliseconds: 300));
             if (probe != null && '$probe' != 'null') break;
           } catch (_) {}
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+          final left = probeDeadline.difference(DateTime.now());
+          if (left <= Duration.zero) break;
+          await Future<void>.delayed(
+              left < const Duration(milliseconds: 100)
+                  ? left
+                  : const Duration(milliseconds: 100));
         }
       }
-      if (realm.controller == null) {
-        // Startup timed out without a controller: do not cache the
-        // failed attempt forever, the next eval must retry fresh.
+      if (realm.controller == null && !realm.disposed) {
+        // Startup timed out without a controller: dispose the
+        // half-started view and do not cache the failed attempt
+        // forever, the next eval must retry fresh. A late
+        // onWebViewCreated is ignored via realm.disposed, so
+        // it cannot resurrect this realm behind the retry.
+        final view = realm.webView;
+        realm.disposed = true;
         realm.starting = null;
         realm.webView = null;
+        if (view != null) {
+          unawaited(view.dispose().catchError((_) {}));
+        }
+        // Remove from the registry if still registered, so the
+        // next _realmFor builds a fresh realm object.
+        _realms.removeWhere((_, r) => identical(r, realm));
       }
     }().catchError((Object e) {
       realm.starting = null;
@@ -328,6 +1440,7 @@ class WebViewJsEngine implements JsEngine {
 
   void _disposeRealm(_JsRealm realm) {
     final view = realm.webView;
+    realm.disposed = true;
     realm.webView = null;
     realm.controller = null;
     realm.starting = null;
@@ -348,17 +1461,68 @@ class WebViewJsEngine implements JsEngine {
   @override
   Future<String> eval(String script, JsContext context) {
     final key = context.source.bookSourceUrl;
+    // Hard budget counted from enqueue: queue wait and slot
+    // wait consume the same 60s legacy budget (tightened to
+    // the caller's deadline), they do not get a fresh budget
+    // when the eval finally reaches the front.
+    final legacyDeadline =
+        DateTime.now().add(const Duration(seconds: 60));
+    final callerDeadline = context.deadline;
+    final deadline =
+        (callerDeadline != null && callerDeadline.isBefore(legacyDeadline))
+            ? callerDeadline
+            : legacyDeadline;
+    final queued = _queuedPerSource[key] ?? 0;
+    if (queued >= _maxQueuedPerSource) {
+      return Future.error(const JsSourceBusyException(
+          '该书源 JS 队列已满，已拒绝排队，请稍后重试'));
+    }
+    _queuedPerSource[key] = queued + 1;
     final previous = _sourceQueues[key] ?? Future.value();
-    final run = previous.then((_) async {
-      await _acquireEvalSlot();
-      try {
-        return await _evalNow(script, context);
-      } finally {
-        _releaseEvalSlot();
+    final run = _evalQueued(previous, script, context, deadline);
+    unawaited(run.then((_) {}, onError: (_) {}).then((_) {
+      final left = (_queuedPerSource[key] ?? 1) - 1;
+      if (left <= 0) {
+        _queuedPerSource.remove(key);
+      } else {
+        _queuedPerSource[key] = left;
       }
-    });
-    _sourceQueues[key] = run.then((_) {}, onError: (_) {});
+    }));
+    // The queue tail settles only after the predecessor AND this
+    // run: a run cancelled while still queued settles early for
+    // its caller, but the next same-source eval must still wait
+    // for the eval that was ahead of the cancelled one.
+    _sourceQueues[key] =
+        previous.then((_) => run.then((_) {}, onError: (_) {}));
     return run;
+  }
+
+  Future<String> _evalQueued(Future<void> previous, String script,
+      JsContext context, DateTime deadline) async {
+    // Queued behind a same-source eval: cancel/deadline exits
+    // promptly without executing (the predecessor keeps running
+    // and still gates later same-source evals via the tail).
+    final reachedFront =
+        await _waitOrAbort(previous, context, deadline: deadline);
+    if (!reachedFront) {
+      _throwIfCancelledOrDeadline(context, deadline);
+      throw const JsTimeoutException('JS 执行超时（排队等待），已停止该书源脚本');
+    }
+    // A previous eval that timed out / was cancelled may still
+    // be really running natively: wait for it (bounded) or be
+    // rejected busy, never run concurrently with the zombie.
+    // This wait happens before taking a global slot, so a
+    // zombie source does not starve other sources' slots.
+    await _waitSourceIdle(context.source.bookSourceUrl, context, deadline);
+    await _acquireEvalSlot(context, deadline);
+    _realmInUse.add(context.source.bookSourceUrl);
+    try {
+      _throwIfCancelledOrDeadline(context, deadline);
+      return await _evalNow(script, context, deadline);
+    } finally {
+      _realmInUse.remove(context.source.bookSourceUrl);
+      _releaseEvalSlot();
+    }
   }
 
   /// Strip Legado rule wrappers some callers pass through raw
@@ -377,38 +1541,66 @@ class WebViewJsEngine implements JsEngine {
     return s;
   }
 
-  Future<String> _evalNow(String rawScript, JsContext context) async {
+  Future<String> _evalNow(
+      String rawScript, JsContext context, DateTime effectiveDeadline) async {
+    _throwIfCancelledOrDeadline(context, effectiveDeadline);
     final script = stripScriptWrapper(rawScript);
+    // Total JS budget: min(legacy 60s from enqueue, caller
+    // deadline), computed in eval() so queue/slot waiting
+    // already consumed part of it. Browser-login waiting
+    // extends it only in the legacy unbounded case, see below.
+    var deadline = effectiveDeadline;
+    final callerDeadline = context.deadline;
     // Per-pass budget: realm startup, readiness probe and all
-    // null-return retries of one pass share 8 seconds, so a check
-    // (30-45s) is never consumed by retry machinery alone and the
-    // serial queue cannot cascade timeouts into later sources.
-    var passDeadline = DateTime.now().add(const Duration(seconds: 8));
-    var realm = await _realmFor(context.source.bookSourceUrl,
-        budget: passDeadline.difference(DateTime.now()));
-    var controller = realm.controller;
-    if (controller == null) {
-      throw const JsNotSupported('WebView JS 引擎启动失败');
+    // null-return retries of one pass share 8/15 seconds, so a
+    // check (30-45s) is never consumed by retry machinery alone
+    // and the serial queue cannot cascade timeouts into later
+    // sources. A pass never budgets past the total deadline.
+    DateTime passEnd(Duration budget) {
+      final end = DateTime.now().add(budget);
+      return end.isAfter(deadline) ? deadline : end;
     }
+
+    var passDeadline = passEnd(const Duration(seconds: 8));
+    _JsRealm? realm;
+    dynamic controller;
     var loginInfo = context.loginInfo;
     if (loginInfo.isEmpty) {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(loginInfoKey(context.source.bookSourceUrl));
-      if (raw != null && raw.isNotEmpty) {
-        try {
+      try {
+        final prefs = await _raceAbort(
+            SharedPreferences.getInstance(), context,
+            deadline: deadline);
+        final raw =
+            prefs.getString(loginInfoKey(context.source.bookSourceUrl));
+        if (raw != null && raw.isNotEmpty) {
           final decoded = jsonDecode(raw);
           if (decoded is Map) {
             loginInfo =
                 decoded.map((k, v) => MapEntry('$k', '${v ?? ''}'));
           }
-        } catch (_) {}
-      }
+        }
+      } on DioException {
+        rethrow;
+      } on JsNotSupported {
+        rethrow;
+      } catch (_) {}
     }
     final sourceUrl = context.source.bookSourceUrl;
-    final store = await _loadStore(sourceUrl);
+    final store = await _raceAbort(_loadStore(sourceUrl), context,
+        deadline: deadline);
+    _throwIfCancelledOrDeadline(context, deadline);
     final storeBefore = jsonEncode(store);
+    // Reverse-call cookie updates from a previous eval were
+    // already merged into the live jar on receipt; drop their
+    // re-apply records so they cannot resurrect a cookie this
+    // eval deletes. The jar is mirrored into the store below.
+    _pendingRhinoCookies.remove(sourceUrl);
     // Bodies fetched for java.ajax during this eval, keyed by request JSON.
     final ajaxCache = <String, String>{};
+    // Response meta (code/headers/url) for cached bodies, so
+    // java.connect/ajaxAll report the real status on later
+    // passes instead of a default.
+    final ajaxMetaCache = <String, dynamic>{};
     // Pages already shown in the in-app browser during this eval,
     // mapped to their final HTML for java.startBrowserAwait.
     final browserResults = <String, String>{};
@@ -419,13 +1611,18 @@ class WebViewJsEngine implements JsEngine {
     // up to the ajax call (same assumption as other two-pass engines).
     // Sequential java.ajax in a loop (e.g. paging through a bookcase)
     // needs one pass per request, so allow many passes but bound the
-    // total time (browser-login waiting does not count) so one source
-    // cannot occupy the serial queue indefinitely.
-    var deadline = DateTime.now().add(const Duration(seconds: 60));
+    // total time (browser-login waiting does not count, unless the
+    // caller set a deadline) so one source cannot occupy the serial
+    // queue indefinitely. Cancel/deadline are checked every pass.
     for (var pass = 0; pass < 80; pass++) {
+      if (_isCancelled(context)) {
+        await _saveStore(sourceUrl, store, storeBefore);
+        throw _cancelException(context);
+      }
       if (DateTime.now().isAfter(deadline)) {
         await _saveStore(sourceUrl, store, storeBefore);
-        throw const JsNotSupported('JS 执行超时（请求过多或脚本过慢），已停止该书源脚本');
+        throw const JsTimeoutException(
+            'JS 执行超时（请求过多或脚本过慢），已停止该书源脚本');
       }
       // A null return means the wrapper never produced its JSON:
       // either the fresh realm was not answering yet, or the raw
@@ -442,84 +1639,156 @@ class WebViewJsEngine implements JsEngine {
       // fail: resetting on first null makes the next source start
       // from another fresh realm and hit the same race.
       if (pass > 0) {
-        passDeadline = DateTime.now().add(const Duration(seconds: 8));
+        passDeadline = passEnd(const Duration(seconds: 15));
       }
       Object? raw;
       var attempts = 0;
-      final resolvedLib = await _resolveJsLib(context);
-      final ajaxHeaders = <String, String>{};
-      final cookieHeader = http.cookieString(context.source.bookSourceUrl,
-          sourceUrl: context.source.bookSourceUrl);
-      if (cookieHeader.isNotEmpty) ajaxHeaders['Cookie'] = cookieHeader;
+      final resolvedLib =
+          await _resolveJsLib(context, deadline, store: store);
+      _throwIfCancelledOrDeadline(context, deadline);
+      // Base ajax headers for the native sync fetch: static +
+      // dynamic header-JS + login headers (see _ajaxBaseHeaders).
+      // Cookie is added per-host inside the wrapper from the
+      // current cookie snapshot, so JS setCookie earlier in the
+      // same pass is sent and cookies never leak to other hosts.
+      final ajaxHeaders = _ajaxBaseHeaders(context, store);
+      // Live jar wins over the store cookie copy for this pass
+      // (reverse-call merges / fetch write-back since the store
+      // snapshot), in both the wrapper and the Rhino seed.
+      _syncStoreCookiesFromJar(context, store);
       try {
-        final headerJson = jsonDecode(context.source.header);
-        if (headerJson is Map) {
-          headerJson.forEach((k, v) => ajaxHeaders['$k'] = '$v');
+        raw = await _tryRhino(
+            _wrap(script, context,
+                loginInfo: loginInfo,
+                store: store,
+                ajaxCache: ajaxCache,
+                ajaxMetaCache: ajaxMetaCache,
+                browserResults: browserResults,
+                jsLibOverride: resolvedLib,
+                libExternal: true),
+            jsLib: resolvedLib,
+            ajaxHeaders: ajaxHeaders,
+            cookies: _rhinoCookieSnapshot(sourceUrl,
+                knownHosts: _cookieHostsFor(context, store)),
+            context: context,
+            deadline: deadline);
+      } catch (_) {
+        // Cancel/timeout/busy/script verdict: persist writes
+        // from earlier passes before surfacing, never fall
+        // through to WebView.
+        await _saveStore(sourceUrl, store, storeBefore);
+        rethrow;
+      }
+      // Rhino returning null (fallback) must not resurrect a
+      // cancelled / past-deadline eval into the WebView path.
+      _throwIfCancelledOrDeadline(context, deadline);
+      if (raw == null || '$raw' == 'null') {
+        // Rhino verdict was WebView fallback: realm created only
+        // now (creating it before Rhino ate the budget and caused
+        // 8s timeouts). Realm startup counts against the same
+        // hard deadline and races cancellation; it does not get
+        // a fresh budget beyond the total remaining time.
+        passDeadline = passEnd(const Duration(seconds: 15));
+        var realmBudget = const Duration(seconds: 6);
+        final remaining = deadline.difference(DateTime.now());
+        if (remaining <= Duration.zero) {
+          _throwIfCancelledOrDeadline(context, deadline);
         }
-      } catch (_) {}
-      raw = await _tryRhino(
-          _wrap(script, context,
-              loginInfo: loginInfo,
-              store: store,
-              ajaxCache: ajaxCache,
-              browserResults: browserResults,
-              jsLibOverride: resolvedLib,
-              libExternal: true),
-          jsLib: resolvedLib,
-          ajaxHeaders: ajaxHeaders);
+        if (remaining < realmBudget) realmBudget = remaining;
+        realm = await _realmFor(context.source.bookSourceUrl,
+            budget: realmBudget, context: context, deadline: deadline);
+        _throwIfCancelledOrDeadline(context, deadline);
+        controller = realm.controller;
+        if (controller == null) {
+          throw const JsNotSupported('WebView JS 引擎启动失败');
+        }
+      }
       while (raw == null || '$raw' == 'null') {
+        if (_isCancelled(context)) {
+          await _saveStore(sourceUrl, store, storeBefore);
+          throw _cancelException(context);
+        }
         final remaining = passDeadline.difference(DateTime.now());
         if (remaining <= Duration.zero || attempts > 3) {
           _resetRealm(sourceUrl);
           await _saveStore(sourceUrl, store, storeBefore);
+          if (_isDeadlinePassed(context, deadline)) {
+            throw const JsTimeoutException(
+                'JS 执行超时（已超过时限），已停止该书源脚本');
+          }
           throw JsNotSupported(
-              'JS 执行无返回值（8秒预算内重试$attempts次仍无响应，'
+              'JS 执行无返回值（预算内重试$attempts次仍无响应，'
               '脚本${script.length}字，公共库${context.source.jsLib.length}字）');
         }
         if (attempts == 2) {
           _resetRealm(sourceUrl);
           realm = await _realmFor(sourceUrl,
-              budget: passDeadline.difference(DateTime.now()));
+              budget: passDeadline.difference(DateTime.now()),
+              context: context,
+              deadline: deadline);
           controller = realm.controller;
           if (controller == null) {
             throw const JsNotSupported('WebView JS 引擎启动失败（重建后）');
           }
         }
+        _throwIfCancelledOrDeadline(context, deadline);
         final wrapped = _wrap(script, context,
             loginInfo: loginInfo,
             store: store,
             ajaxCache: ajaxCache,
+            ajaxMetaCache: ajaxMetaCache,
             browserResults: browserResults,
             libViaEval: attempts >= 1);
-        final attemptTimeout =
-            passDeadline.difference(DateTime.now());
+        // Attempt races cancel + the earlier of pass budget and
+        // total deadline. On abort the realm is disposed (its JS
+        // thread may still be wedged) and the evaluate future is
+        // registered source-busy, so the next same-source eval
+        // does not run concurrently with the zombie script even
+        // though it gets a fresh realm.
+        final attemptDeadline =
+            passDeadline.isBefore(deadline) ? passDeadline : deadline;
         try {
           if (attempts.isOdd) {
-            final r = await controller!
-                .callAsyncJavaScript(functionBody: 'return ($wrapped);')
-                .timeout(attemptTimeout);
+            final future = controller!
+                .callAsyncJavaScript(functionBody: 'return ($wrapped);');
+            final r = await _raceAbort(future, context,
+                deadline: attemptDeadline, onAbort: (f) {
+              _registerSourceBusy(sourceUrl, f);
+              _resetRealm(sourceUrl);
+            });
             if (r?.error != null && '${r!.error}'.isNotEmpty) {
               throw JsNotSupported('JS 执行失败: ${r.error}');
             }
             raw = r?.value;
           } else {
-            raw = await controller!
-                .evaluateJavascript(source: wrapped)
-                .timeout(attemptTimeout);
+            final future =
+                controller!.evaluateJavascript(source: wrapped);
+            raw = await _raceAbort(future, context,
+                deadline: attemptDeadline, onAbort: (f) {
+              _registerSourceBusy(sourceUrl, f);
+              _resetRealm(sourceUrl);
+            });
           }
+        } on JsTimeoutException {
+          await _saveStore(sourceUrl, store, storeBefore);
+          if (_isCancelled(context)) throw _cancelException(context);
+          throw const JsTimeoutException(
+              'JS 执行超时（WebView 预算），引擎已重置，请重试');
         } on JsNotSupported {
           rethrow;
-        } on TimeoutException {
-          // Budget exhausted with the JS thread still busy
-          // (infinite/long loop): dispose this source's realm so
-          // its next eval starts clean instead of queueing behind
-          // the wedged script.
+        } on DioException catch (e) {
+          if (CancelToken.isCancel(e) || _isCancelled(context)) {
+            _resetRealm(sourceUrl);
+            await _saveStore(sourceUrl, store, storeBefore);
+            throw _cancelException(context);
+          }
           _resetRealm(sourceUrl);
           await _saveStore(sourceUrl, store, storeBefore);
-          throw const JsNotSupported('JS 执行超时（8秒预算），引擎已重置，请重试');
+          throw JsNotSupported('JS 执行失败，引擎已重置，请重试: $e');
         } catch (e) {
           _resetRealm(sourceUrl);
           await _saveStore(sourceUrl, store, storeBefore);
+          if (_isCancelled(context)) throw _cancelException(context);
           throw JsNotSupported('JS 执行失败，引擎已重置，请重试: $e');
         }
         attempts++;
@@ -553,10 +1822,15 @@ class WebViewJsEngine implements JsEngine {
           ..clear()
           ..addAll(newStore.map((k, v) => MapEntry('$k', v)));
         _applyCookies(store, sourceUrl);
+        // Reverse-call Set-Cookie merges that landed during
+        // this pass postdate the store snapshot just applied;
+        // re-apply them so they are not clobbered.
+        _drainRhinoCookieUpdates(context, store);
       }
 
       if (decoded['ok'] == true) {
         await _saveStore(sourceUrl, store, storeBefore);
+        _throwIfCancelledOrDeadline(context, deadline);
         return '${decoded['value'] ?? ''}';
       }
       final browser = decoded['browser'];
@@ -564,21 +1838,43 @@ class WebViewJsEngine implements JsEngine {
         final url = '${browser['url'] ?? ''}';
         final title = '${browser['title'] ?? ''}';
         if (url.isNotEmpty && !browserResults.containsKey(url)) {
-          String? body;
+          _throwIfCancelledOrDeadline(context, deadline);
           final waitStart = DateTime.now();
-          if (onStartBrowser != null) {
-            // In-app WebView page; it syncs cookies into http and
-            // returns the final page HTML for the script.
-            body = await onStartBrowser!(url, title);
-          } else {
-            // No UI callback registered: previous external behaviour,
-            // no page body available.
-            await launchUrl(Uri.parse(url),
-                mode: LaunchMode.externalApplication);
-          }
+          // Login waiting counts against a caller deadline and
+          // races cancellation; with no caller deadline it is
+          // capped at _maxLoginWait and extends the legacy
+          // budget by the time actually waited (below). If the
+          // caller gives up first, the open login page is
+          // registered source-busy (its cookie sync still runs
+          // when it eventually completes) so the next eval of
+          // this source cannot race the login.
+          final waitDeadline =
+              callerDeadline == null ? waitStart.add(_maxLoginWait) : deadline;
+          final browserFuture = () async {
+            String? body;
+            if (onStartBrowser != null) {
+              // In-app WebView page; it syncs cookies into http
+              // and returns the final page HTML for the script.
+              body = await onStartBrowser!(url, title);
+            } else {
+              // No UI callback registered: previous external
+              // behaviour, no page body available.
+              await launchUrl(Uri.parse(url),
+                  mode: LaunchMode.externalApplication);
+            }
+            await _syncLoginState(context, store, url);
+            return body;
+          }();
+          final body = await _raceAbort(browserFuture, context,
+              deadline: waitDeadline, onAbort: (f) {
+            _registerSourceBusy(sourceUrl, f);
+          });
           browserResults[url] = body ?? '';
-          deadline = deadline.add(DateTime.now().difference(waitStart));
-          await _syncLoginState(context, store, url);
+          if (callerDeadline == null) {
+            deadline =
+                deadline.add(DateTime.now().difference(waitStart));
+          }
+          _throwIfCancelledOrDeadline(context, deadline);
         }
         continue;
       }
@@ -589,8 +1885,31 @@ class WebViewJsEngine implements JsEngine {
           await _saveStore(sourceUrl, store, storeBefore);
           return '';
         }
+        _throwIfCancelledOrDeadline(context, deadline);
         if (onAction != null) {
-          await onAction!(action.map((k, v) => MapEntry('$k', v)));
+          // Action waiting (re-login view, open, ...) races
+          // cancel and counts against the deadline like login
+          // waiting; an abandoned action is source-busy until
+          // it really finishes.
+          final waitStart = DateTime.now();
+          final actionFuture =
+              onAction!(action.map((k, v) => MapEntry('$k', v)));
+          await _raceAbort(actionFuture, context,
+              deadline: callerDeadline == null
+                  ? waitStart.add(_maxLoginWait)
+                  : deadline,
+              onAbort: (f) {
+            _registerSourceBusy(sourceUrl, f);
+          });
+          if (callerDeadline == null) {
+            // Legacy budget: user-action waiting extends it by
+            // the time waited, mirroring login waiting. The
+            // wait itself was still capped above, and a caller
+            // deadline would have stayed absolute.
+            deadline =
+                deadline.add(DateTime.now().difference(waitStart));
+          }
+          _throwIfCancelledOrDeadline(context, deadline);
         }
         continue;
       }
@@ -600,7 +1919,22 @@ class WebViewJsEngine implements JsEngine {
           if (req is! Map) continue;
           final cacheKey = '${req['key'] ?? ''}';
           if (cacheKey.isEmpty || ajaxCache.containsKey(cacheKey)) continue;
-          ajaxCache[cacheKey] = await _fetchAjax(context, req);
+          if (req.containsKey('cachedBody')) {
+            // ajaxAll partial success seed: body already fetched
+            // natively, cache it (with meta) without refetching,
+            // so only the failed entries go through Dart below.
+            ajaxCache[cacheKey] = '${req['cachedBody'] ?? ''}';
+            final meta = req['cachedMeta'];
+            if (meta is Map) {
+              ajaxMetaCache[cacheKey] =
+                  meta.map((k, v) => MapEntry('$k', v));
+            }
+            continue;
+          }
+          _throwIfCancelledOrDeadline(context, deadline);
+          ajaxCache[cacheKey] = await _fetchAjax(context, req, deadline,
+              store: store, ajaxMetaCache: ajaxMetaCache);
+          _throwIfCancelledOrDeadline(context, deadline);
         }
         continue;
       }
@@ -626,7 +1960,8 @@ class WebViewJsEngine implements JsEngine {
     if (host.isNotEmpty) cookies[host] = cookie;
     store['cookie'] = cookies;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await SharedPreferences.getInstance()
+          .timeout(const Duration(seconds: 2));
       final key = loginInfoKey(context.source.bookSourceUrl);
       final info = <String, String>{};
       final raw = prefs.getString(key);
@@ -637,7 +1972,9 @@ class WebViewJsEngine implements JsEngine {
         } catch (_) {}
       }
       info['cookie'] = cookie;
-      await prefs.setString(key, jsonEncode(info));
+      await prefs
+          .setString(key, jsonEncode(info))
+          .timeout(const Duration(seconds: 2));
     } catch (_) {}
   }
 
@@ -645,62 +1982,157 @@ class WebViewJsEngine implements JsEngine {
     final cookies = store['cookie'];
     if (cookies is Map) {
       cookies.forEach((host, value) {
-        http.setCookieString('$host', '${value ?? ''}',
+        // Store keys are hosts, occasionally host:port from JS
+        // setCookie; setCookieString parses a URL, so strip a
+        // bare port or it would key the jar by the wrong host.
+        var h = '$host';
+        if (!h.contains('://') && !h.startsWith('[') && h.contains(':')) {
+          h = h.split(':').first;
+        }
+        if (h.isEmpty) return;
+        _rememberCookieHost(sourceUrl, h);
+        // setCookieString parses a URL: a bare host would key
+        // the jar by '' (empty Uri.host), losing the cookie's
+        // host scope and breaking deletion of the real jar.
+        http.setCookieString(
+            h.contains('://') ? h : _cookieHostUrl(_normalizeCookieHost(h)),
+            '${value ?? ''}',
             sourceUrl: sourceUrl);
       });
     }
   }
 
-  /// Fetch one java.ajax request through SourceHttp (source headers and
-  /// cookie jar apply). [req] is {key, url, options} from the JS side;
-  /// url may carry a Legado ,{options} suffix, options may override it.
-  Future<String> _fetchAjax(JsContext context, Map<dynamic, dynamic> req) async {
+  /// Fetch one java.ajax request through SourceHttp (two-pass
+  /// path). [req] is {key, url, options} from the JS side; url
+  /// may carry a Legado ,{options} suffix, options may override
+  /// it, and options.headers already carries the wrapper's
+  /// current dynamic headers (changed headerMap entries, login
+  /// header, per-host Cookie).
+  ///
+  /// Governance, same as the sync Rhino path: the fetch races
+  /// the cancel token and counts against the effective
+  /// [deadline] (throttling, retries and the HTTP layer's
+  /// WebView fallback included, via totalBudget); dynamic
+  /// header-JS headers and the login header are merged under
+  /// per-request headers; Set-Cookie write-back is mirrored
+  /// into [store] so the next pass sees it.
+  Future<String> _fetchAjax(JsContext context, Map<dynamic, dynamic> req,
+      DateTime deadline,
+      {Map<String, dynamic>? store,
+      Map<String, dynamic>? ajaxMetaCache}) async {
+    _throwIfCancelledOrDeadline(context, deadline);
     final source = context.source;
     final baseUrl = context.baseUrl ?? source.bookSourceUrl;
-    var analyzed = AnalyzeUrl.parse(
+    final parsed = AnalyzeUrl.parse(
       '${req['url'] ?? ''}',
-      key: '${context.variables['key'] ?? ''}',
-      page: context.variables['page'] is int
-          ? context.variables['page'] as int
-          : 1,
+      key: _stringVar(context, 'key'),
+      page: _pageValue(context),
       baseUrl: baseUrl,
     );
+    if (parsed.url.isEmpty) {
+      throw const JsNotSupported('java.ajax 请求失败: url 为空');
+    }
     final options = req['options'];
+    // Header winning order: dynamic header-JS + login header
+    // (base) < url ,{options} headers < java.ajax options
+    // headers. Static source headers and dynamic headers are
+    // also applied inside SourceHttp.fetch; merging the base
+    // here makes the login header (which fetch does not know)
+    // and the current dynamic values explicit per request.
+    final headers = <String, String>{
+      if (store != null) ..._ajaxBaseHeaders(context, store),
+      ...parsed.headers,
+    };
+    var method = parsed.method;
+    var body = parsed.body;
+    var charset = parsed.charset;
+    var webView = parsed.webView;
     if (options is Map && options.isNotEmpty) {
-      final headers = {...analyzed.headers};
       final rawHeaders = options['headers'];
       if (rawHeaders is Map) {
-        rawHeaders.forEach((k, v) => headers['$k'] = '$v');
+        rawHeaders.forEach((k, v) {
+          if (v != null) headers['$k'] = '$v';
+        });
       }
-      analyzed = AnalyzedUrl(
-        url: analyzed.url,
-        method:
-            (options['method']?.toString() ?? analyzed.method).toUpperCase(),
-        headers: headers,
-        body: options['body']?.toString() ?? analyzed.body,
-        charset: options['charset']?.toString() ?? analyzed.charset,
-        webView: analyzed.webView,
-      );
+      method =
+          (options['method']?.toString() ?? method).toUpperCase();
+      body = options['body']?.toString() ?? body;
+      charset = options['charset']?.toString() ?? charset;
+      if (options['webView'] == true) webView = true;
     }
-    // Cookies set from JS should be sent even when the source's cookie
-    // jar toggle is off (SourceHttp only adds them when it is on).
-    final cookie = http.cookieString(analyzed.url,
-        sourceUrl: source.bookSourceUrl);
+    // Cookies set from JS should be sent even when the source's
+    // cookie jar toggle is off (SourceHttp only adds jar
+    // cookies when it is on). A Cookie the script set itself
+    // (wrapper effective headers / options) wins.
+    final cookie =
+        http.cookieString(parsed.url, sourceUrl: source.bookSourceUrl);
     if (cookie.isNotEmpty &&
-        !analyzed.headers.keys.any((k) => k.toLowerCase() == 'cookie')) {
-      analyzed = AnalyzedUrl(
-        url: analyzed.url,
-        method: analyzed.method,
-        headers: {...analyzed.headers, 'Cookie': cookie},
-        body: analyzed.body,
-        charset: analyzed.charset,
-        webView: analyzed.webView,
-      );
+        !headers.keys.any((k) => k.toLowerCase() == 'cookie')) {
+      headers['Cookie'] = cookie;
     }
+    final analyzed = AnalyzedUrl(
+      url: parsed.url,
+      method: method,
+      headers: headers,
+      body: body,
+      bodyJs: parsed.bodyJs,
+      charset: charset,
+      webView: webView,
+      needsJs: parsed.needsJs,
+      jsScript: parsed.jsScript,
+      jsOption: parsed.jsOption,
+    );
     try {
-      final resp = await http.fetch(source, analyzed);
+      // Bounded explore-style calls retry once; legacy calls
+      // keep their retry count, still inside the hard budget.
+      final resp = await http.fetch(
+        source,
+        analyzed,
+        cancelToken: context.cancelToken,
+        totalBudget: _fetchBudget(context, deadline),
+        maxRetries: _isBounded(context) ? 1 : 3,
+        scene: _isBounded(context) ? 'explore-js' : null,
+      );
+      if (store != null) {
+        _syncStoreCookie(context, store, resp.finalUrl);
+        if (resp.finalUrl != analyzed.url) {
+          _syncStoreCookie(context, store, analyzed.url);
+        }
+      }
+      // Real status for java.connect/ajaxAll on the next pass
+      // (SourceResponse carries no headers/message).
+      final cacheKey = '${req['key'] ?? ''}';
+      if (ajaxMetaCache != null && cacheKey.isNotEmpty && resp.status > 0) {
+        ajaxMetaCache[cacheKey] = {
+          'code': resp.status,
+          'message': '',
+          'headers': <String, String>{},
+          'url': resp.finalUrl,
+        };
+      }
+      _throwIfCancelledOrDeadline(context, deadline);
       return resp.bodyText;
+    } on DioException catch (e) {
+      // Cancellation is never wrapped into JsNotSupported.
+      if (CancelToken.isCancel(e) || _isCancelled(context)) {
+        throw _cancelException(context);
+      }
+      if (_isDeadlinePassed(context, deadline)) {
+        throw const JsTimeoutException(
+            'JS 执行超时（java.ajax 耗尽时限），已停止该书源脚本');
+      }
+      throw JsNotSupported('java.ajax 请求失败(${analyzed.url}): $e');
+    } on SourceHttpException catch (e) {
+      if (_isCancelled(context)) throw _cancelException(context);
+      if (e.kind == SourceHttpErrorKind.budgetExhausted ||
+          _isDeadlinePassed(context, deadline)) {
+        throw const JsTimeoutException(
+            'JS 执行超时（java.ajax 耗尽时限），已停止该书源脚本');
+      }
+      throw JsNotSupported('java.ajax 请求失败(${analyzed.url}): $e');
     } catch (e) {
+      if (_isCancelled(context)) throw _cancelException(context);
+      if (e is JsNotSupported) rethrow;
       throw JsNotSupported('java.ajax 请求失败(${analyzed.url}): $e');
     }
   }
@@ -711,6 +2143,7 @@ class WebViewJsEngine implements JsEngine {
     required Map<String, String> loginInfo,
     required Map<String, dynamic> store,
     required Map<String, String> ajaxCache,
+    Map<String, dynamic> ajaxMetaCache = const {},
     required Map<String, String> browserResults,
     bool libViaEval = false,
     String? jsLibOverride,
@@ -727,6 +2160,7 @@ class WebViewJsEngine implements JsEngine {
     const reserved = {
       'java', 'source', 'cache', 'cookie', 'book', 'chapter', 'org',
       'Packages', 'infoMap', 'result', 'baseUrl', 'src', 'key', 'page',
+      'nextChapterUrl',
       'window', 'self', 'globalThis', 'document', 'location', 'navigator',
       'history', 'localStorage', 'sessionStorage', 'name', 'length',
       'event', 'top', 'parent', 'frames', 'closed', 'status', 'origin',
@@ -759,23 +2193,34 @@ class WebViewJsEngine implements JsEngine {
             multiLine: true))
         .where((n) => !libFuncNames.contains(n))
         .toList();
-    // `this.xxx = ...` at jsLib top level lands on window (the IIFE's
-    // this); copy those onto the scope after jsLib runs.
-    final libThisNames =
-        declaredNames(RegExp(r'this\.([A-Za-z_$][\w$]*)\s*=(?![=>])'));
-    // Cookie snapshot: live jar merged under JS-set cookies.
-    final cookieSnapshot = <String, String>{
-      ...http.allCookieStrings(sourceUrl: context.source.bookSourceUrl)
-    };
-    final storedCookies = store['cookie'];
-    if (storedCookies is Map) {
-      storedCookies.forEach((k, v) {
-        final s = '${v ?? ''}';
-        if (s.isNotEmpty) cookieSnapshot['$k'] = s;
-      });
+    // `this.xxx = ...` at jsLib top level lands on libScope in
+    // Rhino (the jsLib exec scope) or window in WebView;
+    // window/globalThis/self assignments land on window. Collect
+    // all spellings (dot/bracket, plain/logical/compound assign)
+    // and copy those onto the scope after jsLib runs, with an
+    // eval fallback for the libScope case (see below).
+    final libThisNames = <String>[];
+    for (final re in [
+      RegExp(
+          r'(?:this|window|globalThis|self)\s*\.([A-Za-z_$][\w$]*)\s*(?:\|\|=|&&=|\?\?=|\+=|=(?![=>]))'),
+      RegExp(
+          r'''(?:this|window|globalThis|self)\s*\[\s*['"]([A-Za-z_$][\w$]*)['"]\s*\]\s*(?:\|\|=|&&=|\?\?=|\+=|=(?![=>]))'''),
+    ]) {
+      for (final name in declaredNames(re)) {
+        if (!libThisNames.contains(name)) libThisNames.add(name);
+      }
     }
+    // Cookie snapshot: JS-set store cookies under the live jar
+    // (see _cookieSnapshot; fresh Set-Cookie write-back wins).
+    final cookieSnapshot = _cookieSnapshot(context, store);
+    // Headers the script sees as source.headerMap: static +
+    // dynamic header-JS + login headers, so getHeaderMap()
+    // reflects what java.ajax will actually send. The wrapper
+    // snapshots these as the initial set; only entries the
+    // script changes afterwards are merged into ajax options.
+    final initialHeaders = _ajaxBaseHeaders(context, store);
     return '''
-(function(){ try {
+(function(){ var __globalRef = this; try {
   // ---- Cross-source isolation -------------------------------------
   // Each source runs in its own WebView realm (see _JsRealm), so
   // this snapshot/restore is within-source hygiene: anything a
@@ -886,41 +2331,255 @@ class WebViewJsEngine implements JsEngine {
   var result = ${jsonEncode(context.result ?? '')};
   var baseUrl = ${jsonEncode(context.baseUrl ?? context.source.bookSourceUrl)};
   var src = baseUrl;
-  var nextChapterUrl = ${jsonEncode(context.variables['nextChapterUrl'] ?? '')};
-  var key = ${jsonEncode(context.variables['key'] ?? '')};
-  var page = ${context.variables['page'] ?? 1};
+  var nextChapterUrl = ${jsonEncode(_stringVar(context, 'nextChapterUrl'))};
+  var key = ${jsonEncode(_stringVar(context, 'key'))};
+  var page = ${_pageValue(context)};
   var __loginInfo = ${jsonEncode(loginJson)};
-  var __store = ${jsonEncode(store)};
+  var __store = ${jsonEncode(_jsonSafe(store))};
   var __ajaxCache = ${jsonEncode(ajaxCache)};
   var __browserResults = ${jsonEncode(browserResults)};
   var __cookies = ${jsonEncode(cookieSnapshot)};
-  var __infoMap = ${jsonEncode(context.variables['infoMap'] ?? {})};
+  var __initialHeaders = ${jsonEncode(initialHeaders)};
+  var __infoMap = ${jsonEncode(_jsonSafe(context.variables['infoMap'] ?? {}))};
   function __ns(name){ if (!__store[name] || typeof __store[name] !== 'object') __store[name] = {}; return __store[name]; }
   function __get(ns, k){ var v = __ns(ns)[String(k)]; return v == null ? '' : v; }
   function __put(ns, k, v){ __ns(ns)[String(k)] = v == null ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v)); return v; }
   function __host(url){ var m = String(url || '').match(/^[a-zA-Z][a-zA-Z0-9+.-]*:\\/\\/([^\\/?#]+)/); return m ? m[1] : String(url || ''); }
+  // Cookie host key: bare host, no port (matches the Dart
+  // jar snapshot keys; cookies ignore ports).
+  function __cookieHost(url){
+    var h = __host(url);
+    return h.charAt(0) === '[' ? h : h.split(':')[0];
+  }
   function __ajaxKey(url, options){ return JSON.stringify([String(url), options == null ? null : options]); }
+  var __ajaxMeta = ${jsonEncode(_jsonSafe(ajaxMetaCache))};
+  function __resolveAjaxUrl(url){
+    var u = String(url || '');
+    if (/^https?:\\/\\//i.test(u)) return u;
+    var m = String(baseUrl || '').match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\\/\\/([^/?#]+)([^?#]*)/);
+    if (!m) return u;
+    if (u.indexOf('//') === 0) return m[1] + ':' + u;
+    if (u.charAt(0) === '/') return m[1] + '://' + m[2] + u;
+    var dir = m[3] || '/';
+    var slash = dir.lastIndexOf('/');
+    dir = slash >= 0 ? dir.substring(0, slash + 1) : '/';
+    return m[1] + '://' + m[2] + dir + u;
+  }
+  // Headers the script changed during this pass: headerMap
+  // entries differing from the initial snapshot, plus the
+  // current login header. Unchanged static/dynamic headers are
+  // already sent by Dart (ajaxHeaders / SourceHttp), so they
+  // are not repeated here where they would clobber fresher
+  // dynamic values in the two-pass fetch.
+  function __dynamicJsHeaders(){
+    var headers = {};
+    try {
+      if (typeof __headerMap !== 'undefined' && __headerMap) {
+        for (var k in __headerMap) {
+          var v = __headerMap[k];
+          if (typeof v === 'function') continue;
+          if (typeof __headerMapInitial === 'undefined' ||
+              __headerMapInitial[k] !== v) {
+            headers[k] = String(v);
+          }
+        }
+      }
+    } catch (e) {}
+    try {
+      var login = __get('source', '__loginHeader');
+      var obj = null;
+      if (login && typeof login === 'object') obj = login;
+      else if (login) { try { obj = JSON.parse(login); } catch (e2) {} }
+      if (obj && typeof obj === 'object') {
+        for (var k2 in obj) headers[k2] = String(obj[k2]);
+      }
+    } catch (e) {}
+    return headers;
+  }
+  // Effective request options for both ajax paths: dynamic JS
+  // headers and the current per-host cookie (JS setCookie
+  // earlier in this pass included) under the script's own
+  // options headers, which always win. The cache key stays on
+  // the original url+options, so a regenerated token header
+  // next pass still hits the cached body instead of refetching.
+  function __effectiveAjaxOptions(url, options){
+    var out = {};
+    if (options && typeof options === 'object') {
+      for (var k in options) out[k] = options[k];
+    }
+    if (out.body != null && typeof out.body === 'object') {
+      out.body = JSON.stringify(out.body);
+    }
+    var headers = __dynamicJsHeaders();
+    var host = __host(__resolveAjaxUrl(url));
+    var hostNoPort = host.charAt(0) === '[' ? host : host.split(':')[0];
+    var cookieStr = __cookies[host] || __cookies[hostNoPort] ||
+        __get('cookie', host) || __get('cookie', hostNoPort) || '';
+    var hasCookie = false;
+    if (out.headers && typeof out.headers === 'object') {
+      for (var h in out.headers) {
+        if (String(h).toLowerCase() === 'cookie') hasCookie = true;
+      }
+    }
+    if (cookieStr && !hasCookie) headers['Cookie'] = String(cookieStr);
+    if (out.headers && typeof out.headers === 'object') {
+      for (var h2 in out.headers) {
+        if (out.headers[h2] != null) headers[h2] = String(out.headers[h2]);
+      }
+    } else if (typeof out.headers === 'string') {
+      try {
+        var parsed = JSON.parse(out.headers);
+        if (parsed) {
+          for (var h3 in parsed) headers[h3] = String(parsed[h3]);
+        }
+      } catch (e) {}
+    }
+    if (Object.keys(headers).length) out.headers = headers;
+    else delete out.headers;
+    return Object.keys(out).length ? out : null;
+  }
+  // Merge Set-Cookie from a sync ajax response into the cookie
+  // snapshot and the store; Dart applies the store to the live
+  // jar after the pass (_applyCookies), so the next pass/eval
+  // sends the new cookies. Deletion (empty value, Max-Age<=0,
+  // past Expires) is honoured.
+  function __mergeSetCookie(host, raw){
+    if (!host || raw == null || raw === '') return;
+    if (host.charAt(0) !== '[') host = host.split(':')[0];
+    var list = Array.isArray(raw) ? raw : [raw];
+    var jar = {};
+    var existing = __cookies[host] || __get('cookie', host) || '';
+    String(existing).split(';').forEach(function(part){
+      var pair = part.split('=');
+      if (pair.length >= 2 && pair[0].trim()) {
+        jar[pair[0].trim()] = pair.slice(1).join('=').trim();
+      }
+    });
+    list.forEach(function(item){
+      // Native may join several Set-Cookie headers with commas;
+      // split only where a new cookie name= follows, so an
+      // Expires date (which contains a comma) stays intact.
+      String(item).split(/,(?=\\s*[A-Za-z0-9_.-]+=)/).forEach(function(cookie){
+        var segs = cookie.split(';');
+        var pair = segs[0].split('=');
+        if (pair.length < 2) return;
+        var name = pair[0].trim();
+        if (!name) return;
+        var value = pair.slice(1).join('=').trim();
+        var del = !value;
+        for (var i = 1; i < segs.length; i++) {
+          var kv = segs[i].split('=');
+          var an = kv[0].trim().toLowerCase();
+          var av = kv.length > 1 ? kv.slice(1).join('=').trim() : '';
+          if (an === 'max-age' && Number(av) <= 0) del = true;
+          if (an === 'expires') {
+            var t = Date.parse(av);
+            if (!isNaN(t) && t <= Date.now()) del = true;
+          }
+        }
+        if (del) delete jar[name]; else jar[name] = value;
+      });
+    });
+    var merged = Object.keys(jar).map(function(k){
+      return k + '=' + jar[k];
+    }).join('; ');
+    __cookies[host] = merged;
+    __put('cookie', host, merged);
+  }
+  function __recordAjaxResponse(key, url, full){
+    if (!full || typeof full !== 'object') {
+      return full == null ? '' : String(full);
+    }
+    var body = full.body == null ? '' : String(full.body);
+    var codeNum = Number(full.code);
+    __ajaxMeta[key] = {
+      // Real status from __wanxAjaxFullSync/__wanxAjaxAllSync;
+      // 200 only when the native side reported no code at all.
+      code: codeNum > 0 ? codeNum : 200,
+      headers: full.headers || {},
+      url: full.url || String(url || ''),
+      message: full.message || ''
+    };
+    var headers = full.headers || {};
+    var setCookie = full.setCookies || full.setCookie ||
+        full.cookies || null;
+    if (!setCookie) {
+      for (var h in headers) {
+        if (String(h).toLowerCase() === 'set-cookie') {
+          setCookie = headers[h];
+          break;
+        }
+      }
+    }
+    if (setCookie) {
+      __mergeSetCookie(__host(full.url || __resolveAjaxUrl(url)), setCookie);
+    }
+    return body;
+  }
+  function __isAjaxCancelOrTimeout(e){
+    // Exact native codes only: a generic 'cancel'/'timeout'
+    // substring would false-positive on URLs containing those
+    // words and block the two-pass fetch for ordinary errors.
+    var msg = String(e && e.message ? e.message : e).toLowerCase();
+    return msg.indexOf('rhino_cancelled') >= 0 ||
+        msg.indexOf('rhino_timeout') >= 0;
+  }
+  function __isAjaxAbort(e){
+    // Native verdicts that must never downgrade to a two-pass
+    // Dart fetch: cancel/timeout already consumed the budget,
+    // busy/duplicate mean the work is live elsewhere and a
+    // retry would repeat side effects.
+    var msg = String(e && e.message ? e.message : e).toLowerCase();
+    return __isAjaxCancelOrTimeout(e) ||
+        msg.indexOf('rhino_busy') >= 0 ||
+        msg.indexOf('rhino_duplicate_eval_id') >= 0;
+  }
   function __ajaxBody(url, options){
     var k = __ajaxKey(url, options);
     if (Object.prototype.hasOwnProperty.call(__ajaxCache, k)) return __ajaxCache[k];
-    // Rhino: blocking synchronous fetch (Legado java.ajax). Any
-    // failure falls through to the two-pass marker so Dart's HTTP
-    // layer (headers/cookies/charset handling) gets its chance.
-    if (typeof __wanxAjaxSync === 'function') {
+    var effective = __effectiveAjaxOptions(url, options);
+    var resolved = __resolveAjaxUrl(url);
+    // Rhino: blocking synchronous fetch (Legado java.ajax),
+    // preferring the full response so status/headers/Set-Cookie
+    // are recorded instead of discarded. The native side
+    // enforces the eval deadline/cancel passed with the
+    // channel call; an abort verdict (RHINO_CANCELLED /
+    // RHINO_TIMEOUT / RHINO_BUSY) is rethrown, never
+    // downgraded to a two-pass Dart fetch that would run past
+    // the deadline. Ordinary network failures fall through to
+    // the two-pass marker so Dart's HTTP layer (headers/
+    // cookies/charset/WebView fallback) gets its chance.
+    if (typeof __wanxAjaxFullSync === 'function') {
       try {
-        var body = __wanxAjaxSync(String(url), JSON.stringify(options == null ? null : options));
+        var full = JSON.parse(__wanxAjaxFullSync(resolved, JSON.stringify(effective)));
+        var body = __recordAjaxResponse(k, url, full);
         __ajaxCache[k] = body;
         return body;
-      } catch (e) {}
+      } catch (e) {
+        if (__isAjaxAbort(e)) throw e;
+      }
+    } else if (typeof __wanxAjaxSync === 'function') {
+      try {
+        var body2 = __wanxAjaxSync(resolved, JSON.stringify(effective));
+        __ajaxCache[k] = body2;
+        return body2;
+      } catch (e) {
+        if (__isAjaxAbort(e)) throw e;
+      }
     }
-    throw {__wanxAjax: [{key: k, url: String(url), options: options == null ? null : options}]};
+    throw {__wanxAjax: [{key: k, url: String(url), options: effective}]};
   }
-  function __response(body, url){
+  function __response(body, url, meta){
+    var m = meta || {};
+    var codeNum = Number(m.code);
+    var code = codeNum > 0 ? codeNum : 200;
     return {
       body: function(){ return body; },
-      code: function(){ return 200; },
-      headers: function(){ return {}; },
-      url: function(){ return String(url || ''); },
+      code: function(){ return code; },
+      message: function(){ return m.message || 'OK'; },
+      headers: function(){ return m.headers || {}; },
+      url: function(){ return m.url || String(url || ''); },
+      isSuccessful: function(){ return code >= 200 && code < 300; },
       toString: function(){ return body; }
     };
   }
@@ -967,26 +2626,22 @@ class WebViewJsEngine implements JsEngine {
     },
     connect: function(url, options){
       if (typeof options === 'string') { try { options = JSON.parse(options); } catch (e) {} }
-      if (typeof __wanxAjaxFullSync === 'function') {
-        try {
-          var full = JSON.parse(__wanxAjaxFullSync(String(url), JSON.stringify(options == null ? null : options)));
-          return {
-            body: function(){ return full.body; },
-            code: function(){ return full.code; },
-            headers: function(){ return full.headers || {}; },
-            url: function(){ return full.url || String(url); },
-            toString: function(){ return full.body; }
-          };
-        } catch (e) {}
-      }
-      return __response(__ajaxBody(url, options), url);
+      // __ajaxBody goes through __wanxAjaxFullSync on Rhino
+      // (real status/headers/Set-Cookie recorded in __ajaxMeta)
+      // with effective headers/cookie and resolved url; abort
+      // verdicts propagate instead of being swallowed into a
+      // second fetch.
+      var body = __ajaxBody(url, options);
+      return __response(body, url, __ajaxMeta[__ajaxKey(url, options)]);
     },
     get: function(k){ return __get('java', k); },
     put: function(k, v){ return __put('java', k, v); },
     getVariable: function(k){ return __get('java', k); },
     putVariable: function(k, v){ return __put('java', k, v); },
     getCookie: function(url, k){
-      var s = __cookies[__host(url)] || __get('cookie', __host(url)) || '';
+      var s = __cookies[__cookieHost(url)] || __cookies[__host(url)] ||
+          __get('cookie', __cookieHost(url)) ||
+          __get('cookie', __host(url)) || '';
       if (!k) return s;
       var parts = String(s).split(';');
       for (var i = 0; i < parts.length; i++) {
@@ -995,7 +2650,15 @@ class WebViewJsEngine implements JsEngine {
       }
       return '';
     },
-    setCookie: function(url, cookie){ __put('cookie', __host(url), cookie); __cookies[__host(url)] = String(cookie); },
+    setCookie: function(url, cookie){
+      var h = __cookieHost(url);
+      __put('cookie', h, cookie);
+      __cookies[h] = String(cookie);
+      if (__host(url) !== h) {
+        delete __cookies[__host(url)];
+        try { delete __ns('cookie')[__host(url)]; } catch (e) {}
+      }
+    },
     base64Encode: function(s){ return btoa(unescape(encodeURIComponent(String(s)))); },
     base64Decode: function(s){ return decodeURIComponent(escape(atob(String(s)))); },
     encodeURI: function(s){ return encodeURIComponent(String(s)); },
@@ -1020,7 +2683,15 @@ class WebViewJsEngine implements JsEngine {
   var cookie = __fallback({
     getCookie: function(url){ return java.getCookie(url); },
     setCookie: function(url, c){ java.setCookie(url, c); },
-    removeCookie: function(url){ __put('cookie', __host(url), ''); delete __cookies[__host(url)]; },
+    removeCookie: function(url){
+      var h = __cookieHost(url);
+      __put('cookie', h, '');
+      delete __cookies[h];
+      if (__host(url) !== h) {
+        delete __cookies[__host(url)];
+        try { delete __ns('cookie')[__host(url)]; } catch (e) {}
+      }
+    },
     get: function(url, k){ return java.getCookie(url, k); },
     put: function(url, c){ java.setCookie(url, c); }
   });
@@ -2592,16 +4263,19 @@ class WebViewJsEngine implements JsEngine {
     if (!__g0.CryptoJS) __g0.CryptoJS = __CryptoJS;
   } catch (e) {}
   // ---- Response object + ajax options normalization ----
-  __response = function(body, url){
+  __response = function(body, url, meta){
     var text = body == null ? '' : String(body);
-    var urlStr = String(url || '');
+    var m = meta || {};
+    var urlStr = m.url || String(url || '');
+    var codeNum = Number(m.code);
+    var code = codeNum > 0 ? codeNum : 200;
     var r = {
       body: function(){ return text; },
-      code: function(){ return 200; },
-      message: function(){ return 'OK'; },
-      headers: function(){ return __mapLike({}); },
+      code: function(){ return code; },
+      message: function(){ return m.message || 'OK'; },
+      headers: function(){ return __mapLike(m.headers || {}); },
       url: function(){ return urlStr; },
-      isSuccessful: function(){ return true; },
+      isSuccessful: function(){ return code >= 200 && code < 300; },
       raw: function(){
         return {
           request: function(){
@@ -2610,9 +4284,9 @@ class WebViewJsEngine implements JsEngine {
               method: function(){ return 'GET'; }
             };
           },
-          code: function(){ return 200; },
-          message: function(){ return 'OK'; },
-          headers: function(){ return __mapLike({}); }
+          code: function(){ return code; },
+          message: function(){ return m.message || 'OK'; },
+          headers: function(){ return __mapLike(m.headers || {}); }
         };
       },
       toString: function(){ return text; }
@@ -2643,11 +4317,19 @@ class WebViewJsEngine implements JsEngine {
   }
   java.ajax = function(url, options){ return __ajaxBody(url, __normOptions(options)); };
   java.connect = function(url, options){
-    return __response(__ajaxBody(url, __normOptions(options)), url);
+    var opts = __normOptions(options);
+    // __ajaxBody prefers __wanxAjaxFullSync on Rhino, so the
+    // meta carries the real status code (never a hardcoded
+    // 200 when native answered); on the two-pass path Dart
+    // seeds the real status into __ajaxMeta for the next pass.
+    var body = __ajaxBody(url, opts);
+    return __response(body, url, __ajaxMeta[__ajaxKey(url, opts)]);
   };
   java.get = function(a, b){
     if (typeof a === 'string' && /^https?:\\/\\//.test(a)) {
-      return __response(__ajaxBody(a, __normOptions(b)), a);
+      var opts = __normOptions(b);
+      var body = __ajaxBody(a, opts);
+      return __response(body, a, __ajaxMeta[__ajaxKey(a, opts)]);
     }
     return __get('java', a);
   };
@@ -2658,7 +4340,8 @@ class WebViewJsEngine implements JsEngine {
     };
     var h = __normOptions(headers);
     if (h) opts.headers = h.headers ? h.headers : h;
-    return __response(__ajaxBody(url, opts), url);
+    var text = __ajaxBody(url, opts);
+    return __response(text, url, __ajaxMeta[__ajaxKey(url, opts)]);
   };
   java.ajaxAll = function(urls){
     var missing = [], out = [];
@@ -2670,26 +4353,90 @@ class WebViewJsEngine implements JsEngine {
       } else u = String(item);
       var k = __ajaxKey(u, opts);
       if (Object.prototype.hasOwnProperty.call(__ajaxCache, k)) {
-        out.push(__response(__ajaxCache[k], u));
+        out.push(__response(__ajaxCache[k], u, __ajaxMeta[k]));
       } else {
-        missing.push({ key: k, url: u, options: opts });
+        // Effective options (dynamic headers + per-host cookie)
+        // and a resolved url, same governance as __ajaxBody;
+        // the cache key stays on the original url+options.
+        missing.push({
+          key: k,
+          url: __resolveAjaxUrl(u),
+          options: __effectiveAjaxOptions(u, opts)
+        });
         out.push(null);
       }
     }
     if (missing.length && typeof __wanxAjaxAllSync === 'function') {
+      var entries = null;
       try {
-        var bodies = JSON.parse(__wanxAjaxAllSync(JSON.stringify(missing)));
+        entries = JSON.parse(__wanxAjaxAllSync(JSON.stringify(missing)));
+      } catch (e) {
+        // Cancel/timeout/busy verdicts surface; they never
+        // downgrade to a two-pass fetch past the deadline or
+        // alongside live work. Ordinary native failures fall
+        // through to the two-pass marker for all missing.
+        if (__isAjaxAbort(e)) throw e;
+        entries = null;
+      }
+      if (Array.isArray(entries)) {
+        // Native protocol: aligned array of
+        // {ok:true, body, code, message, headers, url,
+        // setCookies} or {ok:false, error, url}. Legacy plain
+        // body strings (and body objects without ok) still
+        // count as success. Failures are never cached as
+        // empty bodies.
+        var retry = [], seeds = [];
         for (var j = 0; j < missing.length; j++) {
-          __ajaxCache[missing[j].key] = bodies[j] || '';
+          var entry = entries[j];
+          var failed = entry == null ||
+            (typeof entry === 'object' && (entry.ok === false ||
+              (entry.ok === undefined && entry.error != null &&
+               entry.body === undefined)));
+          if (!failed) {
+            var body = __recordAjaxResponse(
+                missing[j].key, missing[j].url, entry);
+            __ajaxCache[missing[j].key] = body;
+            seeds.push({
+              key: missing[j].key,
+              url: missing[j].url,
+              options: missing[j].options,
+              cachedBody: body,
+              cachedMeta: __ajaxMeta[missing[j].key] || null
+            });
+          } else {
+            var errText = entry && entry.error != null
+                ? String(entry.error) : 'java.ajaxAll 请求失败';
+            if (__isAjaxCancelOrTimeout(errText)) {
+              throw new Error(errText);
+            }
+            var method = missing[j].options &&
+                missing[j].options.method
+                ? String(missing[j].options.method).toUpperCase()
+                : 'GET';
+            if (method !== 'GET' && method !== 'HEAD') {
+              // Already executed natively and failed: surface
+              // instead of repeating a non-idempotent request
+              // through the two-pass path.
+              throw new Error('java.ajaxAll 请求失败(' +
+                (entry && entry.url ? entry.url : missing[j].url) +
+                '): ' + errText);
+            }
+            // GET/HEAD failure (incl. RHINO_BUSY / over-limit
+            // entries, which never executed): two-pass through
+            // Dart. Successes ride along as seeds so Dart
+            // caches them without refetching.
+            retry.push(missing[j]);
+          }
         }
-        return java.ajaxAll(urls);
-      } catch (e) {}
+        if (!retry.length) return java.ajaxAll(urls);
+        throw { __wanxAjax: seeds.concat(retry) };
+      }
     }
     if (missing.length) throw { __wanxAjax: missing };
     return out;
   };
   // ---- Context variables: book / chapter / source fields / header ----
-  var __vars = ${jsonEncode(context.variables)};
+  var __vars = ${jsonEncode(_jsonSafe(context.variables))};
   var __sourceHeader = ${jsonEncode(context.source.header)};
   function __asObj(v){
     if (v && typeof v === 'object') return v;
@@ -2752,6 +4499,12 @@ class WebViewJsEngine implements JsEngine {
   source.lastUpdateTime = ${jsonEncode(context.source.lastUpdateTime)};
   source.removeLoginHeader = function(){ delete __ns('source')['__loginHeader']; };
   var __headerMap = (function(){
+    // Dart already merged static (loose-JSON aware) + dynamic
+    // header-JS + login headers into __initialHeaders; fall
+    // back to parsing the raw header only when that is empty.
+    if (__initialHeaders && Object.keys(__initialHeaders).length) {
+      return __mapLike(__initialHeaders);
+    }
     try {
       var s = String(__sourceHeader || '').trim();
       if (s.charAt(0) !== '{') return __mapLike({});
@@ -2762,6 +4515,16 @@ class WebViewJsEngine implements JsEngine {
       return __mapLike(out);
     } catch (e) { return __mapLike({}); }
   })();
+  // Snapshot for __dynamicJsHeaders: only entries the script
+  // changes from here on are merged into ajax options.
+  var __headerMapInitial = {};
+  try {
+    for (var __hk in __headerMap) {
+      if (typeof __headerMap[__hk] !== 'function') {
+        __headerMapInitial[__hk] = __headerMap[__hk];
+      }
+    }
+  } catch (e) {}
   source.headerMap = __headerMap;
   source.getHeaderMap = function(){ return __headerMap; };
   java.getHeaderMap = function(){ return __headerMap; };
@@ -2807,8 +4570,13 @@ class WebViewJsEngine implements JsEngine {
   cache.deleteFile = function(k){ delete __ns('cacheFile')[String(k)]; };
   cookie.getCookie = function(url, k){ return java.getCookie(url, k); };
   java.clearCookie = function(url){
-    __put('cookie', __host(url), '');
-    delete __cookies[__host(url)];
+    var h = __cookieHost(url);
+    __put('cookie', h, '');
+    delete __cookies[h];
+    if (__host(url) !== h) {
+      delete __cookies[__host(url)];
+      try { delete __ns('cookie')[__host(url)]; } catch (e) {}
+    }
   };
   java.removeCookie = java.clearCookie;
   cookie.clearCookie = function(url){ java.clearCookie(url); };
@@ -2874,21 +4642,14 @@ class WebViewJsEngine implements JsEngine {
     }
     return String(v);
   }
-  // Expose globals so `const {java, cache} = this` and bare references work.
-  // Each assignment is guarded: some WebView window properties may be
-  // read-only, and one failing must not kill the whole script (this code
-  // runs outside the try below, so a throw here returns null to Dart).
-  var __g = (typeof window !== 'undefined') ? window : this;
-  [['java', java], ['source', source], ['cookie', cookie], ['cache', cache],
-   ['book', book], ['chapter', chapter], ['org', org], ['Packages', Packages],
-   ['infoMap', infoMap], ['result', result], ['baseUrl', baseUrl],
-   ['src', src], ['key', key], ['page', page],
-   ['nextChapterUrl', nextChapterUrl]
-  ].forEach(function(pair){ try { __g[pair[0]] = pair[1]; } catch (e) {} });
+  var __g = (typeof window !== 'undefined') ? window : __globalRef;
   // One scope object for jsLib + script: bindings live on it, jsLib
   // functions are bound to it, and the script runs with it as `this`
   // (via `with` for bare names). Null prototype so `with` lookups do
   // not leak Object.prototype members as bare identifiers.
+  // The full Legado binding set lives here: java, source, result,
+  // cache, baseUrl, cookie, book, chapter, src, nextChapterUrl
+  // (plus key/page/infoMap/org/Packages).
   var __scope = Object.create(null);
   __scope.java = java; __scope.source = source; __scope.cookie = cookie;
   __scope.cache = cache; __scope.book = book; __scope.chapter = chapter;
@@ -2902,6 +4663,65 @@ class WebViewJsEngine implements JsEngine {
     set: function(v){ result = v; __setContentSet = false; },
     enumerable: true, configurable: true
   });
+  // Expose the same bindings as globals. This matters most for
+  // Rhino: jsLib is compiled/executed by the native side in the
+  // eval's child scope, so jsLib functions resolve free names
+  // (java, cache, result, ...) against that scope, not against
+  // __scope or the wrapper's locals. Installing the real bridge
+  // objects on every global we can reach — window, the IIFE's
+  // `this` (the Rhino child scope), and the optional native
+  // __wanxSetBinding/__wanxScope hooks — before
+  // __wanxEvalLib(__scope) runs (native injects live bindings
+  // delegating to __scope) is what makes those free references
+  // work. Each assignment is guarded: window may be
+  // sealed/read-only, and one failing target must not kill
+  // the whole script.
+  function __exposeBinding(name, value){
+    try { __g[name] = value; } catch (e) {}
+    try {
+      if (__globalRef && __globalRef !== __g) __globalRef[name] = value;
+    } catch (e) {}
+    try {
+      if (typeof __wanxSetBinding === 'function') {
+        __wanxSetBinding(name, value);
+      }
+    } catch (e) {}
+    try {
+      if (typeof __wanxScope !== 'undefined' && __wanxScope) {
+        __wanxScope[name] = value;
+      }
+    } catch (e) {}
+  }
+  [['java', java], ['source', source], ['cookie', cookie], ['cache', cache],
+   ['book', book], ['chapter', chapter], ['org', org], ['Packages', Packages],
+   ['infoMap', infoMap], ['baseUrl', baseUrl],
+   ['src', src], ['key', key], ['page', page],
+   ['nextChapterUrl', nextChapterUrl]
+  ].forEach(function(pair){ __exposeBinding(pair[0], pair[1]); });
+  // result is an accessor, not a snapshot: jsLib reading or
+  // assigning free `result` must see/write the wrapper local
+  // that the return-value fallback reads.
+  [__g, __globalRef].forEach(function(target){
+    if (!target) return;
+    try {
+      Object.defineProperty(target, 'result', {
+        get: function(){ return result; },
+        set: function(v){ result = v; __setContentSet = false; },
+        enumerable: true, configurable: true
+      });
+    } catch (e) {
+      try { target.result = result; } catch (e2) {}
+    }
+  });
+  try {
+    if (typeof __wanxDefineBinding === 'function') {
+      __wanxDefineBinding('result',
+        function(){ return result; },
+        function(v){ result = v; __setContentSet = false; });
+    } else if (typeof __wanxSetBinding === 'function') {
+      __wanxSetBinding('result', result);
+    }
+  } catch (e) {}
   try {
     with (__scope) {
       // Bind jsLib declarations onto __scope (functions bound so their
@@ -2915,7 +4735,7 @@ class WebViewJsEngine implements JsEngine {
             var v = eval(n);
             if (typeof v === 'function') {
               __scope[n] = v.bind(__scope);
-              if (toWindow) { try { __g[n] = __scope[n]; } catch (e) {} }
+              if (toWindow) __exposeBinding(n, __scope[n]);
             } else if (v !== undefined) {
               __scope[n] = v;
             }
@@ -2924,14 +4744,25 @@ class WebViewJsEngine implements JsEngine {
       };
       __bindLib(${jsonEncode(libFuncNames)}, true);
       __bindLib(${jsonEncode(libVarNames)}, false);
-      ${libExternal ? '__wanxEvalLib();' : libViaEval ? 'eval(${jsonEncode(effectiveLib)});' : effectiveLib}
+      ${libExternal ? '__wanxEvalLib(__scope);' : libViaEval ? 'eval(${jsonEncode(effectiveLib)});' : effectiveLib}
       __bindLib(${jsonEncode(libFuncNames)}, true);
       __bindLib(${jsonEncode(libVarNames)}, false);
       ${jsonEncode(libThisNames)}.forEach(function(n){
         try {
-          if (!(n in __scope) && __g[n] !== undefined) {
-            __scope[n] = typeof __g[n] === 'function'
-                ? __g[n].bind(__scope) : __g[n];
+          if (n in __scope) return;
+          var v = __g[n] !== undefined ? __g[n]
+              : (__globalRef ? __globalRef[n] : undefined);
+          if (v === undefined) {
+            // Rhino: jsLib top-level `this` is libScope, so
+            // this.xxx lands there, not on window/child. The
+            // wrapper scope chain inherits libScope, so a bare
+            // eval lookup finds it; nested-only or
+            // never-assigned names just throw and are skipped.
+            try { v = eval(n); } catch (e2) {}
+          }
+          if (v !== undefined) {
+            __scope[n] = typeof v === 'function' ? v.bind(__scope) : v;
+            __exposeBinding(n, __scope[n]);
           }
         } catch (e) {}
       });
@@ -2948,12 +4779,19 @@ class WebViewJsEngine implements JsEngine {
         //    parenthesised as an expression.
         // 2. Top-level `return`: retry function-wrapped.
         var __done = false;
-        var __trimmed = __script.trim().replace(/;+\s*\$/, '');
+        // Dart-template escapes below are deliberate: the JS
+        // regex whitespace class and the JS newline string
+        // escape are double-escaped in this Dart file, the JS
+        // end anchor is single-escaped. Getting any of them
+        // wrong either loses the regex escape or puts a raw
+        // newline inside a JS single-quoted string, breaking
+        // parsing of the whole wrapper.
+        var __trimmed = __script.trim().replace(/;+\\s*\$/, '');
         var __attempts = [
           '(' + __script + ')',
           '(' + __trimmed + ')',
           '(function(){ return (' + __trimmed + '); })()',
-          '(function(){' + __script + '\n})()'
+          '(function(){' + __script + '\\n})()'
         ];
         var __lastSyntax = e;
         for (var __ai = 0; __ai < __attempts.length && !__done; __ai++) {
@@ -2989,15 +4827,35 @@ class WebViewJsEngine implements JsEngine {
     if (e && e.__wanxBrowser) {
       return JSON.stringify({ok: false, browser: e.__wanxBrowser, store: __store});
     }
-    return JSON.stringify({ok: false, error: String(e && e.message ? e.message : e) + (e && e.stack ? '\\n' + String(e.stack).substring(0, 500) : ''), store: __store});
+    // errorName/syntax let the Dart side tell a modern-syntax
+    // error (WebView fallback) from an ordinary script error
+    // (surface as-is) without guessing from message text alone.
+    return JSON.stringify({ok: false, error: String(e && e.message ? e.message : e) + (e && e.stack ? '\\n' + String(e.stack).substring(0, 500) : ''), errorName: String(e && e.name ? e.name : ''), syntax: !!(typeof SyntaxError !== 'undefined' && e instanceof SyntaxError), store: __store});
   }
   } catch (e) {
     try { __cleanup(); } catch (ignored) {}
-    return JSON.stringify({ok: false, error: 'JS包装层错误: ' + String(e && e.message ? e.message : e) + (e && e.stack ? '\\n' + String(e.stack).substring(0, 500) : ''), store: (typeof __store !== 'undefined' && __store) ? __store : {}});
+    return JSON.stringify({ok: false, error: 'JS包装层错误: ' + String(e && e.message ? e.message : e) + (e && e.stack ? '\\n' + String(e.stack).substring(0, 500) : ''), errorName: String(e && e.name ? e.name : ''), syntax: !!(typeof SyntaxError !== 'undefined' && e instanceof SyntaxError), store: (typeof __store !== 'undefined' && __store) ? __store : {}});
   }
 })()
 ''';
   }
+}
+
+/// One reverse-call Set-Cookie update merged into the live jar
+/// during an eval, kept for re-application after the wrapper
+/// store is applied (see [_pendingRhinoCookies]).
+class _RhinoCookieUpdate {
+  final String host;
+  final List<String> setCookies;
+  const _RhinoCookieUpdate(this.host, this.setCookies);
+}
+
+/// One waiter for a global eval slot. [granted] is set by the
+/// releaser at transfer time so a waiter cancelled in the same
+/// instant knows it owns (and must hand back) the slot.
+class _EvalWaiter {
+  final Completer<void> completer = Completer<void>();
+  bool granted = false;
 }
 
 /// One book source's isolated JS realm: its own headless WebView,
@@ -3007,4 +4865,8 @@ class _JsRealm {
   HeadlessInAppWebView? webView;
   InAppWebViewController? controller;
   Future<void>? starting;
+
+  /// Set on dispose / failed startup so late WebView callbacks
+  /// cannot resurrect a realm that was already replaced.
+  bool disposed = false;
 }

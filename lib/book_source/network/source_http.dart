@@ -30,7 +30,10 @@ enum SourceHttpErrorKind {
   budgetExhausted,
   unauthorized,
   forbidden,
+  notFound,
   rateLimited,
+  challenge,
+  loginRequired,
   clientError,
   serverError,
   network,
@@ -136,9 +139,9 @@ class SourceHttp {
   SourceHttp({Dio? dio, this.minInterval = const Duration(milliseconds: 300)})
       : _dio = dio ??
             Dio(BaseOptions(
-              connectTimeout: const Duration(seconds: 15),
-              sendTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 20),
+              connectTimeout: const Duration(seconds: 8),
+              sendTimeout: const Duration(seconds: 8),
+              receiveTimeout: const Duration(seconds: 12),
               followRedirects: true,
               maxRedirects: 5,
               responseType: ResponseType.bytes,
@@ -154,6 +157,7 @@ class SourceHttp {
   static SourceHttpErrorKind? classifyStatus(int status) {
     if (status == 401) return SourceHttpErrorKind.unauthorized;
     if (status == 403) return SourceHttpErrorKind.forbidden;
+    if (status == 404) return SourceHttpErrorKind.notFound;
     if (status == 429) return SourceHttpErrorKind.rateLimited;
     if (status >= 500) return SourceHttpErrorKind.serverError;
     if (status >= 400) return SourceHttpErrorKind.clientError;
@@ -169,6 +173,8 @@ class SourceHttp {
         'HTTP 401 未授权$name，可能需要登录或登录已失效',
       SourceHttpErrorKind.forbidden =>
         'HTTP 403 访问被拒绝$name，可能是反爬拦截或需要登录/验证',
+      SourceHttpErrorKind.notFound =>
+        'HTTP 404 页面不存在$name，链接可能已失效或源站已下线该内容',
       SourceHttpErrorKind.rateLimited =>
         'HTTP 429 请求过于频繁$name，已被限流，请稍后再试',
       SourceHttpErrorKind.serverError =>
@@ -178,12 +184,183 @@ class SourceHttp {
     };
   }
 
-  /// 401/403/429 will not fix themselves by resending the identical
-  /// request, so they are never blindly retried. The WebView
-  /// anti-bot fallback still runs first where it did before
-  /// (see [_looksBlocked]); only the plain-HTTP retry is skipped.
+  /// Whether a JSON body plausibly carries usable data (a non-empty
+  /// list somewhere, or a success code), as opposed to an error
+  /// envelope. Protects odd APIs that answer 4xx with real payloads.
+  static bool jsonLooksUsable(String body) {
+    final t = body.trim();
+    if (!t.startsWith('{') && !t.startsWith('[')) return false;
+    try {
+      final decoded = jsonDecode(t);
+      if (decoded is List) return decoded.isNotEmpty;
+      if (decoded is Map) {
+        for (final k in ['code', 'status', 'ret', 'errno']) {
+          final v = decoded[k];
+          if (v == 0 || v == 200 || v == '0' || v == '200') return true;
+        }
+        return decoded.values.any((v) => v is List && v.isNotEmpty);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Visible-text length: script/style blocks and tags removed, so
+  /// a script-heavy interstitial padded to tens of KB still counts
+  /// as the stub it is, while a real chapter/list page counts its
+  /// actual text.
+  static int _visibleTextLength(String lowerBody) {
+    final noScript = lowerBody
+        .replaceAll(
+            RegExp(r'<script\b[^>]*>.*?</script>', dotAll: true), ' ')
+        .replaceAll(
+            RegExp(r'<style\b[^>]*>.*?</style>', dotAll: true), ' ');
+    return noScript
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll(RegExp(r'&[a-z#0-9]+;'), ' ')
+        .replaceAll(RegExp(r'\s+'), '')
+        .length;
+  }
+
+  /// Classify a response body/status into an explicit failure, or
+  /// null when the body may be handed to rule/JS parsing.
+  ///
+  /// This is wired into every [fetch] return path, so a 4xx/5xx
+  /// error page, a captcha/challenge interstitial (however large)
+  /// or a login page is never fed to scripts (java.ajax, bodyJs,
+  /// list rules) as if it were content. Two deliberate escapes so
+  /// working sources are not killed: usable JSON passes at any
+  /// status, and a long, content-rich body (real chapter text or a
+  /// real link list) passes despite an error status or a stray
+  /// captcha/login word inside the text. A challenge/login verdict
+  /// additionally requires interstitial signals (title, hard
+  /// phrases, password form) beyond a bare keyword.
+  static SourceHttpException? classifyResponse(
+      int status, String body, String sourceName) {
+    final t = body.trim();
+    if (jsonLooksUsable(t)) return null;
+    final name = sourceName.isEmpty ? '' : '($sourceName)';
+    final lower = t.toLowerCase();
+    bool has(List<String> marks) => marks.any(lower.contains);
+    final title = RegExp(r'<title[^>]*>(.*?)</title>', dotAll: true)
+            .firstMatch(lower)
+            ?.group(1)
+            ?.trim() ??
+        '';
+    const hardChallenge = [
+      'just a moment', 'verify you are human', 'cf-chl',
+      'challenge-platform', 'attention required', '请完成验证',
+      '滑动验证', '人机验证', '请输入验证码', '验证码校验',
+      'please complete the security check',
+    ];
+    const weakChallenge = [
+      'captcha', '验证码', '安全验证', 'cloudflare', 'recaptcha',
+      'hcaptcha', 'turnstile',
+    ];
+    final titleChallenge = hardChallenge.any(title.contains) ||
+        title.contains('验证码') ||
+        title.contains('安全验证') ||
+        title.contains('captcha');
+    final hasPassword = lower.contains('type="password"') ||
+        lower.contains("type='password'") ||
+        lower.contains('type=password');
+    final titleLogin = title.contains('登录') ||
+        title.contains('login') ||
+        title.contains('sign in');
+    const loginPhrases = [
+      '请先登录', '请登录', '未登录', '登录已失效', 'login required',
+      'please log in', 'please login',
+    ];
+    // Fast path: a success status with no interstitial signal at
+    // all never pays for the visible-text scan (large chapters).
+    if (status < 400 &&
+        !titleChallenge &&
+        !has(hardChallenge) &&
+        !(hasPassword && titleLogin) &&
+        !has(loginPhrases)) {
+      return null;
+    }
+    final linkCount = '<a '.allMatches(lower).length;
+    final visible = _visibleTextLength(lower);
+    final contentRich =
+        visible >= 2500 || (linkCount >= 10 && visible >= 800);
+    if (titleChallenge && !contentRich ||
+        has(hardChallenge) && (status >= 400 || !contentRich) ||
+        status >= 400 && has(weakChallenge) && !contentRich) {
+      return SourceHttpException(
+        SourceHttpErrorKind.challenge,
+        '触发验证码/人机验证$name'
+        '${status >= 400 ? '（HTTP $status）' : ''}，'
+        '请在书源中登录或完成验证后重试',
+        statusCode: status >= 400 ? status : null,
+      );
+    }
+
+    if (!contentRich &&
+        ((hasPassword && titleLogin) ||
+            (has(loginPhrases) && (status >= 400 || visible < 1500)))) {
+      return SourceHttpException(
+        SourceHttpErrorKind.loginRequired,
+        '需要登录或登录已失效$name'
+        '${status >= 400 ? '（HTTP $status）' : ''}，请先登录该书源后重试',
+        statusCode: status >= 400 ? status : null,
+      );
+    }
+
+    if (status < 400) return null;
+    // Error status with a genuinely long/content-rich body (odd
+    // gateways that label real pages 403): let parsing try it.
+    if (contentRich) return null;
+    final kind = status == 401
+        ? SourceHttpErrorKind.loginRequired
+        : classifyStatus(status) ?? SourceHttpErrorKind.clientError;
+    return SourceHttpException(
+      kind,
+      status == 401
+          ? '需要登录或登录已失效$name（HTTP 401），请先登录该书源后重试'
+          : statusMessage(status, sourceName),
+      statusCode: status,
+    );
+  }
+
+  /// 401/403/404/429 will not fix themselves by resending the
+  /// identical request, so they are never blindly retried (this
+  /// covers both the response-path cookie retry and the
+  /// exception path). The WebView anti-bot fallback still runs
+  /// first where it did before (see [_looksBlocked]); only the
+  /// plain-HTTP retry is skipped; the classified exception from
+  /// [classifyResponse] reaches the caller instead of the body.
   static bool isNonRetryableStatus(int status) =>
-      status == 401 || status == 403 || status == 429;
+      status == 401 || status == 403 || status == 404 || status == 429;
+
+  /// Recognisable cancellation, matching what dio itself throws
+  /// for a cancelled request (CancelToken.isCancel recognises it).
+  static DioException cancelException(String url) => DioException(
+        requestOptions: RequestOptions(path: url),
+        type: DioExceptionType.cancel,
+        error: '请求已取消',
+      );
+
+  /// Await [future], but exit promptly with a cancel
+  /// [DioException] if [cancelToken] fires first. The underlying
+  /// future is not aborted (a delayed timer / throttle chain
+  /// simply finishes in the background); callers that must keep
+  /// ordering for later work chain off the original future, not
+  /// off this raced one (see [_throttle]).
+  static Future<void> _awaitCancellable(
+      Future<void> future, CancelToken? cancelToken, String url) async {
+    if (cancelToken == null) {
+      await future;
+      return;
+    }
+    if (cancelToken.isCancelled) throw cancelException(url);
+    final completed = await Future.any<bool>([
+      future.then((_) => true),
+      cancelToken.whenCancel.then((_) => false),
+    ]);
+    if (!completed || cancelToken.isCancelled) {
+      throw cancelException(url);
+    }
+  }
 
   /// Certificate verification failure (untrusted/expired/hostname
   /// mismatch). Distinct from a handshake reset: retrying the same
@@ -237,43 +414,69 @@ class SourceHttp {
 
   /// Per-host start throttling, chained so concurrent downloads
   /// stagger request starts by [minInterval] while still overlapping.
-  Future<void> _throttle(String url, [BookSource? source]) {
+  /// Waiting (for the chain or the interval) is cancellable: a
+  /// cancelled waiter exits promptly and does not consume a slot
+  /// ([_lastByHost] is only stamped when the request may start),
+  /// while the chain tail still waits for [prev] so a cancelled
+  /// waiter cannot let later same-host requests burst ahead of
+  /// the request that was ahead of it.
+  Future<void> _throttle(String url,
+      [BookSource? source, CancelToken? cancelToken]) {
     final host = Uri.tryParse(url)?.host ?? '';
     final interval = _intervalFor(source);
     final prev = _throttleChains[host] ?? Future<void>.value();
-    final run = prev.then((_) async {
+    final run = () async {
+      await _awaitCancellable(prev, cancelToken, url);
       final last = _lastByHost[host];
       if (last != null) {
         final wait = interval - DateTime.now().difference(last);
-        if (wait > Duration.zero) await Future.delayed(wait);
+        if (wait > Duration.zero) {
+          await _awaitCancellable(
+              Future<void>.delayed(wait), cancelToken, url);
+        }
+      }
+      if (cancelToken?.isCancelled ?? false) {
+        throw cancelException(url);
       }
       _lastByHost[host] = DateTime.now();
-    });
-    _throttleChains[host] = run.catchError((_) {});
+    }();
+    // Tail settles only after prev AND this waiter, so cancelling
+    // this waiter (which settles [run] early) does not release
+    // later same-host requests before prev has had its slot.
+    _throttleChains[host] =
+        prev.then((_) => run.catchError((_) {}));
     return run;
   }
 
   /// Fetch [target] for [source].
   ///
-  /// [retries] keeps its legacy meaning/default (3). [maxRetries],
-  /// when given, overrides it. [totalBudget], when given, is a hard
-  /// wall-clock budget for the whole call: throttling, every attempt,
-  /// retry backoff and the WebView fallback all have to fit inside
-  /// it; when omitted the legacy unbounded behaviour is unchanged.
-  /// [scene] is an optional caller label (e.g. search/detail/content)
-  /// only used to make budget/status errors identifiable.
+  /// [retries] / [maxRetries] explicitly set the retry count
+  /// ([maxRetries] wins). When neither is given the legacy
+  /// default of 3 is kept for plain calls (search/detail/download
+  /// paths rely on it), except budgeted / explore calls
+  /// ([totalBudget] given, or [scene] containing 'explore'),
+  /// which default to 1 so retries cannot eat the whole budget.
+  /// [totalBudget], when given, is a hard wall-clock budget for
+  /// the whole call: throttling, every attempt, retry backoff
+  /// and the WebView fallback all have to fit inside it; when
+  /// omitted the legacy unbounded behaviour is unchanged.
+  /// [scene] is an optional caller label (e.g. search/detail/
+  /// content/explore) used in budget/status errors and for the
+  /// explore retry default above.
   Future<SourceResponse> fetch(
     BookSource source,
     AnalyzedUrl target, {
     CancelToken? cancelToken,
-    int retries = 3,
+    int? retries,
     int? maxRetries,
     Duration? totalBudget,
     String? scene,
   }) async {
-    final effectiveRetries = (maxRetries ?? retries) < 0
-        ? 0
-        : (maxRetries ?? retries);
+    final budgetedOrExplore =
+        totalBudget != null || (scene?.contains('explore') ?? false);
+    final requestedRetries =
+        maxRetries ?? retries ?? (budgetedOrExplore ? 1 : 3);
+    final effectiveRetries = requestedRetries < 0 ? 0 : requestedRetries;
     final startedAt = DateTime.now();
     final deadline =
         totalBudget == null ? null : startedAt.add(totalBudget);
@@ -295,7 +498,18 @@ class SourceHttp {
           cause: last,
         );
     if (!budgetLeft()) throw budgetError(null);
-    await _ensureCookiesLoaded();
+    // Cookie loading is inside the budget too: a stuck prefs read
+    // must not eat the caller's whole deadline before attempt one.
+    final cookieBudget = remaining();
+    if (cookieBudget == null) {
+      await _ensureCookiesLoaded();
+    } else {
+      try {
+        await _ensureCookiesLoaded().timeout(cookieBudget);
+      } on TimeoutException {
+        throw budgetError(null);
+      }
+    }
     final referer = source.bookSourceUrl.startsWith('http')
         ? source.bookSourceUrl
         : (Uri.tryParse(target.url) != null
@@ -350,20 +564,39 @@ class SourceHttp {
     // trigger conditions at the call sites are the legacy ones;
     // this only stops it from overrunning an explicit deadline.
     Future<String?> webViewWithinBudget() async {
+      if (cancelToken?.isCancelled ?? false) {
+        throw cancelException(target.url);
+      }
       if (!budgetLeft()) return null;
-      return _webViewBody(target.url, headers, source.bookSourceUrl,
+      final html = await _webViewBody(target.url, headers,
+          source.bookSourceUrl,
           maxWait: remaining());
+      // The WebView fetch itself takes no token; do not hand back
+      // a rescued body for a call the caller already cancelled.
+      if (cancelToken?.isCancelled ?? false) {
+        throw cancelException(target.url);
+      }
+      return html;
     }
 
     // Sleep for a retry only if the sleep itself fits the budget
-    // with time left to actually issue the next attempt.
+    // with time left to actually issue the next attempt. The
+    // sleep is cancellable: cancelling throws a cancel
+    // DioException instead of waiting out the backoff.
     Future<bool> backoffWithinBudget(Duration delay) async {
+      if (cancelToken?.isCancelled ?? false) {
+        throw cancelException(target.url);
+      }
       if (!budgetLeft(delay)) return false;
-      await Future.delayed(delay);
+      await _awaitCancellable(
+          Future<void>.delayed(delay), cancelToken, target.url);
       return budgetLeft();
     }
 
     for (var attempt = 0; attempt <= effectiveRetries; attempt++) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw cancelException(target.url);
+      }
       if (!budgetLeft()) {
         budgetHit = true;
         break;
@@ -371,9 +604,9 @@ class SourceHttp {
       try {
         final leftBeforeThrottle = remaining();
         if (leftBeforeThrottle == null) {
-          await _throttle(target.url, source);
+          await _throttle(target.url, source, cancelToken);
         } else {
-          await _throttle(target.url, source)
+          await _throttle(target.url, source, cancelToken)
               .timeout(leftBeforeThrottle);
         }
         if (!budgetLeft()) {
@@ -396,9 +629,8 @@ class SourceHttp {
           cancelToken: cancelToken,
           options: Options(
               method: target.method,
-              sendTimeout: capped(Duration(seconds: useFallback ? 20 : 15)),
-              receiveTimeout:
-                  capped(Duration(seconds: useFallback ? 30 : 20)),
+              sendTimeout: capped(const Duration(seconds: 8)),
+              receiveTimeout: capped(const Duration(seconds: 12)),
               headers: useFallback
                   ? {...headers, 'Connection': 'close'}
                   : headers),
@@ -416,14 +648,18 @@ class SourceHttp {
             !triedWebView) {
           triedWebView = true;
           final html = await webViewWithinBudget();
-          if (html != null && html.length > body.length) {
+          // A rescued body that is itself a challenge/login page
+          // is not a rescue; fall through to the classified error.
+          if (html != null &&
+              html.length > body.length &&
+              classifyResponse(200, html, source.bookSourceName) == null) {
             return SourceResponse(
                 200, resp.realUri.toString(), html,
                 Uint8List.fromList(utf8.encode(html)));
           }
           // Anti-bot stub (e.g. a 200 verify page) that just set
           // cookies: one retry echoing them can pass, as before.
-          // 401/403/429 are excluded: resending the identical
+          // 401/403/404/429 are excluded: resending the identical
           // request does not fix auth/refusal/rate-limit, so the
           // classified response is returned to the caller instead
           // (the WebView fallback above already had its chance).
@@ -436,12 +672,20 @@ class SourceHttp {
                 Duration(milliseconds: 800 * (attempt + 1)))) {
               continue;
             }
-            // No budget for the cookie retry: fall through and
-            // return this response rather than throwing.
+            // No budget for the cookie retry: fall through to the
+            // classified verdict below rather than returning a stub.
           }
         }
+        // Status/challenge/login classification on the return
+        // path: an error page is an explicit classified failure,
+        // never content for the rule/JS parsers. Usable JSON and
+        // long content-rich bodies pass (see classifyResponse).
+        final classified =
+            classifyResponse(status, body, source.bookSourceName);
+        if (classified != null) throw classified;
         return SourceResponse(status, resp.realUri.toString(), body, bytes);
       } catch (e) {
+        if (e is SourceHttpException) rethrow;
         if (e is DioException && CancelToken.isCancel(e)) rethrow;
         if (e is TimeoutException && deadline != null) {
           // Throttle wait or in-flight request ran past deadline.
@@ -469,7 +713,10 @@ class SourceHttp {
           if (!triedWebView) {
             triedWebView = true;
             final html = await webViewWithinBudget();
-            if (html != null && html.trim().isNotEmpty) {
+            if (html != null &&
+                html.trim().isNotEmpty &&
+                classifyResponse(200, html, source.bookSourceName) ==
+                    null) {
               return SourceResponse(200, target.url, html,
                   Uint8List.fromList(utf8.encode(html)));
             }
@@ -483,7 +730,7 @@ class SourceHttp {
         }
 
         if (errStatus != null && isNonRetryableStatus(errStatus)) {
-          // 401/403/429 via the exception path (validateStatus):
+          // 401/403/404/429 via the exception path (validateStatus):
           // same rule as the response path — WebView fallback if
           // this looks blocked / was requested, never a blind
           // identical retry, then surface the classified status.
@@ -499,21 +746,51 @@ class SourceHttp {
               !triedWebView) {
             triedWebView = true;
             final html = await webViewWithinBudget();
-            if (html != null && html.length > errBody.length) {
+            if (html != null &&
+                html.length > errBody.length &&
+                classifyResponse(200, html, source.bookSourceName) ==
+                    null) {
               return SourceResponse(200, target.url, html,
                   Uint8List.fromList(utf8.encode(html)));
             }
           }
-          if (errBytes.isNotEmpty) {
+          // Usable JSON / long content-rich bodies pass even on an
+          // error status; anything else is the classified failure,
+          // not content for scripts.
+          final classifiedErr =
+              classifyResponse(errStatus, errBody, source.bookSourceName);
+          if (classifiedErr == null && errBytes.isNotEmpty) {
             return SourceResponse(
                 errStatus, target.url, errBody, errBytes);
           }
+          if (classifiedErr != null) throw classifiedErr;
           throw SourceHttpException(
             classifyStatus(errStatus) ?? SourceHttpErrorKind.unknown,
             '${sceneTag()}${statusMessage(errStatus, source.bookSourceName)}',
             statusCode: errStatus,
             cause: e,
           );
+        }
+
+        if (errStatus != null && errStatus >= 500 && e is DioException) {
+          // validateStatus rejects 5xx into this exception path.
+          // A usable-JSON / long content-rich 5xx body is still
+          // real content (odd gateways); a classified error page
+          // keeps the retry-then-serverError behaviour below.
+          final errResp = e.response;
+          final errBytes = errResp?.data is List<int>
+              ? Uint8List.fromList(errResp!.data as List<int>)
+              : Uint8List(0);
+          if (errBytes.isNotEmpty) {
+            final errBody =
+                _decode(errBytes, target.charset, errResp!.headers);
+            if (classifyResponse(
+                    errStatus, errBody, source.bookSourceName) ==
+                null) {
+              return SourceResponse(
+                  errStatus, target.url, errBody, errBytes);
+            }
+          }
         }
 
         if (_isTlsHandshakeError(e) || _isSocketError(e)) {
@@ -537,7 +814,10 @@ class SourceHttp {
           // often succeeds where dio cannot handshake.
           triedWebView = true;
           final html = await webViewWithinBudget();
-          if (html != null && html.trim().isNotEmpty) {
+          if (html != null &&
+              html.trim().isNotEmpty &&
+              classifyResponse(200, html, source.bookSourceName) ==
+                  null) {
             return SourceResponse(200, target.url, html,
                 Uint8List.fromList(utf8.encode(html)));
           }
@@ -598,9 +878,9 @@ class SourceHttp {
 
   Dio _getFallbackDio() {
     return _fallbackDio ??= Dio(BaseOptions(
-      connectTimeout: const Duration(seconds: 20),
-      sendTimeout: const Duration(seconds: 20),
-      receiveTimeout: const Duration(seconds: 30),
+      connectTimeout: const Duration(seconds: 8),
+      sendTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 12),
       followRedirects: true,
       maxRedirects: 5,
       responseType: ResponseType.bytes,
@@ -610,7 +890,7 @@ class SourceHttp {
         createHttpClient: () {
           final client = HttpClient();
           client.userAgent = defaultUa;
-          client.connectionTimeout = const Duration(seconds: 20);
+          client.connectionTimeout = const Duration(seconds: 8);
           // No badCertificateCallback: certificate verification is
           // never bypassed, on this fallback path either. This
           // client only differs by fresh connections
@@ -736,24 +1016,20 @@ class SourceHttp {
     if (changed) _persistCookies();
   }
 
-  /// Anti-bot stub: tiny body, or a verify/captcha interstitial.
+  /// Anti-bot stub worth a WebView attempt / cookie retry before
+  /// the classified error is surfaced: any body [classifyResponse]
+  /// rejects (including a large, script-padded captcha page that
+  /// a length cap would miss), plus tiny redirect/verify stubs.
+  /// Usable JSON and long content-rich bodies are never blocked.
   static bool _looksBlocked(int status, String body) {
-    if (status == 403 || status == 429 || status == 503) return true;
+    if (classifyResponse(status, body, '') != null) return true;
     final t = body.trim();
-    if (t.length >= 2000) return false;
-    final lower = t.toLowerCase();
-    const marks = [
-      'captcha', 'cloudflare', 'just a moment', 'verify you are human',
-      '访问频繁', '请完成验证', '安全验证', '人机验证', '滑动验证',
-      '访问被拒绝', '请求过于频繁', '403 forbidden', 'access denied',
-    ];
-    if (marks.any(lower.contains)) return true;
     // Very short non-JSON HTML with no book-ish markup is usually a
     // redirect/verify stub (observed 150/209-byte responses).
     return t.length < 300 &&
         !t.startsWith('{') &&
         !t.startsWith('[') &&
-        !lower.contains('<a ');
+        !t.toLowerCase().contains('<a ');
   }
 
   Future<String?> _webViewBody(
