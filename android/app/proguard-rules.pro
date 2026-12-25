@@ -1,2 +1,5 @@
 -dontwarn java.beans.**
 -keep class org.mozilla.javascript.** { *; }
+-dontwarn jdk.dynalink.**
+-dontwarn org.mozilla.javascript.tools.**
+-dontwarn org.mozilla.javascript.optimizer.**
