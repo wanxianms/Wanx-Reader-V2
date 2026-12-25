@@ -19,19 +19,116 @@ Future<void> Function(Map<String, dynamic> action)? bookSourceActionHandler;
 final _bookSourceHttp = SourceHttp()
   ..webViewFetch = _headlessWebViewFetch;
 
+/// Headers that must not be replayed into a WebView navigation:
+/// hop-by-hop headers (meaningless/illegal on a new connection) and
+/// browser-managed ones the WebView generates itself. Everything
+/// else the source configured (Authorization, custom X-* headers,
+/// Referer, Cookie, Accept, ...) is inherited as-is.
+const _webViewDroppedHeaders = {
+  'host',
+  'connection',
+  'proxy-connection',
+  'content-length',
+  'transfer-encoding',
+  'keep-alive',
+  'te',
+  'trailer',
+  'trailers',
+  'upgrade',
+  'proxy-authorization',
+  // Browser negotiates content encoding itself; forcing the plain
+  // HTTP client's value can break decoding in the WebView.
+  'accept-encoding',
+};
+
+Map<String, String> _webViewHeaders(Map<String, String> headers) {
+  final out = <String, String>{};
+  String? userAgent;
+  for (final entry in headers.entries) {
+    final name = entry.key.trim();
+    final lower = name.toLowerCase();
+    if (name.isEmpty || entry.value.isEmpty) continue;
+    if (_webViewDroppedHeaders.contains(lower)) continue;
+    // Sec-Fetch-* describe the original fetch context; the WebView
+    // sends its own correct values for this navigation.
+    if (lower.startsWith('sec-fetch-')) continue;
+    if (lower == 'user-agent') {
+      userAgent = entry.value;
+      continue;
+    }
+    // Case-insensitive dedupe: a source header overriding a default
+    // under different casing must not send both to the WebView.
+    out.removeWhere((k, _) => k.toLowerCase() == lower);
+    out[name] = entry.value;
+  }
+  // A source-customised UA wins over the default, matching what the
+  // plain HTTP request sent.
+  out['User-Agent'] = userAgent ?? SourceHttp.defaultUa;
+  return out;
+}
+
+/// Wait briefly for the DOM to settle instead of a fixed delay:
+/// poll readyState + DOM size until the size is unchanged across
+/// two polls (JS-rendered lists have stopped growing), capped so a
+/// page that keeps mutating (ads/timers) cannot stall the fetch.
+/// Static pages finish in ~300ms rather than a flat 800ms.
+Future<void> _waitDomStable(InAppWebViewController controller) async {
+  const poll = Duration(milliseconds: 100);
+  const maxWait = Duration(milliseconds: 1200);
+  final started = DateTime.now();
+  int? lastSize;
+  var stablePolls = 0;
+  while (DateTime.now().difference(started) < maxWait) {
+    await Future.delayed(poll);
+    int? size;
+    var ready = false;
+    try {
+      final value = await controller.evaluateJavascript(
+          source: "(function(){var d=document;"
+              "return d.readyState+'|'+"
+              "(d.documentElement?d.documentElement.outerHTML.length:0);})()");
+      final text = value?.toString().replaceAll('"', '') ?? '';
+      final parts = text.split('|');
+      if (parts.length == 2) {
+        ready = parts[0].trim() != 'loading';
+        size = int.tryParse(parts[1].trim());
+      }
+    } catch (_) {
+      return; // Page went away / JS unavailable: take what we have.
+    }
+    if (!ready || size == null || size == 0) {
+      stablePolls = 0;
+      lastSize = size;
+      continue;
+    }
+    if (size == lastSize) {
+      stablePolls++;
+      if (stablePolls >= 2) return;
+    } else {
+      stablePolls = 0;
+      lastSize = size;
+    }
+  }
+}
+
 /// Headless WebView fetch for webView-flagged URLs and anti-bot stub
 /// fallback: loads the page like a browser (JS, cookies), waits for
 /// load, syncs cookies back into the shared jar, returns outerHTML.
+/// Inherits the source's custom request headers (minus hop-by-hop /
+/// browser-managed ones, see [_webViewHeaders]).
 Future<String?> _headlessWebViewFetch(
     String url, Map<String, String> headers, String sourceUrl) async {
   final done = Completer<String?>();
   HeadlessInAppWebView? webView;
+  var finishing = false;
+  final webViewHeaders = _webViewHeaders(headers);
   Future<void> finish(InAppWebViewController controller) async {
-    if (done.isCompleted) return;
+    // onLoadStop and onReceivedError can both fire; run once.
+    if (finishing || done.isCompleted) return;
+    finishing = true;
     String? html;
     try {
-      // Give JS-rendered lists a moment after load stop.
-      await Future.delayed(const Duration(milliseconds: 800));
+      await _waitDomStable(controller);
       final value = await controller.evaluateJavascript(
           source: 'document.documentElement.outerHTML');
       var text = value?.toString() ?? '';
@@ -64,15 +161,11 @@ Future<String?> _headlessWebViewFetch(
   webView = HeadlessInAppWebView(
     initialUrlRequest: URLRequest(
       url: WebUri(url),
-      headers: {
-        'User-Agent': SourceHttp.defaultUa,
-        if (headers['Referer'] != null) 'Referer': headers['Referer']!,
-        if (headers['Cookie'] != null) 'Cookie': headers['Cookie']!,
-      },
+      headers: webViewHeaders,
     ),
     initialSettings: InAppWebViewSettings(
       javaScriptEnabled: true,
-      userAgent: SourceHttp.defaultUa,
+      userAgent: webViewHeaders['User-Agent'],
     ),
     onLoadStop: (controller, _) => finish(controller),
     onReceivedError: (controller, request, error) {

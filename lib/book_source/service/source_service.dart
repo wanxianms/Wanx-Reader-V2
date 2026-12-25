@@ -39,18 +39,50 @@ class SourceService {
   /// rules like `title@put:{bid:id}` and read via `@get:{bid}`).
   final Map<String, Map<String, String>> _putVars = {};
 
+  /// Variable names owned by the runtime / JS bridge. Explore filter
+  /// values (infoMap entries) must never shadow these when they are
+  /// also exposed as individual variables.
+  static const _systemVarNames = {
+    'key', 'page', 'infoMap', 'result', 'baseUrl', 'src', 'source',
+    'java', 'book', 'chapter', 'cookie', 'cache', 'org', 'Packages',
+    'nextChapterUrl', 'loginCheck', 'bookUrl', 'tocUrl', 'chapterUrl',
+  };
+
   JsContext _ctx(BookSource source,
-          {String? result,
-          String? baseUrl,
-          String key = '',
-          int page = 1,
-          Map<String, dynamic> extra = const {}}) =>
-      JsContext(
-        source: source,
-        result: result,
-        baseUrl: baseUrl,
-        variables: {'key': key, 'page': page, ...extra},
-      );
+      {String? result,
+      String? baseUrl,
+      String key = '',
+      int page = 1,
+      Map<String, dynamic> extra = const {}}) {
+    // System variables win: an extra/filter entry named key/page
+    // must not overwrite the real search key / page number.
+    final variables = <String, dynamic>{
+      for (final e in extra.entries)
+        if (e.key != 'key' && e.key != 'page') e.key: e.value,
+      'key': key,
+      'page': page,
+    };
+    return JsContext(
+      source: source,
+      result: result,
+      baseUrl: baseUrl,
+      variables: variables,
+    );
+  }
+
+  /// Build the JS-context extras for an explore [infoMap]: the map
+  /// itself under `infoMap` (what the JS bridge reads), plus each
+  /// filter entry as an individual variable — except names that
+  /// would shadow a system variable. A snapshot copy is taken so
+  /// later UI edits cannot mutate an in-flight request's filters.
+  Map<String, dynamic> _infoMapExtra(Map<String, dynamic> infoMap) {
+    if (infoMap.isEmpty) return const {};
+    return {
+      for (final e in infoMap.entries)
+        if (!_systemVarNames.contains(e.key)) e.key: e.value,
+      'infoMap': Map<String, dynamic>.from(infoMap),
+    };
+  }
 
   /// Substitute @get:{name} with values stored by earlier @put rules.
   String _applyGet(BookSource source, String rule) {
@@ -292,8 +324,9 @@ class SourceService {
 
   /// Fill remaining {{expr}} templates that AnalyzeUrl cannot handle
   /// (JS expressions like {{fqFilter(source.getLoginInfo())}}).
-  Future<String> _fillJsTemplates(
-      BookSource source, String text, String key, int page) async {
+  Future<String> _fillJsTemplates(BookSource source, String text,
+      String key, int page,
+      {Map<String, dynamic> extra = const {}}) async {
     // Balance-scan {{...}} so nested braces in JS expressions
     // (objects, template literals) do not end the template early.
     final spans = <(int, int, String)>[]; // start, end, expr
@@ -330,8 +363,8 @@ class SourceService {
           expr.startsWith('@')) {
         continue;
       }
-      final value =
-          await jsEngine.eval(expr, _ctx(source, key: key, page: page));
+      final value = await jsEngine.eval(
+          expr, _ctx(source, key: key, page: page, extra: extra));
       out = out.replaceRange(start, end, value);
     }
     return out;
@@ -339,7 +372,18 @@ class SourceService {
 
   /// Evaluate a script `header` (<js>...</js> / @js:...) into request
   /// headers. Plain JSON headers are handled by BookSource.headerMap.
-  Future<void> _evalHeaderJs(BookSource source) async {
+  ///
+  /// By default a failure is swallowed (keep previously evaluated
+  /// headers; the request itself may still work without them).
+  /// With [throwOnError] — used before the explore-category script,
+  /// whose java.ajax calls depend on these headers — a source that
+  /// *has* a header script gets an explicit error instead of a
+  /// silent, hard-to-diagnose empty category list. Sources without
+  /// a header script are unaffected either way.
+  Future<void> _evalHeaderJs(BookSource source,
+      {bool throwOnError = false,
+      String stage = 'explore',
+      Map<String, dynamic> extra = const {}}) async {
     final header = source.header.trim();
     String? script;
     if (header.startsWith('<js>')) {
@@ -350,16 +394,151 @@ class SourceService {
     }
     if (script == null || script.trim().isEmpty) return;
     try {
-      final out = await jsEngine.eval(script, _ctx(source));
-      final decoded = jsonDecode(out);
+      final out = await jsEngine.eval(script, _ctx(source, extra: extra));
+      final trimmed = out.trim();
+      // Side-effect-only header scripts may return nothing; that is
+      // not a failure, there are simply no dynamic headers to set.
+      if (trimmed.isEmpty || trimmed == 'undefined' || trimmed == 'null') {
+        return;
+      }
+      final decoded = jsonDecode(trimmed);
       if (decoded is Map) {
         http.dynamicHeaders[source.bookSourceUrl] =
             decoded.map((k, v) => MapEntry('$k', '$v'));
+      } else if (throwOnError) {
+        throw SourceException(source.bookSourceName, stage,
+            'Header JS 返回的不是 JSON 对象，无法生成请求头');
       }
-    } catch (_) {
+    } on SourceException {
+      rethrow;
+    } catch (e) {
+      if (throwOnError) {
+        throw SourceException(
+            source.bookSourceName, stage, 'Header JS 执行失败: $e');
+      }
       // Keep previously evaluated headers; a header script failure
       // should not block the request itself.
     }
+  }
+
+  /// Whether a JSON body plausibly carries usable data (a non-empty
+  /// list somewhere, or a success code), as opposed to an error
+  /// envelope. Protects odd APIs that answer 4xx with real payloads.
+  bool _jsonLooksUsable(String body) {
+    final t = body.trim();
+    if (!t.startsWith('{') && !t.startsWith('[')) return false;
+    try {
+      final decoded = jsonDecode(t);
+      if (decoded is List) return decoded.isNotEmpty;
+      if (decoded is Map) {
+        for (final k in ['code', 'status', 'ret', 'errno']) {
+          final v = decoded[k];
+          if (v == 0 || v == 200 || v == '0' || v == '200') return true;
+        }
+        return decoded.values.any((v) => v is List && v.isNotEmpty);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Classify a response that is clearly a login / anti-bot / error
+  /// page into a user-facing Chinese reason, or null when the body
+  /// should be handed to the rule parser as before.
+  ///
+  /// Deliberately conservative so working sources are not killed:
+  /// the HTTP layer has already tried its WebView fallback for
+  /// 403/429/captcha stubs by the time we see the response, and
+  /// this runs after loginCheckJs/bodyJs, so a body that was
+  /// rescued into real content passes. Long bodies and usable JSON
+  /// pass unless they carry an unmistakable interstitial phrase;
+  /// a bare error status with a short/stub body is reported
+  /// explicitly instead of surfacing as a mysterious empty list.
+  String? _blockedReason(int status, String body) {
+    final t = body.trim();
+    final lower = t.toLowerCase();
+    final short = t.length < 2000;
+    bool has(List<String> marks) => marks.any(lower.contains);
+
+    const interstitial = [
+      'just a moment', 'verify you are human', 'cf-chl',
+      'challenge-platform', '请完成验证', '滑动验证', '人机验证',
+      '请输入验证码', '验证码校验',
+    ];
+    const weakCaptcha = [
+      'captcha', '验证码', '安全验证', 'cloudflare', 'recaptcha',
+      'hcaptcha', 'turnstile',
+    ];
+    if (_jsonLooksUsable(t)) return null;
+    if (has(interstitial) && (status >= 400 || t.length < 8000)) {
+      return '触发验证码/人机验证${status >= 400 ? '（HTTP $status）' : ''}，'
+          '请在书源中登录或完成验证后重试';
+    }
+    if (status >= 400 && short && has(weakCaptcha)) {
+      return '触发验证码/安全验证（HTTP $status），请在书源中登录或完成验证后重试';
+    }
+    switch (status) {
+      case 401:
+        if (short ||
+            has(['unauthorized', '请登录', '未登录', '登录已失效',
+                'login required', '请先登录'])) {
+          return '需要登录或登录已失效（HTTP 401），请先登录该书源后重试';
+        }
+      case 403:
+        if (short ||
+            has(['access denied', '403 forbidden', '访问被拒绝', '拒绝访问'])) {
+          return '访问被拒绝（HTTP 403），可能触发反爬或需要验证，'
+              '请稍后重试或在书源中登录验证';
+        }
+      case 429:
+        if (short ||
+            has(['访问频繁', '请求过于频繁', 'too many requests',
+                'rate limit', 'rate-limit'])) {
+          return '请求过于频繁（HTTP 429），请稍后再试';
+        }
+      default:
+        if (status >= 500 &&
+            (short ||
+                has(['internal server error', 'bad gateway',
+                    'service unavailable', '服务器错误', '网关错误',
+                    '服务不可用']))) {
+          return '书源站点服务器错误（HTTP $status），请稍后重试';
+        }
+        // Other 4xx: only a tiny non-JSON stub with no links is
+        // certainly not parseable content.
+        if (status >= 400 &&
+            t.length < 300 &&
+            !t.startsWith('{') &&
+            !t.startsWith('[') &&
+            !lower.contains('<a ')) {
+          return '请求失败（HTTP $status），该地址可能已失效';
+        }
+    }
+    return null;
+  }
+
+  /// Same classification for statuses that arrive as exceptions
+  /// (the HTTP layer rejects >= 500, so 5xx never reaches
+  /// [_blockedReason] as a response). Only explicit status-code
+  /// phrasings in the error are trusted.
+  String? _httpErrorReason(Object e) {
+    final msg = '$e';
+    // Already classified by the HTTP layer (its message carries
+    // scene/source context worth keeping verbatim).
+    const classified = ['未授权', '访问被拒绝', '请求过于频繁', '服务器错误'];
+    if (classified.any(msg.contains)) return null;
+    final m = RegExp(r'status code of (\d{3})').firstMatch(msg) ??
+        RegExp(r'statusCode[:= ]+(\d{3})').firstMatch(msg) ??
+        RegExp(r'HTTP[/ ](\d{3})\b').firstMatch(msg);
+    if (m == null) return null;
+    final status = int.parse(m.group(1)!);
+    return switch (status) {
+      401 => '需要登录或登录已失效（HTTP 401），请先登录该书源后重试',
+      403 => '访问被拒绝（HTTP 403），可能触发反爬或需要验证，'
+          '请稍后重试或在书源中登录验证',
+      429 => '请求过于频繁（HTTP 429），请稍后再试',
+      >= 500 => '书源站点服务器错误（HTTP $status），请稍后重试',
+      _ => null,
+    };
   }
 
   Future<AnalyzeRule> _fetchRule(
@@ -369,7 +548,7 @@ class SourceService {
       CancelToken? cancelToken,
       Map<String, dynamic> extra = const {}}) async {
     try {
-      await _evalHeaderJs(source);
+      await _evalHeaderJs(source, extra: extra);
       var text = _applyGet(source, urlRule.trim());
       if (text.contains('<js>')) {
         final tagIdx = text.indexOf('<js>');
@@ -377,16 +556,18 @@ class SourceService {
         final script = tagEnd < 0
             ? text.substring(tagIdx + 4)
             : text.substring(tagIdx + 4, tagEnd);
-        text = await jsEngine.eval(
-            script, _ctx(source, result: '', key: key, page: page));
+        text = await jsEngine.eval(script,
+            _ctx(source, result: '', key: key, page: page, extra: extra));
       }
-      text = await _fillJsTemplates(source, text, key, page);
+      text = await _fillJsTemplates(source, text, key, page, extra: extra);
       var analyzed = AnalyzeUrl.parse(text,
           key: key, page: page, baseUrl: source.bookSourceUrl);
       if (analyzed.needsJs) {
-        final out = await jsEngine.eval(analyzed.jsScript!,
-            _ctx(source, result: analyzed.url, key: key, page: page));
-        text = await _fillJsTemplates(source, out, key, page);
+        final out = await jsEngine.eval(
+            analyzed.jsScript!,
+            _ctx(source,
+                result: analyzed.url, key: key, page: page, extra: extra));
+        text = await _fillJsTemplates(source, out, key, page, extra: extra);
         analyzed = AnalyzeUrl.parse(text,
             key: key, page: page, baseUrl: source.bookSourceUrl);
       }
@@ -395,8 +576,10 @@ class SourceService {
       final jsOption = analyzed.jsOption;
       if (jsOption != null && jsOption.trim().isNotEmpty) {
         try {
-          final out = await jsEngine.eval(jsOption,
-              _ctx(source, result: analyzed.url, key: key, page: page));
+          final out = await jsEngine.eval(
+              jsOption,
+              _ctx(source,
+                  result: analyzed.url, key: key, page: page, extra: extra));
           if (out.trim().isNotEmpty && out.trim() != analyzed.url) {
             analyzed = AnalyzeUrl.parse(out.trim(),
                 key: key, page: page, baseUrl: source.bookSourceUrl);
@@ -433,13 +616,35 @@ class SourceService {
       final bodyJs = analyzed.bodyJs;
       if (bodyJs != null && bodyJs.isNotEmpty) {
         body = await jsEngine.eval(
-            bodyJs, _ctx(source, result: body, baseUrl: resp.finalUrl));
+            bodyJs,
+            _ctx(source,
+                result: body,
+                baseUrl: resp.finalUrl,
+                key: key,
+                page: page,
+                extra: extra));
+      }
+      // Classify only now, after the HTTP layer's WebView fallback
+      // and loginCheckJs/bodyJs have had their chance to rescue the
+      // response: a rescued body no longer looks blocked and passes.
+      final blocked = _blockedReason(resp.status, body);
+      if (blocked != null) {
+        throw SourceException(source.bookSourceName, stage, blocked);
       }
       return AnalyzeRule(body, baseUrl: resp.finalUrl);
     } on JsNotSupported {
       rethrow;
+    } on SourceException {
+      rethrow;
     } catch (e) {
-      throw SourceException(source.bookSourceName, stage, '$e');
+      // Cancellation stays recognizable to callers (the explore
+      // page discards superseded requests by generation anyway).
+      if (e is DioException && CancelToken.isCancel(e)) rethrow;
+      // 5xx (and any status the HTTP layer throws on) arrives here
+      // as an exception rather than a response; classify it too.
+      final reason = _httpErrorReason(e);
+      throw SourceException(
+          source.bookSourceName, stage, reason ?? '$e');
     }
   }
 
@@ -545,8 +750,10 @@ class SourceService {
 
   /// Explore categories. Supports "name::url" lines and @js returning a
   /// JSON array of {title, url} (Legado explore style, e.g. 番茄源).
-  Future<List<ExploreCategory>> exploreCategories(
-      BookSource source) async {
+  /// [infoMap] carries current filter values into the category
+  /// script (and its Header JS) without shadowing system variables.
+  Future<List<ExploreCategory>> exploreCategories(BookSource source,
+      {Map<String, dynamic> infoMap = const {}}) async {
     var text = source.exploreUrl.trim();
     // Some sources ship exploreUrl as a bare JS expression (no
     // @js:/<js> marker) returning the category array; recognise the
@@ -563,13 +770,20 @@ class SourceService {
         (ruleNeedsJs(text) && !text.contains('::')) ||
         looksLikeScript;
     if (isScript) {
+      // The category script typically calls java.ajax, which needs
+      // the dynamic headers first. A failing Header JS must surface
+      // explicitly here (not as a silent empty category list);
+      // sources without a header script skip straight through.
+      await _evalHeaderJs(source,
+          throwOnError: true, stage: 'explore', extra: _infoMapExtra(infoMap));
       final tagEnd = text.indexOf('</js>');
       final script = text.startsWith('<js>')
           ? text.substring(4, tagEnd < 0 ? null : tagEnd)
           : text.contains('@js:')
               ? text.substring(text.indexOf('@js:') + 4)
               : text;
-      text = await jsEngine.eval(script.trim(), _ctx(source));
+      text = await jsEngine.eval(
+          script.trim(), _ctx(source, extra: _infoMapExtra(infoMap)));
       if (text.trim().isEmpty) {
         throw SourceException(
             source.bookSourceName, 'explore', '发现分类脚本返回为空');
@@ -640,9 +854,13 @@ class SourceService {
   }
 
   Future<List<SearchBook>> explore(BookSource source, String categoryUrl,
-      {int page = 1, CancelToken? cancelToken}) async {
+      {int page = 1,
+      CancelToken? cancelToken,
+      Map<String, dynamic> infoMap = const {}}) async {
     final rule = await _fetchRule(source, categoryUrl, 'explore',
-        page: page, cancelToken: cancelToken);
+        page: page,
+        cancelToken: cancelToken,
+        extra: _infoMapExtra(infoMap));
     // Many sources leave ruleExplore empty and reuse ruleSearch (起点).
     final exploreRule = source.ruleExplore.bookList.trim().isEmpty
         ? source.ruleSearch

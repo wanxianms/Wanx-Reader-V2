@@ -1,5 +1,6 @@
 // [book-source] HTTP layer: dio + per-source headers/cookies, GBK decode,
 // per-host rate limiting, retry with backoff.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -15,6 +16,37 @@ class SourceResponse {
   final String finalUrl, bodyText;
   final Uint8List bytes;
   const SourceResponse(this.status, this.finalUrl, this.bodyText, this.bytes);
+}
+
+/// Classified failure kinds so callers/UI can tell a TLS certificate
+/// problem apart from a handshake reset, a login wall (401), an
+/// anti-bot refusal (403), rate limiting (429) or a server error
+/// (5xx) instead of showing one generic "request failed".
+enum SourceHttpErrorKind {
+  tlsCertificate,
+  tlsHandshake,
+  socket,
+  timeout,
+  budgetExhausted,
+  unauthorized,
+  forbidden,
+  rateLimited,
+  clientError,
+  serverError,
+  network,
+  unknown,
+}
+
+class SourceHttpException implements Exception {
+  final SourceHttpErrorKind kind;
+  final String message;
+  final int? statusCode;
+  final Object? cause;
+  const SourceHttpException(this.kind, this.message,
+      {this.statusCode, this.cause});
+
+  @override
+  String toString() => message;
 }
 
 class SourceHttp {
@@ -117,6 +149,76 @@ class SourceHttp {
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
+  /// Status-code classification: null for 1xx/2xx/3xx (not an error
+  /// here; redirects are followed by dio).
+  static SourceHttpErrorKind? classifyStatus(int status) {
+    if (status == 401) return SourceHttpErrorKind.unauthorized;
+    if (status == 403) return SourceHttpErrorKind.forbidden;
+    if (status == 429) return SourceHttpErrorKind.rateLimited;
+    if (status >= 500) return SourceHttpErrorKind.serverError;
+    if (status >= 400) return SourceHttpErrorKind.clientError;
+    return null;
+  }
+
+  /// Human-readable, status-specific message (401/403/429/5xx get
+  /// distinct wording instead of a generic failure).
+  static String statusMessage(int status, String sourceName) {
+    final name = sourceName.isEmpty ? '' : '($sourceName)';
+    return switch (classifyStatus(status)) {
+      SourceHttpErrorKind.unauthorized =>
+        'HTTP 401 未授权$name，可能需要登录或登录已失效',
+      SourceHttpErrorKind.forbidden =>
+        'HTTP 403 访问被拒绝$name，可能是反爬拦截或需要登录/验证',
+      SourceHttpErrorKind.rateLimited =>
+        'HTTP 429 请求过于频繁$name，已被限流，请稍后再试',
+      SourceHttpErrorKind.serverError =>
+        'HTTP $status 服务器错误$name，源站暂时不可用，请稍后再试',
+      SourceHttpErrorKind.clientError => 'HTTP $status 请求错误$name',
+      _ => 'HTTP $status$name',
+    };
+  }
+
+  /// 401/403/429 will not fix themselves by resending the identical
+  /// request, so they are never blindly retried. The WebView
+  /// anti-bot fallback still runs first where it did before
+  /// (see [_looksBlocked]); only the plain-HTTP retry is skipped.
+  static bool isNonRetryableStatus(int status) =>
+      status == 401 || status == 403 || status == 429;
+
+  /// Certificate verification failure (untrusted/expired/hostname
+  /// mismatch). Distinct from a handshake reset: retrying the same
+  /// stack cannot fix it and verification is never bypassed.
+  static bool _isCertificateError(Object e) {
+    final msg = '$e'.toLowerCase();
+    return msg.contains('certificate_verify_failed') ||
+        msg.contains('certificate verify failed') ||
+        msg.contains('bad certificate') ||
+        msg.contains('certificateexception') ||
+        msg.contains('unable to get local issuer certificate') ||
+        msg.contains('self signed certificate') ||
+        msg.contains('self-signed certificate') ||
+        msg.contains('certificate has expired') ||
+        msg.contains('hostname mismatch');
+  }
+
+  /// TLS handshake failure/reset (not a certificate verdict).
+  static bool _isTlsHandshakeError(Object e) {
+    if (_isCertificateError(e)) return false;
+    final msg = '$e';
+    return msg.contains('HandshakeException') ||
+        msg.contains('TlsException') ||
+        msg.contains('Connection terminated during handshake');
+  }
+
+  static bool _isSocketError(Object e) {
+    final msg = '$e';
+    return msg.contains('SocketException') ||
+        msg.contains('Connection terminated') ||
+        msg.contains('Connection reset') ||
+        msg.contains('Connection refused') ||
+        msg.contains('Failed host lookup');
+  }
+
   /// Legado concurrentRate: "100" = one request per 100ms,
   /// "30/5000" = 30 requests per 5000ms. Returns the minimum
   /// start interval, never below the built-in [minInterval].
@@ -151,12 +253,48 @@ class SourceHttp {
     return run;
   }
 
+  /// Fetch [target] for [source].
+  ///
+  /// [retries] keeps its legacy meaning/default (3). [maxRetries],
+  /// when given, overrides it. [totalBudget], when given, is a hard
+  /// wall-clock budget for the whole call: throttling, every attempt,
+  /// retry backoff and the WebView fallback all have to fit inside
+  /// it; when omitted the legacy unbounded behaviour is unchanged.
+  /// [scene] is an optional caller label (e.g. search/detail/content)
+  /// only used to make budget/status errors identifiable.
   Future<SourceResponse> fetch(
     BookSource source,
     AnalyzedUrl target, {
     CancelToken? cancelToken,
     int retries = 3,
+    int? maxRetries,
+    Duration? totalBudget,
+    String? scene,
   }) async {
+    final effectiveRetries = (maxRetries ?? retries) < 0
+        ? 0
+        : (maxRetries ?? retries);
+    final startedAt = DateTime.now();
+    final deadline =
+        totalBudget == null ? null : startedAt.add(totalBudget);
+    Duration? remaining() =>
+        deadline?.difference(DateTime.now());
+    bool budgetLeft([Duration need = Duration.zero]) {
+      final left = remaining();
+      return left == null || left > need;
+    }
+
+    String sceneTag() =>
+        (scene == null || scene.isEmpty) ? '' : '[$scene] ';
+    SourceHttpException budgetError(Object? last) =>
+        SourceHttpException(
+          SourceHttpErrorKind.budgetExhausted,
+          '${sceneTag()}请求超时预算已耗尽(${source.bookSourceName})，'
+          '总预算 ${totalBudget?.inMilliseconds}ms'
+          '${last == null ? '' : '，上次错误: $last'}',
+          cause: last,
+        );
+    if (!budgetLeft()) throw budgetError(null);
     await _ensureCookiesLoaded();
     final referer = source.bookSourceUrl.startsWith('http')
         ? source.bookSourceUrl
@@ -203,68 +341,202 @@ class SourceHttp {
 
     applyCookieHeader();
     Object? lastError;
+    int? lastStatus;
     var triedWebView = false;
     var tlsFailed = false;
-    for (var attempt = 0; attempt <= retries; attempt++) {
+    var budgetHit = false;
+
+    // WebView fallback, bounded by whatever budget remains. The
+    // trigger conditions at the call sites are the legacy ones;
+    // this only stops it from overrunning an explicit deadline.
+    Future<String?> webViewWithinBudget() async {
+      if (!budgetLeft()) return null;
+      return _webViewBody(target.url, headers, source.bookSourceUrl,
+          maxWait: remaining());
+    }
+
+    // Sleep for a retry only if the sleep itself fits the budget
+    // with time left to actually issue the next attempt.
+    Future<bool> backoffWithinBudget(Duration delay) async {
+      if (!budgetLeft(delay)) return false;
+      await Future.delayed(delay);
+      return budgetLeft();
+    }
+
+    for (var attempt = 0; attempt <= effectiveRetries; attempt++) {
+      if (!budgetLeft()) {
+        budgetHit = true;
+        break;
+      }
       try {
-        await _throttle(target.url, source);
+        final leftBeforeThrottle = remaining();
+        if (leftBeforeThrottle == null) {
+          await _throttle(target.url, source);
+        } else {
+          await _throttle(target.url, source)
+              .timeout(leftBeforeThrottle);
+        }
+        if (!budgetLeft()) {
+          budgetHit = true;
+          break;
+        }
         // Handshake/socket failures switch to the fallback client
         // immediately instead of burning retries on the same stack.
         final useFallback = attempt >= 2 || tlsFailed;
-        final resp = await (useFallback ? _getFallbackDio() : _dio)
+        final left = remaining();
+        // Cap per-attempt I/O by the remaining budget, but never
+        // extend it past the client's legacy timeouts; null (no
+        // budget) keeps those legacy timeouts untouched.
+        Duration? capped(Duration legacy) =>
+            left == null ? null : (left < legacy ? left : legacy);
+        final request = (useFallback ? _getFallbackDio() : _dio)
             .request<List<int>>(
           target.url,
           data: target.body,
           cancelToken: cancelToken,
           options: Options(
               method: target.method,
+              sendTimeout: capped(Duration(seconds: useFallback ? 20 : 15)),
+              receiveTimeout:
+                  capped(Duration(seconds: useFallback ? 30 : 20)),
               headers: useFallback
                   ? {...headers, 'Connection': 'close'}
                   : headers),
         );
+        // Options cannot cap the connect phase, so bound the whole
+        // in-flight request by the deadline when one is set.
+        final resp = left == null ? await request : await request.timeout(left);
         final bytes = Uint8List.fromList(resp.data ?? []);
         _saveCookies(source, host, resp.headers['set-cookie'],
             chainCookies);
         final status = resp.statusCode ?? 0;
+        lastStatus = status;
         final body = _decode(bytes, target.charset, resp.headers);
         if ((target.webView || _looksBlocked(status, body)) &&
             !triedWebView) {
           triedWebView = true;
-          final html = await _webViewBody(
-              target.url, headers, source.bookSourceUrl);
+          final html = await webViewWithinBudget();
           if (html != null && html.length > body.length) {
             return SourceResponse(
                 200, resp.realUri.toString(), html,
                 Uint8List.fromList(utf8.encode(html)));
           }
-          if (!target.webView && attempt < retries &&
+          // Anti-bot stub (e.g. a 200 verify page) that just set
+          // cookies: one retry echoing them can pass, as before.
+          // 401/403/429 are excluded: resending the identical
+          // request does not fix auth/refusal/rate-limit, so the
+          // classified response is returned to the caller instead
+          // (the WebView fallback above already had its chance).
+          if (!target.webView &&
+              attempt < effectiveRetries &&
+              !isNonRetryableStatus(status) &&
               _looksBlocked(status, body)) {
-            // Retry once with the cookies the stub just set.
             applyCookieHeader();
-            await Future.delayed(
-                Duration(milliseconds: 800 * (attempt + 1)));
-            continue;
+            if (await backoffWithinBudget(
+                Duration(milliseconds: 800 * (attempt + 1)))) {
+              continue;
+            }
+            // No budget for the cookie retry: fall through and
+            // return this response rather than throwing.
           }
         }
         return SourceResponse(status, resp.realUri.toString(), body, bytes);
       } catch (e) {
-        lastError = e;
         if (e is DioException && CancelToken.isCancel(e)) rethrow;
-        final msg = '$e';
-        if (msg.contains('HandshakeException') ||
-            msg.contains('Connection terminated') ||
-            msg.contains('SocketException')) {
+        if (e is TimeoutException && deadline != null) {
+          // Throttle wait or in-flight request ran past deadline.
+          lastError = e;
+          budgetHit = true;
+          break;
+        }
+        lastError = e;
+        final errStatus =
+            e is DioException ? e.response?.statusCode : null;
+        if (errStatus != null) lastStatus = errStatus;
+        // A 5xx/anti-bot error response may still set cookies the
+        // retry (or WebView) needs; keep them in the chain jar.
+        if (e is DioException && e.response != null) {
+          _saveCookies(source, host,
+              e.response!.headers['set-cookie'], chainCookies);
+          applyCookieHeader();
+        }
+
+        if (_isCertificateError(e)) {
+          // Certificate verdict, not a transient reset: no plain
+          // retry and no verification bypass. One WebView attempt
+          // (browser trust store) as the legacy last resort, then
+          // a distinctly classified TLS error.
+          if (!triedWebView) {
+            triedWebView = true;
+            final html = await webViewWithinBudget();
+            if (html != null && html.trim().isNotEmpty) {
+              return SourceResponse(200, target.url, html,
+                  Uint8List.fromList(utf8.encode(html)));
+            }
+          }
+          throw SourceHttpException(
+            SourceHttpErrorKind.tlsCertificate,
+            '${sceneTag()}TLS证书校验失败(${source.bookSourceName})，'
+            '证书不受信任、已过期或与域名不匹配，已拒绝连接',
+            cause: e,
+          );
+        }
+
+        if (errStatus != null && isNonRetryableStatus(errStatus)) {
+          // 401/403/429 via the exception path (validateStatus):
+          // same rule as the response path — WebView fallback if
+          // this looks blocked / was requested, never a blind
+          // identical retry, then surface the classified status.
+          // errStatus only comes from a DioException response.
+          final errResp = (e as DioException).response;
+          final errBytes = errResp?.data is List<int>
+              ? Uint8List.fromList(errResp!.data as List<int>)
+              : Uint8List(0);
+          final errBody = errBytes.isEmpty
+              ? ''
+              : _decode(errBytes, target.charset, errResp!.headers);
+          if ((target.webView || _looksBlocked(errStatus, errBody)) &&
+              !triedWebView) {
+            triedWebView = true;
+            final html = await webViewWithinBudget();
+            if (html != null && html.length > errBody.length) {
+              return SourceResponse(200, target.url, html,
+                  Uint8List.fromList(utf8.encode(html)));
+            }
+          }
+          if (errBytes.isNotEmpty) {
+            return SourceResponse(
+                errStatus, target.url, errBody, errBytes);
+          }
+          throw SourceHttpException(
+            classifyStatus(errStatus) ?? SourceHttpErrorKind.unknown,
+            '${sceneTag()}${statusMessage(errStatus, source.bookSourceName)}',
+            statusCode: errStatus,
+            cause: e,
+          );
+        }
+
+        if (_isTlsHandshakeError(e) || _isSocketError(e)) {
           tlsFailed = true;
         }
-        if (attempt < retries) {
-          await Future.delayed(Duration(milliseconds: 600 * (1 << attempt)));
+        if (!budgetLeft()) {
+          // Deadline passed during this attempt (incl. a dio
+          // timeout capped by the remaining budget).
+          budgetHit = true;
+          break;
+        }
+        if (attempt < effectiveRetries) {
+          if (!await backoffWithinBudget(
+              Duration(milliseconds: 600 * (1 << attempt)))) {
+            budgetHit = true;
+            break;
+          }
         } else if (!triedWebView) {
           // Plain HTTP stack cannot reach this host at all (TLS
           // reset etc.): last resort is the browser stack, which
           // often succeeds where dio cannot handshake.
           triedWebView = true;
-          final html = await _webViewBody(
-              target.url, headers, source.bookSourceUrl);
+          final html = await webViewWithinBudget();
           if (html != null && html.trim().isNotEmpty) {
             return SourceResponse(200, target.url, html,
                 Uint8List.fromList(utf8.encode(html)));
@@ -272,14 +544,56 @@ class SourceHttp {
         }
       }
     }
-    final msg = '$lastError';
-    if (msg.contains('HandshakeException') ||
-        msg.contains('Connection terminated') ||
-        msg.contains('SocketException') ||
-        msg.contains('connection')) {
-      throw Exception('网络连接失败(${source.bookSourceName})，握手被中断，请重试');
+    if (budgetHit) throw budgetError(lastError);
+    final err = lastError;
+    if (err != null && _isCertificateError(err)) {
+      throw SourceHttpException(
+        SourceHttpErrorKind.tlsCertificate,
+        '${sceneTag()}TLS证书校验失败(${source.bookSourceName})，'
+        '证书不受信任、已过期或与域名不匹配，已拒绝连接',
+        cause: err,
+      );
     }
-    throw Exception('请求失败(${source.bookSourceName}): $lastError');
+    if (err != null && _isTlsHandshakeError(err)) {
+      throw SourceHttpException(
+        SourceHttpErrorKind.tlsHandshake,
+        '${sceneTag()}TLS握手失败(${source.bookSourceName})，'
+        '握手被中断或被源站重置，请重试',
+        cause: err,
+      );
+    }
+    if (err != null && _isSocketError(err)) {
+      throw SourceHttpException(
+        SourceHttpErrorKind.socket,
+        '${sceneTag()}网络连接失败(${source.bookSourceName})，'
+        '无法连接源站（DNS/连接被重置或拒绝）',
+        cause: err,
+      );
+    }
+    if (lastStatus != null && lastStatus >= 500) {
+      throw SourceHttpException(
+        SourceHttpErrorKind.serverError,
+        '${sceneTag()}${statusMessage(lastStatus, source.bookSourceName)}',
+        statusCode: lastStatus,
+        cause: err,
+      );
+    }
+    if (err is DioException &&
+        (err.type == DioExceptionType.connectionTimeout ||
+            err.type == DioExceptionType.sendTimeout ||
+            err.type == DioExceptionType.receiveTimeout)) {
+      throw SourceHttpException(
+        SourceHttpErrorKind.timeout,
+        '${sceneTag()}请求超时(${source.bookSourceName}): $err',
+        cause: err,
+      );
+    }
+    throw SourceHttpException(
+      SourceHttpErrorKind.unknown,
+      '${sceneTag()}请求失败(${source.bookSourceName}): $lastError',
+      statusCode: lastStatus,
+      cause: err,
+    );
   }
 
   Dio _getFallbackDio() {
@@ -297,9 +611,11 @@ class SourceHttp {
           final client = HttpClient();
           client.userAgent = defaultUa;
           client.connectionTimeout = const Duration(seconds: 20);
-          // Some source hosts reset TLS handshakes / present chains the
-          // platform rejects; only this retry path relaxes verification.
-          client.badCertificateCallback = (cert, host, port) => true;
+          // No badCertificateCallback: certificate verification is
+          // never bypassed, on this fallback path either. This
+          // client only differs by fresh connections
+          // (Connection: close) for handshake/socket resets; a
+          // certificate failure is classified and reported as-is.
           return client;
         },
       );
@@ -441,12 +757,18 @@ class SourceHttp {
   }
 
   Future<String?> _webViewBody(
-      String url, Map<String, String> headers, String sourceUrl) async {
+      String url, Map<String, String> headers, String sourceUrl,
+      {Duration? maxWait}) async {
     final fetch = webViewFetch;
     if (fetch == null) return null;
+    // Legacy cap is 25s; an explicit total budget can only shrink it.
+    var cap = const Duration(seconds: 25);
+    if (maxWait != null) {
+      if (maxWait <= Duration.zero) return null;
+      if (maxWait < cap) cap = maxWait;
+    }
     try {
-      final html = await fetch(url, headers, sourceUrl)
-          .timeout(const Duration(seconds: 25));
+      final html = await fetch(url, headers, sourceUrl).timeout(cap);
       return (html == null || html.trim().isEmpty) ? null : html;
     } catch (_) {
       return null;

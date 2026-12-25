@@ -154,7 +154,32 @@ class WebViewJsEngine implements JsEngine {
   /// memory stays flat when many sources are tried in a row.
   static const int _maxRealms = 6;
 
-  Future<void> _queue = Future.value();
+  /// Per-source serial queues + global concurrency cap (GPT plan 3.2):
+  /// same source stays serial (realm/store safety), different sources
+  /// run in parallel up to [_maxConcurrentEvals] so one slow source
+  /// cannot block every other source behind a global queue.
+  final Map<String, Future<void>> _sourceQueues = {};
+  static const int _maxConcurrentEvals = 2;
+  int _runningEvals = 0;
+  final List<Completer<void>> _evalWaiters = [];
+
+  Future<void> _acquireEvalSlot() async {
+    if (_runningEvals < _maxConcurrentEvals) {
+      _runningEvals++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _evalWaiters.add(waiter);
+    await waiter.future;
+    _runningEvals++;
+  }
+
+  void _releaseEvalSlot() {
+    _runningEvals--;
+    if (_evalWaiters.isNotEmpty && _runningEvals < _maxConcurrentEvals) {
+      _evalWaiters.removeAt(0).complete();
+    }
+  }
 
   static String loginInfoKey(String sourceUrl) =>
       'book_source_login_$sourceUrl';
@@ -322,8 +347,17 @@ class WebViewJsEngine implements JsEngine {
 
   @override
   Future<String> eval(String script, JsContext context) {
-    final run = _queue.then((_) => _evalNow(script, context));
-    _queue = run.then((_) {}, onError: (_) {});
+    final key = context.source.bookSourceUrl;
+    final previous = _sourceQueues[key] ?? Future.value();
+    final run = previous.then((_) async {
+      await _acquireEvalSlot();
+      try {
+        return await _evalNow(script, context);
+      } finally {
+        _releaseEvalSlot();
+      }
+    });
+    _sourceQueues[key] = run.then((_) {}, onError: (_) {});
     return run;
   }
 
@@ -387,7 +421,7 @@ class WebViewJsEngine implements JsEngine {
     // needs one pass per request, so allow many passes but bound the
     // total time (browser-login waiting does not count) so one source
     // cannot occupy the serial queue indefinitely.
-    var deadline = DateTime.now().add(const Duration(seconds: 150));
+    var deadline = DateTime.now().add(const Duration(seconds: 60));
     for (var pass = 0; pass < 80; pass++) {
       if (DateTime.now().isAfter(deadline)) {
         await _saveStore(sourceUrl, store, storeBefore);
