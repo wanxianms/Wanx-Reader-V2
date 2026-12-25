@@ -1751,7 +1751,7 @@ class WebViewJsEngine implements JsEngine {
           if (attempts.isOdd) {
             final future = controller!
                 .callAsyncJavaScript(functionBody: 'return ($wrapped);');
-            final r = await _raceAbort(future, context,
+            final r = await _raceAbort<dynamic>(future, context,
                 deadline: attemptDeadline, onAbort: (f) {
               _registerSourceBusy(sourceUrl, f);
               _resetRealm(sourceUrl);
