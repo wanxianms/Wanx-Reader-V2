@@ -52,6 +52,20 @@ class WebViewJsEngine implements JsEngine {
     _rhinoChannel.setMethodCallHandler((call) async {
       if (call.method == 'toast') {
         onToast?.call('${call.arguments}');
+      } else if (call.method == 'httpStatus') {
+        // Reverse call from Rhino sync ajax: real status of a
+        // completed response, routed to that eval's observer.
+        final args = call.arguments;
+        if (args is Map) {
+          final cb = _rhinoStatusByEvalId['${args['evalId'] ?? ''}'];
+          final status = (args['status'] as num?)?.toInt() ?? 0;
+          if (cb != null && status > 0) {
+            try {
+              cb(status, '${args['url'] ?? ''}',
+                  (args['length'] as num?)?.toInt() ?? 0);
+            } catch (_) {}
+          }
+        }
       } else if (call.method == 'cookies') {
         // Reverse call from Rhino ajax: raw Set-Cookie headers
         // (redirect hops included) for the per-source jar.
@@ -85,6 +99,10 @@ class WebViewJsEngine implements JsEngine {
   /// evalId -> bookSourceUrl for live/recent Rhino evals, as a
   /// fallback when a reverse 'cookies' call has no sourceKey.
   final Map<String, String> _rhinoSourceByEvalId = {};
+
+  /// evalId -> HTTP status observer for live Rhino evals.
+  final Map<String, void Function(int, String, int)>
+      _rhinoStatusByEvalId = {};
 
   /// Set-Cookie updates already merged into the live jar from
   /// reverse calls during the current eval, kept so they can be
@@ -581,12 +599,18 @@ class WebViewJsEngine implements JsEngine {
       if (name.isEmpty) continue;
       final value = parts.first.substring(eq + 1).trim();
       var delete = value.isEmpty;
+      var domainRejected = false;
       for (final attr in parts.skip(1)) {
         final kv = attr.split('=');
         final attrName = kv.first.trim().toLowerCase();
         final attrValue =
             kv.length > 1 ? kv.sublist(1).join('=').trim() : '';
-        if (attrName == 'max-age' &&
+        if (attrName == 'domain' &&
+            !SourceHttp.cookieDomainAllowed(h, attrValue)) {
+          // Public-suffix / unrelated Domain: drop the cookie
+          // entirely, same rule as SourceHttp and the native jar.
+          domainRejected = true;
+        } else if (attrName == 'max-age' &&
             (int.tryParse(attrValue) ?? 1) <= 0) {
           delete = true;
         } else if (attrName == 'expires' &&
@@ -594,7 +618,9 @@ class WebViewJsEngine implements JsEngine {
           delete = true;
         }
       }
-      if (delete) {
+      if (domainRejected) {
+        continue;
+      } else if (delete) {
         jar.remove(name);
       } else {
         jar[name] = value;
@@ -953,6 +979,12 @@ class WebViewJsEngine implements JsEngine {
     _rhinoCookieJarEnabledBySource[sourceKey] =
         context.source.enabledCookieJar;
     _rhinoSourceByEvalId[evalId] = sourceKey;
+    if (context.onHttpResponse != null) {
+      _rhinoStatusByEvalId[evalId] = context.onHttpResponse!;
+      unawaited(Future<void>.delayed(const Duration(minutes: 2), () {
+        _rhinoStatusByEvalId.remove(evalId);
+      }));
+    }
     unawaited(Future<void>.delayed(const Duration(minutes: 2), () {
       _rhinoSourceByEvalId.remove(evalId);
     }));
@@ -1928,6 +1960,14 @@ class WebViewJsEngine implements JsEngine {
             if (meta is Map) {
               ajaxMetaCache[cacheKey] =
                   meta.map((k, v) => MapEntry('$k', v));
+              final code = (meta['code'] as num?)?.toInt() ?? 0;
+              if (code > 0) {
+                try {
+                  context.onHttpResponse?.call(code,
+                      '${meta['url'] ?? ''}',
+                      '${req['cachedBody'] ?? ''}'.length);
+                } catch (_) {}
+              }
             }
             continue;
           }
@@ -2110,6 +2150,10 @@ class WebViewJsEngine implements JsEngine {
           'url': resp.finalUrl,
         };
       }
+      try {
+        context.onHttpResponse
+            ?.call(resp.status, resp.finalUrl, resp.bodyText.length);
+      } catch (_) {}
       _throwIfCancelledOrDeadline(context, deadline);
       return resp.bodyText;
     } on DioException catch (e) {
@@ -2123,6 +2167,11 @@ class WebViewJsEngine implements JsEngine {
       }
       throw JsNotSupported('java.ajax 请求失败(${analyzed.url}): $e');
     } on SourceHttpException catch (e) {
+      if (e.statusCode != null) {
+        try {
+          context.onHttpResponse?.call(e.statusCode!, analyzed.url, 0);
+        } catch (_) {}
+      }
       if (_isCancelled(context)) throw _cancelException(context);
       if (e.kind == SourceHttpErrorKind.budgetExhausted ||
           _isDeadlinePassed(context, deadline)) {
@@ -2534,9 +2583,26 @@ class WebViewJsEngine implements JsEngine {
         msg.indexOf('rhino_busy') >= 0 ||
         msg.indexOf('rhino_duplicate_eval_id') >= 0;
   }
-  function __ajaxBody(url, options){
+  function __throwIfAjax404(k, url, allowErrorStatus){
+    // java.ajax on a 404 is an explicit error on every path
+    // (native sync fetch here, Dart two-pass via SourceHttp
+    // classification, native fetch() bridge): the 404 body is
+    // never handed to scripts as content that parses to an
+    // empty list. java.connect/get/post/ajaxAll pass
+    // allowErrorStatus and inspect the real code themselves.
+    if (allowErrorStatus) return;
+    var meta = __ajaxMeta[k];
+    if (meta && Number(meta.code) === 404) {
+      throw new Error('java.ajax 请求失败(' + (meta.url || String(url)) +
+        '): HTTP 404 页面不存在，链接可能已失效或源站已下线该内容');
+    }
+  }
+  function __ajaxBody(url, options, allowErrorStatus){
     var k = __ajaxKey(url, options);
-    if (Object.prototype.hasOwnProperty.call(__ajaxCache, k)) return __ajaxCache[k];
+    if (Object.prototype.hasOwnProperty.call(__ajaxCache, k)) {
+      __throwIfAjax404(k, url, allowErrorStatus);
+      return __ajaxCache[k];
+    }
     var effective = __effectiveAjaxOptions(url, options);
     var resolved = __resolveAjaxUrl(url);
     // Rhino: blocking synchronous fetch (Legado java.ajax),
@@ -2554,9 +2620,14 @@ class WebViewJsEngine implements JsEngine {
         var full = JSON.parse(__wanxAjaxFullSync(resolved, JSON.stringify(effective)));
         var body = __recordAjaxResponse(k, url, full);
         __ajaxCache[k] = body;
+        __throwIfAjax404(k, url, allowErrorStatus);
         return body;
       } catch (e) {
         if (__isAjaxAbort(e)) throw e;
+        // Our own 404 verdict above must not downgrade to a
+        // two-pass Dart fetch of the same missing page.
+        if (String(e && e.message ? e.message : e)
+            .indexOf('HTTP 404') >= 0) throw e;
       }
     } else if (typeof __wanxAjaxSync === 'function') {
       try {
@@ -2565,6 +2636,9 @@ class WebViewJsEngine implements JsEngine {
         return body2;
       } catch (e) {
         if (__isAjaxAbort(e)) throw e;
+        // Native fetch() throws on 404 with the same wording.
+        if (String(e && e.message ? e.message : e)
+            .indexOf('HTTP 404') >= 0) throw e;
       }
     }
     throw {__wanxAjax: [{key: k, url: String(url), options: effective}]};
@@ -2631,7 +2705,7 @@ class WebViewJsEngine implements JsEngine {
       // with effective headers/cookie and resolved url; abort
       // verdicts propagate instead of being swallowed into a
       // second fetch.
-      var body = __ajaxBody(url, options);
+      var body = __ajaxBody(url, options, true);
       return __response(body, url, __ajaxMeta[__ajaxKey(url, options)]);
     },
     get: function(k){ return __get('java', k); },
@@ -2836,7 +2910,7 @@ class WebViewJsEngine implements JsEngine {
   var org = { jsoup: { Jsoup: {
     parse: function(html){ return __parseHtml(html); },
     parseBodyFragment: function(html){ return __parseHtml(html); },
-    connect: function(url){ return { get: function(){ return __parseHtml(__ajaxBody(url, null)); }, post: function(){ return __parseHtml(__ajaxBody(url, {method:'POST'})); }, header: function(){ return this; }, data: function(){ return this; }, timeout: function(){ return this; }, userAgent: function(){ return this; }, ignoreContentType: function(){ return this; } }; }
+    connect: function(url){ return { get: function(){ return __parseHtml(__ajaxBody(url, null, true)); }, post: function(){ return __parseHtml(__ajaxBody(url, {method:'POST'}, true)); }, header: function(){ return this; }, data: function(){ return this; }, timeout: function(){ return this; }, userAgent: function(){ return this; }, ignoreContentType: function(){ return this; } }; }
   }, nodes: {}, select: {} }, mozilla: { javascript: {} } };
   // Legado passes `result` as a Jsoup element / response object in
   // some rules, so scripts call result.select(...) / result.body()
@@ -3135,18 +3209,18 @@ class WebViewJsEngine implements JsEngine {
     if (typeof a === 'string' && /^https?:\\/\\//.test(a)) {
       var opts = null;
       if (b && typeof b === 'object') opts = { headers: b };
-      return __response(__ajaxBody(a, opts), a);
+      return __response(__ajaxBody(a, opts, true), a, __ajaxMeta[__ajaxKey(a, opts)]);
     }
     return __get('java', a);
   };
   java.post = function(url, body, headers){
     var opts = { method: 'POST', body: body == null ? '' : String(body) };
     if (headers && typeof headers === 'object') opts.headers = headers;
-    return __response(__ajaxBody(url, opts), url);
+    return __response(__ajaxBody(url, opts, true), url, __ajaxMeta[__ajaxKey(url, opts)]);
   };
   java.getResponse = function(url, headers){ return java.get(url, headers); };
   java.getStrResponse = java.getResponse;
-  java.head = function(url){ return __response(__ajaxBody(url, {method:'HEAD'}), url); };
+  java.head = function(url){ return __response(__ajaxBody(url, {method:'HEAD'}, true), url, __ajaxMeta[__ajaxKey(url, {method:'HEAD'})]); };
   java.md5Encode = function(s){ return __hex(__md5(s)); };
   java.md5Encode16 = function(s){ return __hex(__md5(s)).substring(8,24); };
   java.sha1Encode = function(s){ return __hex(__md5(s)); };
@@ -4322,13 +4396,13 @@ class WebViewJsEngine implements JsEngine {
     // meta carries the real status code (never a hardcoded
     // 200 when native answered); on the two-pass path Dart
     // seeds the real status into __ajaxMeta for the next pass.
-    var body = __ajaxBody(url, opts);
+    var body = __ajaxBody(url, opts, true);
     return __response(body, url, __ajaxMeta[__ajaxKey(url, opts)]);
   };
   java.get = function(a, b){
     if (typeof a === 'string' && /^https?:\\/\\//.test(a)) {
       var opts = __normOptions(b);
-      var body = __ajaxBody(a, opts);
+      var body = __ajaxBody(a, opts, true);
       return __response(body, a, __ajaxMeta[__ajaxKey(a, opts)]);
     }
     return __get('java', a);
@@ -4340,7 +4414,7 @@ class WebViewJsEngine implements JsEngine {
     };
     var h = __normOptions(headers);
     if (h) opts.headers = h.headers ? h.headers : h;
-    var text = __ajaxBody(url, opts);
+    var text = __ajaxBody(url, opts, true);
     return __response(text, url, __ajaxMeta[__ajaxKey(url, opts)]);
   };
   java.ajaxAll = function(urls){

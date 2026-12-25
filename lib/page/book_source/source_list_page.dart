@@ -50,12 +50,75 @@ class _SourceListPageState extends State<SourceListPage> {
 
   Future<void> _importText(String text) async {
     final result = BookSource.parseMany(text);
+    // Detect overwrites before importing: same bookSourceUrl as an
+    // existing source replaces it, and a repeated url inside the
+    // import package replaces the earlier entry (upsert is sequential,
+    // last one wins). Counts are per distinct url.
+    final existingUrls = _sources.map((s) => s.bookSourceUrl).toSet();
+    final seenUrls = <String>{};
+    final overwriteNames = <String>[];
+    final duplicateNames = <String>[];
+    var newCount = 0;
+    String displayName(BookSource s) =>
+        s.bookSourceName.isNotEmpty ? s.bookSourceName : s.bookSourceUrl;
+    for (final source in result.ok) {
+      if (!seenUrls.add(source.bookSourceUrl)) {
+        duplicateNames.add(displayName(source));
+      } else if (existingUrls.contains(source.bookSourceUrl)) {
+        overwriteNames.add(displayName(source));
+      } else {
+        newCount++;
+      }
+    }
+    if (overwriteNames.isNotEmpty || duplicateNames.isNotEmpty) {
+      if (!mounted) return;
+      String preview(List<String> names) {
+        final shown = names.take(5).join('、');
+        return names.length > 5 ? '$shown 等 ${names.length} 个' : shown;
+      }
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('导入将覆盖书源'),
+          content: SingleChildScrollView(
+            child: Text([
+              '将覆盖 ${overwriteNames.length} 个已有书源，新增 $newCount 个书源。',
+              if (overwriteNames.isNotEmpty)
+                '覆盖：${preview(overwriteNames)}',
+              if (duplicateNames.isNotEmpty)
+                '导入包内有 ${duplicateNames.length} 个重复地址'
+                    '（${preview(duplicateNames)}），'
+                    '后出现的将覆盖先出现的同地址书源。',
+              '确认导入吗？取消则不导入任何书源。',
+            ].join('\n')),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('确认导入')),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (confirmed != true) {
+        sourceToast('已取消导入，未导入任何书源');
+        return;
+      }
+    }
     if (result.ok.isNotEmpty) {
       await bookSourceDao.upsertSources(result.ok);
     }
     await _reload();
     if (!mounted) return;
-    final msg = StringBuffer('导入 ${result.ok.length} 个书源');
+    final msg = StringBuffer(
+        '导入完成：新增 $newCount 个，覆盖 ${overwriteNames.length} 个');
+    if (duplicateNames.isNotEmpty) {
+      msg.write('，包内重复 ${duplicateNames.length} 个以最后一条为准');
+    }
     if (result.errors.isNotEmpty) {
       msg.write('，跳过 ${result.errors.length} 个：${result.errors.first}');
     }

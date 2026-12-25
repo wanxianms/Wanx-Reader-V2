@@ -41,10 +41,18 @@ class JsContext {
   /// a caller deadline is absolute. Null keeps the legacy 60s
   /// budget (still counted from enqueue, queue wait included).
   final DateTime? deadline;
+
+  /// Optional observer for HTTP responses this eval triggers
+  /// (java.ajax / connect, native sync or Dart two-pass):
+  /// (status, finalUrl, bodyLength) of each completed response,
+  /// last one wins for diagnostics. Purely observational —
+  /// engines must not let a throwing observer break the eval.
+  final void Function(int status, String url, int length)?
+      onHttpResponse;
   const JsContext({
     required this.source, this.result, this.baseUrl,
     this.variables = const {}, this.loginInfo = const {},
-    this.cancelToken, this.deadline,
+    this.cancelToken, this.deadline, this.onHttpResponse,
   });
 
   bool get isCancelled => cancelToken?.isCancelled ?? false;

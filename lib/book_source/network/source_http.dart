@@ -228,8 +228,9 @@ class SourceHttp {
   /// error page, a captcha/challenge interstitial (however large)
   /// or a login page is never fed to scripts (java.ajax, bodyJs,
   /// list rules) as if it were content. Two deliberate escapes so
-  /// working sources are not killed: usable JSON passes at any
-  /// status, and a long, content-rich body (real chapter text or a
+  /// working sources are not killed (404 excepted, see below):
+  /// usable JSON passes at any other status, and a long,
+  /// content-rich body (real chapter text or a
   /// real link list) passes despite an error status or a stray
   /// captcha/login word inside the text. A challenge/login verdict
   /// additionally requires interstitial signals (title, hard
@@ -237,8 +238,21 @@ class SourceHttp {
   static SourceHttpException? classifyResponse(
       int status, String body, String sourceName) {
     final t = body.trim();
-    if (jsonLooksUsable(t)) return null;
     final name = sourceName.isEmpty ? '' : '($sourceName)';
+    // 404 is final and unambiguous: no usable-JSON / content-rich
+    // escape. A missing page must surface as an error on every
+    // path (Dart fetch, java.ajax two-pass, bodyJs, list rules),
+    // never as content that parses to an empty list. The explicit
+    // webView-flagged probe is handled before classification in
+    // fetch(), so this does not block that intended fetch.
+    if (status == 404) {
+      return SourceHttpException(
+        SourceHttpErrorKind.notFound,
+        statusMessage(404, sourceName),
+        statusCode: 404,
+      );
+    }
+    if (jsonLooksUsable(t)) return null;
     final lower = t.toLowerCase();
     bool has(List<String> marks) => marks.any(lower.contains);
     final title = RegExp(r'<title[^>]*>(.*?)</title>', dotAll: true)
@@ -326,9 +340,12 @@ class SourceHttp {
   /// identical request, so they are never blindly retried (this
   /// covers both the response-path cookie retry and the
   /// exception path). The WebView anti-bot fallback still runs
-  /// first where it did before (see [_looksBlocked]); only the
-  /// plain-HTTP retry is skipped; the classified exception from
-  /// [classifyResponse] reaches the caller instead of the body.
+  /// first where it did before (see [_looksBlocked]) — except
+  /// for 404, which is final and is not re-fetched through a
+  /// WebView either (explicit webView-flagged URLs excepted);
+  /// the classified exception from [classifyResponse] reaches
+  /// the caller instead of the body, so a 404 surfaces as an
+  /// error, never as an empty result.
   static bool isNonRetryableStatus(int status) =>
       status == 401 || status == 403 || status == 404 || status == 429;
 
@@ -644,7 +661,14 @@ class SourceHttp {
         final status = resp.statusCode ?? 0;
         lastStatus = status;
         final body = _decode(bytes, target.charset, resp.headers);
-        if ((target.webView || _looksBlocked(status, body)) &&
+        // 404 is final: no cookie retry (below), no plain retry
+        // (the classified throw), and no WebView re-fetch either —
+        // re-requesting a missing page through a browser only
+        // disguises it. The one exception is a URL the source
+        // explicitly flagged webView, where the plain request is
+        // just a probe and the WebView is the intended fetch.
+        if ((target.webView ||
+                (status != 404 && _looksBlocked(status, body))) &&
             !triedWebView) {
           triedWebView = true;
           final html = await webViewWithinBudget();
@@ -742,7 +766,12 @@ class SourceHttp {
           final errBody = errBytes.isEmpty
               ? ''
               : _decode(errBytes, target.charset, errResp!.headers);
-          if ((target.webView || _looksBlocked(errStatus, errBody)) &&
+          // Same 404 rule as the response path: no WebView
+          // re-fetch of a missing page (explicit webView flag
+          // excepted), no identical retry — classified throw.
+          if ((target.webView ||
+                  (errStatus != 404 &&
+                      _looksBlocked(errStatus, errBody))) &&
               !triedWebView) {
             triedWebView = true;
             final html = await webViewWithinBudget();
@@ -960,6 +989,41 @@ class SourceHttp {
     _persistCookies();
   }
 
+  /// Public suffixes a Set-Cookie Domain attribute must never
+  /// claim: accepting Domain=com / Domain=co.uk would send the
+  /// cookie to every site under that suffix. Small built-in list
+  /// (common TLDs are covered by the no-dot rule; these are the
+  /// multi-label public/private suffixes sources plausibly hit).
+  static const _publicSuffixes = {
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'net.uk',
+    'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn',
+    'com.tw', 'org.tw', 'net.tw', 'com.hk', 'org.hk', 'net.hk',
+    'co.jp', 'or.jp', 'ne.jp', 'ac.jp', 'co.kr', 'or.kr',
+    'com.au', 'net.au', 'org.au', 'co.nz', 'org.nz',
+    'com.br', 'com.mx', 'com.ar', 'com.co', 'com.pe', 'com.ve',
+    'co.in', 'com.in', 'net.in', 'org.in', 'co.id', 'co.th',
+    'com.vn', 'com.ph', 'com.my', 'com.sg', 'com.pk', 'com.bd',
+    'com.ng', 'com.eg', 'com.tr', 'com.pl', 'com.ru', 'com.ua',
+    'github.io', 'gitlab.io', 'herokuapp.com', 'appspot.com',
+    'blogspot.com', 'wordpress.com', 'vercel.app', 'netlify.app',
+    'pages.dev', 'workers.dev', 'firebaseapp.com', 'web.app',
+    's3.amazonaws.com', 'cloudfront.net', 'azurewebsites.net',
+  };
+
+  /// Whether a Set-Cookie `Domain=[domain]` received from [host]
+  /// may be stored: the domain must be the host itself or a parent
+  /// of it, must contain a dot (never a bare TLD), and must not be
+  /// a public suffix. Mirrors the native Rhino cookie jar.
+  static bool cookieDomainAllowed(String host, String domain) {
+    final h = host.toLowerCase().trim();
+    var d = domain.toLowerCase().trim();
+    if (d.startsWith('.')) d = d.substring(1);
+    if (h.isEmpty || d.isEmpty) return false;
+    if (!d.contains('.')) return false;
+    if (_publicSuffixes.contains(d)) return false;
+    return h == d || h.endsWith('.$d');
+  }
+
   /// Merge Set-Cookie headers into the chain jar and, when the
   /// source's cookie jar is enabled (or this is a login jar), into
   /// the persisted per-source jar. Deletion semantics are honoured:
@@ -982,12 +1046,19 @@ class SourceHttp {
       if (name.isEmpty) continue;
       final value = pair.sublist(1).join('=').trim();
       var delete = value.isEmpty;
+      var domainRejected = false;
       for (final attr in parts.skip(1)) {
         final kv = attr.split('=');
         final attrName = kv.first.trim().toLowerCase();
         final attrValue =
             kv.length > 1 ? kv.sublist(1).join('=').trim() : '';
-        if (attrName == 'max-age' &&
+        if (attrName == 'domain' &&
+            !cookieDomainAllowed(host, attrValue)) {
+          // Public-suffix or unrelated Domain: never store the
+          // cookie (not even under the request host, where a later
+          // snapshot could widen it again).
+          domainRejected = true;
+        } else if (attrName == 'max-age' &&
             (int.tryParse(attrValue) ?? 1) <= 0) {
           delete = true;
         } else if (attrName == 'expires') {
@@ -998,7 +1069,9 @@ class SourceHttp {
           } catch (_) {}
         }
       }
-      if (delete) {
+      if (domainRejected) {
+        continue;
+      } else if (delete) {
         chainCookies.remove(name);
         if (jar?.remove(name) != null) changed = true;
       } else {

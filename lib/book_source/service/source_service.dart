@@ -2,6 +2,7 @@
 // JS-aware: @js rules, {{js}} URL templates, bodyJs response transform.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:dio/dio.dart';
 import '../engine/analyze_rule.dart';
@@ -11,6 +12,9 @@ import '../models/book_source.dart';
 import '../models/source_book.dart';
 import '../epub/chapter_content_normalizer.dart';
 import '../network/source_http.dart';
+import 'source_diagnostic.dart';
+
+export 'source_diagnostic.dart';
 
 class SourceException implements Exception {
   final String sourceName, stage, message;
@@ -37,10 +41,90 @@ class SourceService {
 
   /// Why the last explore/search list was empty (parse vs truly empty).
   String lastEmptyReason = '';
+
+  /// Which rule parsed the last explore list: 'ruleExplore', or
+  /// 'ruleSearch(fallback:ruleExplore empty)' when the source left
+  /// ruleExplore empty and the search rule was reused (labelled,
+  /// never silent — see [lastExploreNotice]).
+  String lastExploreRuleOrigin = '';
+
+  /// User-visible note about the last explore list, e.g. the
+  /// ruleExplore -> ruleSearch fallback. '' when nothing to note.
+  String lastExploreNotice = '';
+
+  /// Most recent explore diagnostic (also logged, sanitized).
+  SourceDiagnostic? lastDiagnostic;
+  final List<SourceDiagnostic> _diagnostics = [];
+
+  /// Recent explore diagnostics, oldest first, capped at 50.
+  List<SourceDiagnostic> get diagnostics =>
+      List.unmodifiable(_diagnostics);
+  int _nextRequestId = 0;
+
   final SourceHttp http;
   final JsEngine jsEngine;
-  SourceService({SourceHttp? http, this.jsEngine = const StubJsEngine()})
+
+  /// Optional diagnostic sink (tests / a future log viewer). The
+  /// sanitized line is always emitted via dart:developer log too.
+  final void Function(SourceDiagnostic)? onDiagnostic;
+  SourceService(
+      {SourceHttp? http,
+      this.jsEngine = const StubJsEngine(),
+      this.onDiagnostic})
       : http = http ?? SourceHttp();
+
+  void _emitDiagnostic(SourceDiagnostic diagnostic) {
+    lastDiagnostic = diagnostic;
+    _diagnostics.add(diagnostic);
+    if (_diagnostics.length > 50) {
+      _diagnostics.removeRange(0, _diagnostics.length - 50);
+    }
+    developer.log(diagnostic.toLogLine(), name: 'book_source');
+    try {
+      onDiagnostic?.call(diagnostic);
+    } catch (_) {
+      // A broken sink must not break the request it observes.
+    }
+  }
+
+  /// Outcome label for a failed explore request.
+  static String _diagnosticOutcome(Object e) => _isCancel(e)
+      ? 'cancelled'
+      : (e is SourceException && e.message.contains('配置错误'))
+          ? 'config_error'
+          : 'error';
+
+  /// Sanitized config summary for diagnostics/export. Presence
+  /// and lengths only for script-bearing fields: exporting raw
+  /// header/jsLib/loginCheckJs would leak tokens embedded in
+  /// source configs.
+  static Map<String, dynamic> _diagnosticConfig(BookSource source) {
+    final header = source.header.trim();
+    return {
+      'enabled': source.enabled,
+      'enabledExplore': source.enabledExplore,
+      'enabledCookieJar': source.enabledCookieJar,
+      'exploreUrl': SourceDiagnostic.sanitizeUrl(source.exploreUrl),
+      'searchUrl': SourceDiagnostic.sanitizeUrl(source.searchUrl),
+      'headerKind': header.isEmpty
+          ? 'none'
+          : (header.startsWith('<js>') || header.startsWith('@js'))
+              ? 'script'
+              : 'json',
+      'headerLength': header.length,
+      'jsLibLength': source.jsLib.length,
+      'loginUrlPresent': source.loginUrl.trim().isNotEmpty,
+      'loginCheckJsLength': source.loginCheckJs.length,
+      'ruleExploreBookListPresent':
+          source.ruleExplore.bookList.trim().isNotEmpty,
+      'ruleExploreBookListLength': source.ruleExplore.bookList.length,
+      'ruleSearchBookListPresent':
+          source.ruleSearch.bookList.trim().isNotEmpty,
+      'ruleSearchBookListLength': source.ruleSearch.bookList.length,
+      'concurrentRate': SourceDiagnostic.sanitizeError(
+          source.concurrentRate.trim()),
+    };
+  }
 
   /// @put/@get variables, per source (Legado book variables set by
   /// rules like `title@put:{bid:id}` and read via `@get:{bid}`).
@@ -62,6 +146,7 @@ class SourceService {
       int page = 1,
       CancelToken? cancelToken,
       DateTime? deadline,
+      SourceFetchTrace? trace,
       Map<String, dynamic> extra = const {}}) {
     // System variables win: an extra/filter entry named key/page
     // must not overwrite the real search key / page number.
@@ -78,6 +163,13 @@ class SourceService {
       variables: variables,
       cancelToken: cancelToken,
       deadline: deadline,
+      onHttpResponse: trace == null
+          ? null
+          : (status, url, length) {
+              trace.status = status;
+              if (url.isNotEmpty) trace.finalUrl = url;
+              trace.responseLength = length;
+            },
     );
   }
 
@@ -601,7 +693,8 @@ class SourceService {
       DateTime? deadline,
       Map<String, dynamic> extra = const {},
       String key = '',
-      int page = 1}) async {
+      int page = 1,
+      SourceFetchTrace? trace}) async {
     final header = source.header.trim();
     String? script;
     if (header.startsWith('<js>')) {
@@ -626,7 +719,9 @@ class SourceService {
     // Dedupe concurrent identical evaluations (parallel list +
     // category loads) onto one script run.
     final running = _headerInFlight[signature] ??=
-        _runHeaderJs(source, script, extra, key, page, cancelToken, deadline)
+        _runHeaderJs(
+                source, script, extra, key, page, cancelToken, deadline,
+                trace: trace)
             .whenComplete(() => _headerInFlight.remove(signature));
     final outcome = deadline == null
         ? await running
@@ -665,7 +760,8 @@ class SourceService {
       String key,
       int page,
       CancelToken? cancelToken,
-      DateTime? deadline) async {
+      DateTime? deadline,
+      {SourceFetchTrace? trace}) async {
     try {
       final out = await jsEngine.eval(
           script,
@@ -674,7 +770,8 @@ class SourceService {
               page: page,
               extra: extra,
               cancelToken: cancelToken,
-              deadline: deadline));
+              deadline: deadline,
+              trace: trace));
       final trimmed = out.trim();
       // Side-effect-only header scripts may return nothing; that is
       // not a failure, there are simply no dynamic headers to set
@@ -767,9 +864,12 @@ class SourceService {
       DateTime? deadline,
       String? scene,
       int? maxRetries,
+      SourceFetchTrace? trace,
       Map<String, dynamic> extra = const {}}) async {
+    trace?.rawUrl = urlRule;
     try {
       _checkDeadline(source, stage, deadline);
+      trace?.phase = 'headerJs';
       await _evalHeaderJs(source,
           throwOnError: stage == 'explore',
           stage: stage,
@@ -777,7 +877,9 @@ class SourceService {
           deadline: deadline,
           extra: extra,
           key: key,
-          page: page);
+          page: page,
+          trace: trace);
+      trace?.phase = 'urlJs';
       var text = _applyGet(source, urlRule.trim());
       if (text.contains('<js>')) {
         final tagIdx = text.indexOf('<js>');
@@ -836,17 +938,32 @@ class SourceService {
           if (_isCancel(e)) rethrow;
         }
       }
+      trace?.resolvedUrl = analyzed.url;
+      // An empty resolved URL is a config error, never a request:
+      // do not resolve it against the source base (which would
+      // silently fetch the source home page, or a made-up
+      // '<base>/explore' style address) and do not hand dio an
+      // empty path to fail generically.
+      if (analyzed.url.trim().isEmpty) {
+        throw SourceException(source.bookSourceName, stage,
+            '请求 URL 为空（配置错误），未发起请求');
+      }
       _checkDeadline(source, stage, deadline);
+      trace?.phase = 'http';
       final resp = await http.fetch(source, analyzed,
           cancelToken: cancelToken,
           totalBudget: _remaining(deadline),
           maxRetries: maxRetries,
           scene: scene);
+      trace?.finalUrl = resp.finalUrl;
+      trace?.status = resp.status;
+      trace?.responseLength = resp.bodyText.length;
       var body = resp.bodyText;
       _checkDeadline(source, stage, deadline);
       // loginCheckJs runs on every response in Legado: it may open a
       // browser for verification and return the (possibly new) body.
       if (source.loginCheckJs.trim().isNotEmpty) {
+        trace?.phase = 'loginCheckJs';
         try {
           final out = await jsEngine.eval(
               source.loginCheckJs,
@@ -874,6 +991,7 @@ class SourceService {
       }
       final bodyJs = analyzed.bodyJs;
       if (bodyJs != null && bodyJs.isNotEmpty) {
+        trace?.phase = 'bodyJs';
         body = await jsEngine.eval(
             bodyJs,
             _ctx(source,
@@ -896,8 +1014,11 @@ class SourceService {
         _invalidateHeaderCache(source);
         throw SourceException(source.bookSourceName, stage, blocked);
       }
+      trace?.phase = 'parse';
       return AnalyzeRule(body, baseUrl: resp.finalUrl);
-    } on JsNotSupported {
+    } on JsNotSupported catch (e) {
+      trace?.status ??= int.tryParse(
+          RegExp(r'HTTP[/ ](\d{3})\b').firstMatch('$e')?.group(1) ?? '');
       rethrow;
     } on SourceException {
       rethrow;
@@ -906,6 +1027,9 @@ class SourceService {
       // page discards superseded requests by generation anyway).
       if (_isCancel(e)) rethrow;
       if (e is SourceHttpException) {
+        // Keep the classified status (404 etc.) for diagnostics
+        // even though the body never reached the parser.
+        trace?.status ??= e.statusCode;
         if (e.kind == SourceHttpErrorKind.challenge ||
             e.kind == SourceHttpErrorKind.loginRequired ||
             e.kind == SourceHttpErrorKind.unauthorized ||
@@ -916,6 +1040,10 @@ class SourceService {
         // TLS/budget) with source context: surface it verbatim.
         throw SourceException(source.bookSourceName, stage, e.message);
       }
+      // JS-path failures (java.ajax 404 etc.) carry the status in
+      // the message; keep it for diagnostics too.
+      trace?.status ??= int.tryParse(
+          RegExp(r'HTTP[/ ](\d{3})\b').firstMatch('$e')?.group(1) ?? '');
       // 5xx (and any status the HTTP layer throws on) arrives here
       // as an exception rather than a response; classify it too.
       final reason = _httpErrorReason(e);
@@ -924,11 +1052,11 @@ class SourceService {
     }
   }
 
-  /// Node count from the most recent _parseBookList, for empty-list
-  /// diagnostics without re-running the (possibly JS) list rule.
-  int _lastNodeCount = 0;
-
-  Future<List<SearchBook>> _parseBookList(
+  /// Parse a book list, returning the matched-node count alongside
+  /// the books so empty-list diagnostics never re-run the
+  /// (possibly JS) list rule, and concurrent parses cannot read
+  /// each other's count through shared state.
+  Future<({List<SearchBook> books, int matchedNodeCount})> _parseBookList(
       BookSource source, AnalyzeRule rule, SearchRule r,
       {CancelToken? cancelToken,
       DateTime? deadline,
@@ -944,7 +1072,6 @@ class SourceService {
         extra: extra,
         key: key,
         page: page);
-    _lastNodeCount = nodes.length;
     for (final node in nodes) {
       Future<String> g(String x) => x.isEmpty
           ? Future.value('')
@@ -970,7 +1097,7 @@ class SourceService {
         sourceName: source.bookSourceName,
       ));
     }
-    return books;
+    return (books: books, matchedNodeCount: nodes.length);
   }
 
   /// [deadline] is opt-in: the explore page's search action passes
@@ -986,11 +1113,12 @@ class SourceService {
           deadline: deadline,
           scene: deadline == null ? null : 'explore',
           maxRetries: deadline == null ? null : 1);
-      return _parseBookList(source, rule, source.ruleSearch,
+      final parsed = await _parseBookList(source, rule, source.ruleSearch,
           cancelToken: cancelToken,
           deadline: deadline,
           key: keyword,
           page: page);
+      return parsed.books;
     }
 
     return deadline == null
@@ -1066,17 +1194,76 @@ class SourceService {
   /// script (and its Header JS) without shadowing system variables.
   Future<List<ExploreCategory>> exploreCategories(BookSource source,
       {Map<String, dynamic> infoMap = const {},
-      CancelToken? cancelToken}) {
-    final deadline = DateTime.now().add(exploreCategoryBudget);
-    return _withDeadline(source, 'explore', deadline,
-        _exploreCategories(source, infoMap, cancelToken, deadline));
+      CancelToken? cancelToken}) async {
+    final requestId = ++_nextRequestId;
+    final started = DateTime.now();
+    final trace = SourceFetchTrace()
+      ..rawUrl = source.exploreUrl
+      ..phase = 'config';
+    void emit(String outcome,
+        {int? categoryCount, Object? error}) {
+      // Status may only exist in the error text (JS ajax 404
+      // thrown before any response observer fired).
+      trace.status ??= int.tryParse(
+          RegExp(r'HTTP[/ ](\d{3})\b')
+                  .firstMatch('${error ?? ''}')
+                  ?.group(1) ??
+              '');
+      _emitDiagnostic(SourceDiagnostic(
+        requestId: requestId,
+        sourceId: SourceDiagnostic.sourceIdOf(source.bookSourceUrl),
+        timestamp: DateTime.now().toIso8601String(),
+        sourceName: SourceDiagnostic.sanitizeName(source.bookSourceName),
+        stage: 'exploreCategories',
+        rawUrl: SourceDiagnostic.sanitizeUrl(source.exploreUrl),
+        resolvedUrl: SourceDiagnostic.sanitizeUrl(trace.resolvedUrl),
+        finalUrl: SourceDiagnostic.sanitizeUrl(trace.finalUrl),
+        status: trace.status,
+        responseLength: trace.responseLength,
+        ruleOrigin: 'exploreUrl',
+        matchedNodeCount: categoryCount,
+        outcome: outcome,
+        errorKind: SourceDiagnostic.errorKindOf(error),
+        phase: trace.phase,
+        bridge: '${jsEngine.runtimeType}',
+        config: _diagnosticConfig(source),
+        error: error == null ? '' : SourceDiagnostic.sanitizeError(error),
+        elapsedMs: DateTime.now().difference(started).inMilliseconds,
+      ));
+    }
+
+    try {
+      // Config gates run before Header JS / any script / network:
+      // a source with explore disabled, or with no exploreUrl at
+      // all, must not issue a request. Both are explicit config
+      // errors, not a silently empty category list.
+      if (!source.enabledExplore) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '该书源已禁用发现（enabledExplore=false，配置错误），未发起请求');
+      }
+      if (source.exploreUrl.trim().isEmpty) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '该书源未配置发现地址（exploreUrl 为空，配置错误），未发起请求');
+      }
+      final deadline = DateTime.now().add(exploreCategoryBudget);
+      final categories = await _withDeadline(source, 'explore', deadline,
+          _exploreCategories(
+              source, infoMap, cancelToken, deadline, trace));
+      emit(categories.isEmpty ? 'empty' : 'ok',
+          categoryCount: categories.length);
+      return categories;
+    } catch (e) {
+      emit(_diagnosticOutcome(e), error: e);
+      rethrow;
+    }
   }
 
   Future<List<ExploreCategory>> _exploreCategories(
       BookSource source,
       Map<String, dynamic> infoMap,
       CancelToken? cancelToken,
-      DateTime deadline) async {
+      DateTime deadline,
+      SourceFetchTrace trace) async {
     var text = source.exploreUrl.trim();
     // Some sources ship exploreUrl as a bare JS expression (no
     // @js:/<js> marker) returning the category array; recognise the
@@ -1097,29 +1284,39 @@ class SourceService {
       // the dynamic headers first. A failing Header JS must surface
       // explicitly here (not as a silent empty category list);
       // sources without a header script skip straight through.
+      trace.phase = 'headerJs';
       await _evalHeaderJs(source,
           throwOnError: true,
           stage: 'explore',
           cancelToken: cancelToken,
           deadline: deadline,
-          extra: _infoMapExtra(infoMap));
+          extra: _infoMapExtra(infoMap),
+          trace: trace);
       final tagEnd = text.indexOf('</js>');
       final script = text.startsWith('<js>')
           ? text.substring(4, tagEnd < 0 ? null : tagEnd)
           : text.contains('@js:')
               ? text.substring(text.indexOf('@js:') + 4)
               : text;
+      trace.phase = 'categories';
       text = await jsEngine.eval(
           script.trim(),
           _ctx(source,
               extra: _infoMapExtra(infoMap),
               cancelToken: cancelToken,
-              deadline: deadline));
+              deadline: deadline,
+              trace: trace));
+      // No HTTP observer fired (pure local script): the script
+      // result length is still a useful response size; status
+      // stays null rather than inventing a 200.
+      trace.responseLength ??= text.length;
       if (text.trim().isEmpty) {
         throw SourceException(
             source.bookSourceName, 'explore', '发现分类脚本返回为空');
       }
     }
+    trace.phase = 'categories';
+    trace.responseLength ??= text.length;
     text = text.trim();
     if (text.startsWith('[')) {
       try {
@@ -1188,10 +1385,91 @@ class SourceService {
   Future<List<SearchBook>> explore(BookSource source, String categoryUrl,
       {int page = 1,
       CancelToken? cancelToken,
-      Map<String, dynamic> infoMap = const {}}) {
-    final deadline = DateTime.now().add(exploreListBudget);
-    return _withDeadline(source, 'explore', deadline,
-        _explore(source, categoryUrl, page, cancelToken, infoMap, deadline));
+      Map<String, dynamic> infoMap = const {}}) async {
+    final requestId = ++_nextRequestId;
+    final started = DateTime.now();
+    final trace = SourceFetchTrace()..rawUrl = categoryUrl;
+    // Rule selection, decided before any request: ruleExplore
+    // when configured; otherwise a *labelled* fallback to
+    // ruleSearch (many working sources leave ruleExplore empty
+    // and reuse the search rule — breaking them for a purist
+    // "explicit error" would regress real sources, so the
+    // fallback is kept but surfaced in the diagnostic, in
+    // [lastExploreNotice] for the UI, and in the empty reason).
+    // Only when both are empty is it a config error, raised
+    // before fetching instead of after a wasted request.
+    final useFallback = source.ruleExplore.bookList.trim().isEmpty;
+    final exploreRule = useFallback ? source.ruleSearch : source.ruleExplore;
+    final ruleOrigin =
+        useFallback ? 'ruleSearch(fallback:ruleExplore empty)' : 'ruleExplore';
+    int? matchedNodeCount;
+    int? bookCount;
+    void emit(String outcome, {Object? error}) {
+      _emitDiagnostic(SourceDiagnostic(
+        requestId: requestId,
+        sourceId: SourceDiagnostic.sourceIdOf(source.bookSourceUrl),
+        timestamp: DateTime.now().toIso8601String(),
+        sourceName: SourceDiagnostic.sanitizeName(source.bookSourceName),
+        stage: 'explore',
+        rawUrl: SourceDiagnostic.sanitizeUrl(trace.rawUrl),
+        resolvedUrl: SourceDiagnostic.sanitizeUrl(trace.resolvedUrl),
+        finalUrl: SourceDiagnostic.sanitizeUrl(trace.finalUrl),
+        status: trace.status,
+        responseLength: trace.responseLength,
+        ruleOrigin: ruleOrigin,
+        matchedNodeCount: matchedNodeCount,
+        bookCount: bookCount,
+        outcome: outcome,
+        errorKind: SourceDiagnostic.errorKindOf(error),
+        phase: trace.phase,
+        bridge: '${jsEngine.runtimeType}',
+        config: _diagnosticConfig(source),
+        error: error == null ? '' : SourceDiagnostic.sanitizeError(error),
+        page: page,
+        elapsedMs: DateTime.now().difference(started).inMilliseconds,
+      ));
+    }
+
+    try {
+      if (!source.enabledExplore) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '该书源已禁用发现（enabledExplore=false，配置错误），未发起请求');
+      }
+      if (source.exploreUrl.trim().isEmpty) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '该书源未配置发现地址（exploreUrl 为空，配置错误），未发起请求');
+      }
+      if (categoryUrl.trim().isEmpty) {
+        // Never synthesise an address from an empty category URL
+        // (no '<base>/explore', no source home page).
+        throw SourceException(source.bookSourceName, 'explore',
+            '发现分类 URL 为空（配置错误），未发起请求');
+      }
+      if (exploreRule.bookList.trim().isEmpty) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '该书源未配置发现列表规则（ruleExplore 与 ruleSearch 的 '
+            'bookList 均为空，配置错误），未发起请求');
+      }
+      final deadline = DateTime.now().add(exploreListBudget);
+      final books = await _withDeadline(
+          source,
+          'explore',
+          deadline,
+          _explore(source, categoryUrl, page, cancelToken, infoMap,
+              deadline, exploreRule, trace, (parsed) {
+            matchedNodeCount = parsed.matchedNodeCount;
+            bookCount = parsed.books.length;
+          }));
+      lastExploreRuleOrigin = ruleOrigin;
+      lastExploreNotice = useFallback
+          ? '该书源未配置 ruleExplore，已回退使用 ruleSearch 解析发现列表'
+          : '';
+      emit(books.isEmpty ? 'empty' : 'ok');
+      return books;
+    } catch (e) {
+      emit(_diagnosticOutcome(e), error: e);
+      rethrow;
+    }
   }
 
   Future<List<SearchBook>> _explore(
@@ -1200,36 +1478,48 @@ class SourceService {
       int page,
       CancelToken? cancelToken,
       Map<String, dynamic> infoMap,
-      DateTime deadline) async {
+      DateTime deadline,
+      SearchRule exploreRule,
+      SourceFetchTrace trace,
+      void Function(
+              ({List<SearchBook> books, int matchedNodeCount}) parsed)
+          onParsed) async {
     final rule = await _fetchRule(source, categoryUrl, 'explore',
         page: page,
         cancelToken: cancelToken,
         deadline: deadline,
         scene: 'explore',
         maxRetries: 1,
+        trace: trace,
         extra: _infoMapExtra(infoMap));
-    // Many sources leave ruleExplore empty and reuse ruleSearch (起点).
-    final exploreRule = source.ruleExplore.bookList.trim().isEmpty
-        ? source.ruleSearch
-        : source.ruleExplore;
     _checkDeadline(source, 'explore', deadline);
-    final books = await _parseBookList(source, rule, exploreRule,
+    final parsed = await _parseBookList(source, rule, exploreRule,
         cancelToken: cancelToken,
         deadline: deadline,
         extra: _infoMapExtra(infoMap),
         page: page);
+    onParsed(parsed);
+    final books = parsed.books;
     if (books.isEmpty) {
       // Do not re-run the list rule for diagnostics: a JS bookList
       // would repeat its requests (and queue behind other sources).
-      final nodes = exploreRule.bookList.trim().isEmpty ? 0 : _lastNodeCount;
+      // The HTTP status is part of the reason, so an error-status
+      // body that slipped through the usable-content escape (e.g.
+      // a content-rich 404) is never disguised as a plain empty.
+      final nodes = parsed.matchedNodeCount;
       final listRule = exploreRule.bookList.trim();
       final shownRule =
           listRule.length > 80 ? '${listRule.substring(0, 80)}…' : listRule;
+      final origin = source.ruleExplore.bookList.trim().isEmpty
+          ? '，规则来源 ruleSearch（ruleExplore 为空，已回退）'
+          : '，规则来源 ruleExplore';
+      final statusNote =
+          trace.status == null ? '' : '，HTTP ${trace.status}';
       lastEmptyReason = nodes == 0
           ? '列表规则未匹配到任何节点(bookList: $shownRule)，'
-              '响应长度 ${rule.content.length}'
+              '响应长度 ${rule.content.length}$statusNote$origin'
           : '匹配到 $nodes 个节点但书名/链接为空(name: ${exploreRule.name}, '
-              'bookUrl: ${exploreRule.bookUrl})';
+              'bookUrl: ${exploreRule.bookUrl})$statusNote$origin';
     } else {
       lastEmptyReason = '';
     }
@@ -1250,10 +1540,54 @@ class SourceService {
       {Map<String, dynamic> infoMap = const {},
       CancelToken? cancelToken,
       String key = '',
-      int page = 1}) {
+      int page = 1}) async {
+    final requestId = ++_nextRequestId;
+    final started = DateTime.now();
+    final trace = SourceFetchTrace()..phase = 'action';
+    void emit(String outcome, {Object? error}) {
+      trace.status ??= int.tryParse(
+          RegExp(r'HTTP[/ ](\d{3})\b')
+                  .firstMatch('${error ?? ''}')
+                  ?.group(1) ??
+              '');
+      _emitDiagnostic(SourceDiagnostic(
+        requestId: requestId,
+        sourceId: SourceDiagnostic.sourceIdOf(source.bookSourceUrl),
+        timestamp: DateTime.now().toIso8601String(),
+        sourceName: SourceDiagnostic.sanitizeName(source.bookSourceName),
+        stage: 'exploreAction',
+        // The action is a script: length only, never its text.
+        rawUrl: '<script len=${action.length}>',
+        finalUrl: SourceDiagnostic.sanitizeUrl(trace.finalUrl),
+        status: trace.status,
+        responseLength: trace.responseLength,
+        ruleOrigin: 'exploreUrl.action',
+        outcome: outcome,
+        errorKind: SourceDiagnostic.errorKindOf(error),
+        phase: 'action',
+        bridge: '${jsEngine.runtimeType}',
+        config: _diagnosticConfig(source),
+        error: error == null ? '' : SourceDiagnostic.sanitizeError(error),
+        page: page,
+        elapsedMs: DateTime.now().difference(started).inMilliseconds,
+      ));
+    }
+
     final deadline = DateTime.now().add(exploreListBudget);
     final extra = _infoMapExtra(infoMap);
     Future<String> run() async {
+      if (!source.enabledExplore) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '该书源已禁用发现（enabledExplore=false，配置错误），未发起请求');
+      }
+      if (source.exploreUrl.trim().isEmpty) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '该书源未配置发现地址（exploreUrl 为空，配置错误），未发起请求');
+      }
+      if (action.trim().isEmpty) {
+        throw SourceException(source.bookSourceName, 'explore',
+            '发现动作脚本为空（配置错误），未发起请求');
+      }
       await _evalHeaderJs(source,
           throwOnError: true,
           stage: 'explore',
@@ -1261,7 +1595,8 @@ class SourceService {
           deadline: deadline,
           extra: extra,
           key: key,
-          page: page);
+          page: page,
+          trace: trace);
       _checkDeadline(source, 'explore', deadline);
       return jsEngine.eval(
           action,
@@ -1270,10 +1605,18 @@ class SourceService {
               page: page,
               extra: extra,
               cancelToken: cancelToken,
-              deadline: deadline));
+              deadline: deadline,
+              trace: trace));
     }
 
-    return _withDeadline(source, 'explore', deadline, run());
+    try {
+      final result = await _withDeadline(source, 'explore', deadline, run());
+      emit('ok');
+      return result;
+    } catch (e) {
+      emit(_diagnosticOutcome(e), error: e);
+      rethrow;
+    }
   }
 
   /// JSON decode tolerating single-quoted strings and trailing

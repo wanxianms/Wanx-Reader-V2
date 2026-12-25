@@ -2,6 +2,7 @@ package com.wanx.reader.v2
 
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.Keep
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
@@ -50,10 +51,10 @@ import java.util.zip.InflaterInputStream
  *   child scope     wrapper script runs here; window/self/globalThis
  *                   point at the child itself, so every assignment the
  *                   wrapper makes on window.* lands on a per-eval
- *                   object, never on the sealed shared scope.
+ *                   object, never on a scope shared with other evals.
  *     parentScope = libScope
  *   libScope        per-eval jsLib execution scope (parentScope null,
- *                   prototype = sealed shared scope). The compiled
+ *                   prototype = per-eval standard scope). The compiled
  *                   jsLib (cached by content hash) execs here, and the
  *                   Legado bindings (java/source/result/cache/baseUrl/
  *                   cookie/book/chapter/src/nextChapterUrl/...) are
@@ -61,12 +62,15 @@ import java.util.zip.InflaterInputStream
  *                   the wrapper scope object, so bare references inside
  *                   jsLib functions resolve to this eval's bindings.
  *                   Implicit globals also land here (it is the top
- *                   scope), instead of throwing on the sealed shared
- *                   scope. Discarded after the eval: no cross-source
+ *                   scope), instead of throwing on the sealed
+ *                   standard scope. Discarded after the eval: no cross-source
  *                   state, and concurrent evals of different sources
  *                   each get their own libScope + bindings.
- *   shared scope    sealed standard objects + pure polyfills only,
- *                   reached through libScope's prototype chain.
+ *   standard scope  fresh standard objects + pure polyfills per eval
+ *                   (never cached/shared), reached through
+ *                   libScope's prototype chain, so prototype
+ *                   pollution (Object.prototype, String.prototype
+ *                   wrappers, ...) dies with the eval.
  *
  * Channel protocol (Dart side):
  *
@@ -120,7 +124,10 @@ import java.util.zip.InflaterInputStream
  *                                      per-eval jar also applies them to
  *                                      later ajax calls in the same eval.
  *   Eval errors: RHINO_CANCELLED / RHINO_TIMEOUT / RHINO_BUSY /
- *   RHINO_DUPLICATE_EVAL_ID / RHINO_BAD_ARGS / RHINO_ERROR. Dart must
+ *   RHINO_DUPLICATE_EVAL_ID / RHINO_BAD_ARGS / RHINO_ERROR /
+ *   RHINO_BRIDGE_MISSING (bridge self-check failed; message carries
+ *   the stage, register or prelude, the scope, child or lib, and the
+ *   missing names). Dart must
  *   not fall back to WebView for RHINO_CANCELLED/RHINO_TIMEOUT.
  *
  * JS bridge surface used by the wrapper (unchanged names):
@@ -149,6 +156,7 @@ import java.util.zip.InflaterInputStream
  *                           bodyCharset (request body encoding,
  *                           default UTF-8).
  */
+@Keep
 class RhinoJsChannel(private val channel: MethodChannel) :
     MethodChannel.MethodCallHandler {
 
@@ -462,7 +470,9 @@ class RhinoJsChannel(private val channel: MethodChannel) :
     }
 
     /** Bridge object exposed to scripts for toast callbacks. */
+    @Keep
     inner class ToastBridge {
+        @Keep
         @Suppress("unused")
         fun toast(message: String) {
             mainHandler.post { channel.invokeMethod("toast", message) }
@@ -478,24 +488,21 @@ class RhinoJsChannel(private val channel: MethodChannel) :
             ): Boolean = size > MAX_CACHED_LIBS
         }
 
-    @Volatile
-    private var sharedScope: ScriptableObject? = null
-
     /**
-     * Sealed shared scope: standard objects + pure polyfills only.
-     * No window/self/globalThis and no mutable browser shims live
-     * here, so nothing per-eval ever writes to a sealed object.
+     * Fresh standard-object scope for one eval: standard objects +
+     * pure polyfills only, built anew every eval and never cached.
+     * A globally shared scope would let one source pollute
+     * Object.prototype / String.prototype for every later source;
+     * here such mutations (including wrapper-injected helpers like
+     * String.prototype.getBytes) only affect this eval and are
+     * discarded with it. No window/self/globalThis and no mutable
+     * browser shims live here.
      */
-    private fun sharedScope(cx: Context): ScriptableObject {
-        sharedScope?.let { return it }
-        synchronized(this) {
-            sharedScope?.let { return it }
-            val scope = cx.initStandardObjects()
-            cx.evaluateString(scope, SHARED_PRELUDE, "wanx-prelude", 1, null)
-            scope.sealObject()
-            sharedScope = scope
-            return scope
-        }
+    private fun standardScope(cx: Context): ScriptableObject {
+        val scope = cx.initStandardObjects()
+        cx.evaluateString(scope, SHARED_PRELUDE, "wanx-prelude", 1, null)
+        scope.sealObject()
+        return scope
     }
 
     private fun compiledLib(cx: Context, jsLib: String): Script? {
@@ -550,29 +557,180 @@ class RhinoJsChannel(private val channel: MethodChannel) :
     }
 
     /**
+     * JS-visible bridge function backed directly by a Kotlin lambda.
+     * Registering bridges this way involves no JS->Java reflection
+     * by method name, so R8 renaming of the bridge classes/methods,
+     * class-visibility rules or the class shutter cannot hide
+     * evalLib/fetch/toast from scripts (the failure mode where JS
+     * reported "cannot find function evalLib in object ...").
+     * @Keep on the bridge classes plus the proguard keep rules are
+     * defence in depth, not the only line of defence.
+     */
+    private class BridgeFunction(
+        private val handler: (Array<out Any?>) -> Any,
+    ) : BaseFunction() {
+        override fun call(
+            cx: Context?,
+            scope: Scriptable?,
+            thisObj: Scriptable?,
+            args: Array<out Any?>?,
+        ): Any = handler(args ?: emptyArray<Any?>())
+    }
+
+    /**
+     * Bridge object whose methods are read-only [BridgeFunction]s.
+     * Every bridge also carries a side-effect-free ping() returning
+     * "ok", so the bridge self-check can prove the JS->Kotlin call
+     * path really works (not just typeof) without executing jsLib,
+     * firing a network request or showing a toast.
+     */
+    private class BridgeObject(
+        private val bridgeName: String,
+        methods: Map<String, (Array<out Any?>) -> Any>,
+    ) : ScriptableObject() {
+        init {
+            defineProperty(
+                "ping", BridgeFunction { "ok" },
+                ScriptableObject.READONLY or
+                    ScriptableObject.PERMANENT,
+            )
+            for ((name, handler) in methods) {
+                defineProperty(
+                    name, BridgeFunction(handler),
+                    ScriptableObject.READONLY or
+                        ScriptableObject.PERMANENT,
+                )
+            }
+        }
+
+        override fun getClassName(): String = bridgeName
+    }
+
+    /** Defines [name] on [scope] as read-only + permanent. */
+    private fun defineReadOnly(scope: Scriptable, name: String, value: Any) {
+        val obj = scope as? ScriptableObject
+        if (obj != null) {
+            obj.defineProperty(
+                name, value,
+                ScriptableObject.READONLY or ScriptableObject.PERMANENT,
+            )
+        } else {
+            ScriptableObject.putProperty(scope, name, value)
+        }
+    }
+
+    /** Marks an existing own property read-only + permanent. */
+    private fun makeReadOnly(scope: Scriptable, name: String) {
+        val obj = scope as? ScriptableObject ?: return
+        if (!obj.has(name, obj)) return
+        try {
+            obj.setAttributes(
+                name,
+                ScriptableObject.READONLY or ScriptableObject.PERMANENT,
+            )
+        } catch (e: Exception) {
+            // Already permanent/read-only: nothing more to lock down.
+        }
+    }
+
+    private fun strArg(args: Array<out Any?>, index: Int): String =
+        args.getOrNull(index)?.let { Context.toString(it) } ?: ""
+
+    /**
+     * Bridge self-check: run from JS in one scope (child or lib)
+     * right after registration (stage=register) and again after the
+     * per-eval prelude (stage=prelude). It really calls each
+     * bridge's ping() and checks the "ok" return value, and really
+     * calls evalLib itself with the per-eval probe token (see
+     * [LibBridge.evalLib]): ping alone proved a sibling method was
+     * reachable, not the exact entry point whose absence was the
+     * original failure. The probe neither executes jsLib nor
+     * injects bindings, so it cannot disturb the real first
+     * evalLib call that follows.
+     * A failure aborts the eval with RHINO_BRIDGE_MISSING naming
+     * the stage, scope and missing entries, instead of surfacing
+     * later as an opaque script error inside a book source.
+     */
+    private fun verifyBridges(
+        cx: Context,
+        scope: Scriptable,
+        scopeName: String,
+        stage: String,
+        checkScript: String,
+    ) {
+        val bad = Context.toString(
+            cx.evaluateString(
+                scope, checkScript,
+                "wanx-bridge-check-$stage-$scopeName", 1, null,
+            ),
+        )
+        if (bad.isNotEmpty()) {
+            throw EvalAbort(
+                "RHINO_BRIDGE_MISSING",
+                "RHINO_BRIDGE_MISSING stage=$stage scope=$scopeName" +
+                    " missing=$bad（Rhino 桥接自检失败）",
+            )
+        }
+    }
+
+    /**
      * Runs the cached compiled jsLib in this eval's libScope, after
      * injecting the Legado bindings into libScope as live
      * getter/setters. Bindings are per-eval (libScope is created per
      * eval), so concurrent evals never overwrite each other's
-     * java/source/result/... and nothing is written to the shared
-     * sealed scope.
+     * java/source/result/... and nothing is written to the
+     * per-eval standard scope.
      */
+    @Keep
     inner class LibBridge(
         private val cx: Context,
         private val childScope: Scriptable,
         private val libScope: Scriptable,
         private val lib: Script?,
+        private val probeToken: Any,
     ) {
+        @Keep
         @Suppress("unused")
-        fun evalLib(): Any? = runLib(childScope)
+        fun evalLib(scope: Any?): Any? {
+            // Self-check probe: identity against the per-eval token
+            // object registered read-only as __wanxBridgeProbe.
+            // Returns before any binding injection / jsLib exec, so
+            // probing never counts as jsLib initialization. A user
+            // script passing the token only skips its own jsLib.
+            if (scope === probeToken) return "ok"
+            return runLib(scope as? Scriptable ?: childScope)
+        }
 
-        @Suppress("unused")
-        fun evalLib(scope: Any?): Any? =
-            runLib(scope as? Scriptable ?: childScope)
+        // jsLib initialization state for THIS eval. The wrapper
+        // calls __wanxEvalLib once, but rule scripts / chained
+        // rules can call it again in the same eval; re-executing
+        // top-level jsLib would repeat its side effects (ajax,
+        // counters) and throw on let/const redeclaration.
+        // Legado semantics: jsLib execs once into its scope and
+        // its functions read live bindings at call time, so later
+        // calls only re-inject bindings from the new scope.
+        private var libInitialized = false
+        private var libResult: Any? = null
+        private var libFailure: Throwable? = null
 
         private fun runLib(bindingSource: Scriptable): Any? {
             injectBindings(bindingSource)
-            return lib?.exec(cx, libScope)
+            if (libInitialized) return libResult
+            libFailure?.let { throw it }
+            return try {
+                val result = lib?.exec(cx, libScope)
+                libResult = result
+                libInitialized = true
+                result
+            } catch (t: Throwable) {
+                // Do not re-exec a half-initialized jsLib on the
+                // next call (duplicate side effects / redeclaration
+                // noise); surface the original failure instead.
+                // Cancellation/timeout Errors are not cached: the
+                // eval is being aborted anyway.
+                if (t !is Error) libFailure = t
+                throw t
+            }
         }
 
         private fun injectBindings(source: Scriptable) {
@@ -619,27 +777,19 @@ class RhinoJsChannel(private val channel: MethodChannel) :
             cx.optimizationLevel = -1
             cx.languageVersion = Context.VERSION_ES6
             cx.maximumInterpreterStackDepth = 1000
+            // Book-source scripts are user-imported: whitelist-only
+            // class access (see isVisibleClass). Filesystem, network,
+            // process, reflection, android.*, kotlin.* and Rhino
+            // internals are all invisible to scripts.
             cx.setClassShutter(ClassShutter { className ->
-                // Book-source scripts are user-imported: keep them
-                // away from filesystem/process/reflection. The
-                // wrapper provides its own Packages shim for the
-                // crypto/string classes sources actually use.
-                !className.startsWith("java.io.") &&
-                    !className.startsWith("java.nio.file") &&
-                    !className.startsWith("java.net.") &&
-                    !className.startsWith("java.lang.reflect") &&
-                    className != "java.lang.Runtime" &&
-                    className != "java.lang.ProcessBuilder" &&
-                    className != "java.lang.Class" &&
-                    className != "java.lang.ClassLoader" &&
-                    className != "java.lang.System"
+                isVisibleClass(className)
             })
-            val shared = sharedScope(cx)
+            val standard = standardScope(cx)
             // libScope: top scope for this eval (implicit globals land
-            // here), standard objects reached via the sealed shared
-            // prototype. child: wrapper execution scope on top of it.
-            val libScope = cx.newObject(shared)
-            libScope.prototype = shared
+            // here), standard objects reached via the per-eval
+            // standard prototype. child: wrapper scope on top of it.
+            val libScope = cx.newObject(standard)
+            libScope.prototype = standard
             libScope.parentScope = null
             val child = cx.newObject(libScope)
             child.parentScope = libScope
@@ -652,15 +802,78 @@ class RhinoJsChannel(private val channel: MethodChannel) :
                 ScriptableObject.putProperty(scope, "self", child)
                 ScriptableObject.putProperty(scope, "globalThis", child)
             }
-            // Bridge objects live only on the child scope.
-            ScriptableObject.putProperty(child, "__wanxToastBridge", ToastBridge())
-            ScriptableObject.putProperty(
-                child, "__wanxAjaxBridge", AjaxBridge(job),
+            // The same bridge objects are registered read-only/
+            // permanent on both the child scope and libScope
+            // (wrapper/jsLib code cannot overwrite them), wrapping
+            // Kotlin lambdas via BridgeObject, so no reflection by
+            // method name is involved and jsLib functions resolving
+            // bare bridge names in libScope hit the same objects.
+            // Self-checked in both scopes immediately after.
+            val toastBridge = ToastBridge()
+            val ajaxBridge = AjaxBridge(job)
+            val bridgeProbe = BridgeObject("__wanxBridgeProbe", emptyMap())
+            bridgeProbe.parentScope = child
+            val libBridge = LibBridge(
+                cx, child, libScope, compiledLib(cx, job.jsLib),
+                bridgeProbe,
             )
-            ScriptableObject.putProperty(
-                child, "__wanxLibBridge",
-                LibBridge(cx, child, libScope, compiledLib(cx, job.jsLib)),
+            fun bridge(
+                name: String,
+                methods: Map<String, (Array<out Any?>) -> Any>,
+            ): BridgeObject {
+                val obj = BridgeObject(name, methods)
+                obj.parentScope = child
+                obj.prototype = try {
+                    ScriptableObject.getObjectPrototype(child)
+                } catch (e: Exception) {
+                    null
+                }
+                return obj
+            }
+            val toastBridgeObj = bridge(
+                "__wanxToastBridge",
+                mapOf(
+                    "toast" to { args: Array<out Any?> ->
+                        toastBridge.toast(strArg(args, 0))
+                        Undefined.instance
+                    },
+                ),
             )
+            val ajaxBridgeObj = bridge(
+                "__wanxAjaxBridge",
+                mapOf(
+                    "fetch" to { args: Array<out Any?> ->
+                        ajaxBridge.fetch(strArg(args, 0), strArg(args, 1))
+                    },
+                    // JSON text, exactly what String(JSONObject)
+                    // produced when this was a reflected method.
+                    "fetchFull" to { args: Array<out Any?> ->
+                        ajaxBridge
+                            .fetchFull(strArg(args, 0), strArg(args, 1))
+                            .toString()
+                    },
+                    "fetchAll" to { args: Array<out Any?> ->
+                        ajaxBridge.fetchAll(strArg(args, 0))
+                    },
+                ),
+            )
+            val libBridgeObj = bridge(
+                "__wanxLibBridge",
+                mapOf(
+                    "evalLib" to { args: Array<out Any?> ->
+                        libBridge.evalLib(args.firstOrNull())
+                            ?: Undefined.instance
+                    },
+                ),
+            )
+            for (scope in listOf(child, libScope)) {
+                defineReadOnly(scope, "__wanxToastBridge", toastBridgeObj)
+                defineReadOnly(scope, "__wanxAjaxBridge", ajaxBridgeObj)
+                defineReadOnly(scope, "__wanxLibBridge", libBridgeObj)
+                defineReadOnly(scope, "__wanxBridgeProbe", bridgeProbe)
+            }
+            verifyBridges(cx, child, "child", "register", BRIDGE_CHECK_REGISTER)
+            verifyBridges(cx, libScope, "lib", "register", BRIDGE_CHECK_REGISTER)
             // Mutable browser shims are per-eval (child scope), never
             // shared: storage/document state must not cross sources.
             cx.evaluateString(child, PER_EVAL_PRELUDE, "wanx-per-eval", 1, null)
@@ -675,6 +888,27 @@ class RhinoJsChannel(private val channel: MethodChannel) :
                     ScriptableObject.putProperty(libScope, name, value)
                 }
             }
+            // Prelude bridge entry points are mirrored (same function
+            // objects) into libScope and locked read-only/permanent
+            // on both scopes, whichever scope the declarations
+            // landed on, so wrapper or jsLib assignments cannot
+            // clobber them and jsLib code can call them bare; then
+            // the whole bridge surface is ping-checked again in
+            // both scopes.
+            for (name in BRIDGE_ENTRY_POINTS) {
+                val value = ScriptableObject.getProperty(child, name)
+                if (value == Scriptable.NOT_FOUND) continue
+                for (scope in listOf(child, libScope)) {
+                    val obj = scope as? ScriptableObject
+                    if (obj != null && obj.has(name, obj)) {
+                        makeReadOnly(scope, name)
+                    } else {
+                        defineReadOnly(scope, name, value)
+                    }
+                }
+            }
+            verifyBridges(cx, child, "child", "prelude", BRIDGE_CHECK_PRELUDE)
+            verifyBridges(cx, libScope, "lib", "prelude", BRIDGE_CHECK_PRELUDE)
             seedLocation(child, job.baseUrl)
             val value = cx.evaluateString(child, job.script, "wanx-source", 1, null)
             return Context.toString(value)
@@ -744,14 +978,30 @@ class RhinoJsChannel(private val channel: MethodChannel) :
      * codes, and charset-aware decoding (options > Content-Type >
      * meta > heuristic, GBK family via GB18030).
      */
+    @Keep
     inner class AjaxBridge(private val job: EvalJob) {
         private val jar = CookieJar(job)
 
+        /**
+         * java.ajax body: an HTTP 404 is a hard failure here (the
+         * 404 page body must not be handed to the source as a
+         * successful result). fetchFull/fetchAll keep returning the
+         * real code/body so connect/ajaxAll callers can inspect it.
+         */
+        @Keep
         @Suppress("unused")
-        fun fetch(url: String, optionsJson: String): String =
-            fetchFullInternal(url, parseOptions(optionsJson))
-                .getString("body")
+        fun fetch(url: String, optionsJson: String): String {
+            val result = fetchFullInternal(url, parseOptions(optionsJson))
+            if (result.optInt("code") == 404) {
+                throw AjaxException(
+                    "java.ajax 请求失败 HTTP 404" +
+                        "(${result.optString("url", url)})",
+                )
+            }
+            return result.getString("body")
+        }
 
+        @Keep
         @Suppress("unused")
         fun fetchFull(url: String, optionsJson: String): JSONObject =
             fetchFullInternal(url, parseOptions(optionsJson))
@@ -762,6 +1012,7 @@ class RhinoJsChannel(private val channel: MethodChannel) :
          * {ok:true, body, code, message, headers, url, setCookies} or
          * {ok:false, error, url} — failures are never empty bodies.
          */
+        @Keep
         @Suppress("unused")
         fun fetchAll(requestsJson: String): String {
             val requests = JSONArray(requestsJson)
@@ -1000,6 +1251,7 @@ class RhinoJsChannel(private val channel: MethodChannel) :
                         continue
                     }
                     val bytes = readBody(conn, code)
+                    reportHttpStatus(url, code, bytes.size)
                     val text = decodeBody(
                         bytes,
                         options.optString("charset", ""),
@@ -1143,6 +1395,20 @@ class RhinoJsChannel(private val channel: MethodChannel) :
             hostGates.entries.removeIf { it.value.nextStartMs < cutoff }
         }
 
+        /** Real status of a completed sync-ajax response, for
+         * Dart-side diagnostics (categories/list). Observational
+         * only; the script result is unchanged. */
+        private fun reportHttpStatus(url: String, code: Int, length: Int) {
+            val payload = HashMap<String, Any?>()
+            payload["evalId"] = job.evalId
+            payload["status"] = code
+            payload["url"] = url
+            payload["length"] = length
+            mainHandler.post {
+                channel.invokeMethod("httpStatus", payload)
+            }
+        }
+
         private fun reportCookies(
             url: String,
             host: String,
@@ -1269,6 +1535,7 @@ class RhinoJsChannel(private val channel: MethodChannel) :
                 var secure = false
                 var expiresAtMs = Long.MAX_VALUE
                 var delete = value.isEmpty()
+                var reject = false
                 for (attr in parts.drop(1)) {
                     val kv = attr.split('=', limit = 2)
                     val attrName = kv[0].trim().lowercase()
@@ -1276,15 +1543,24 @@ class RhinoJsChannel(private val channel: MethodChannel) :
                     when (attrName) {
                         "domain" -> {
                             val d = attrValue.lowercase()
-                                .removePrefix(".")
-                            // Reject cookies for unrelated domains.
-                            if (d.isNotEmpty() &&
-                                (host == d || host.endsWith(".$d"))
-                            ) {
-                                domain = d
-                                hostOnly = false
-                            } else {
-                                delete = true
+                                .removePrefix(".").removeSuffix(".")
+                            when {
+                                // Public suffix (com, co.uk,
+                                // github.io, ...): the whole cookie
+                                // is dropped, never stored, so one
+                                // site cannot plant cookies for every
+                                // site under the suffix.
+                                d.isNotEmpty() && isPublicSuffix(d) ->
+                                    reject = true
+                                // Legit parent domain (or the host
+                                // itself): accept as a domain cookie.
+                                d.isNotEmpty() &&
+                                    (host == d || host.endsWith(".$d")) -> {
+                                    domain = d
+                                    hostOnly = false
+                                }
+                                // Unrelated domain: reject.
+                                else -> delete = true
                             }
                         }
                         "path" -> if (attrValue.startsWith("/")) {
@@ -1312,6 +1588,7 @@ class RhinoJsChannel(private val channel: MethodChannel) :
                         }
                     }
                 }
+                if (reject) continue
                 put(
                     Cookie(
                         name = name,
@@ -1398,6 +1675,396 @@ class RhinoJsChannel(private val channel: MethodChannel) :
             "setInterval", "clearTimeout", "clearInterval",
             "addEventListener", "removeEventListener", "alert",
             "flutter_inappwebview",
+        )
+
+        /** Prelude functions delegating to the native bridges. */
+        private val BRIDGE_ENTRY_POINTS = listOf(
+            "__wanxEvalLib", "__wanxAjaxSync", "__wanxAjaxFullSync",
+            "__wanxAjaxAllSync",
+        )
+
+        // Bridge self-check scripts (see verifyBridges): really call
+        // evalLib with the probe token and each other bridge's
+        // ping() (never fetch/toast themselves, so no jsLib
+        // execution, network or toast side effects) and
+        // verify the "ok" return; return a comma list of
+        // "name=typeof/ping:..." for every broken entry point, empty
+        // string when the surface is intact. Run in both scopes.
+        private const val BRIDGE_CHECK_REGISTER = """
+(function () {
+  var bad = [];
+  function check(label, bridge, method) {
+    var ok = false, actual = 'undefined';
+    try {
+      if (bridge) {
+        actual = typeof bridge[method];
+        ok = typeof bridge[method] === 'function' &&
+          typeof bridge.ping === 'function' &&
+          bridge.ping() === 'ok';
+        if (!ok) {
+          actual += '/ping:' + (typeof bridge.ping === 'function'
+            ? String(bridge.ping()) : typeof bridge.ping);
+        }
+      }
+    } catch (e) {
+      ok = false;
+      actual = 'error:' + (e && e.message ? e.message : e);
+    }
+    if (!ok) bad.push(label + '=' + actual);
+  }
+  (function () {
+    var ok = false, actual = 'undefined';
+    try {
+      actual = typeof __wanxLibBridge.evalLib;
+      ok = actual === 'function' &&
+        __wanxLibBridge.evalLib(__wanxBridgeProbe) === 'ok';
+      if (!ok) actual += '/probe:' +
+        String(__wanxLibBridge.evalLib(__wanxBridgeProbe));
+    } catch (e) {
+      ok = false;
+      actual = 'error:' + (e && e.message ? e.message : e);
+    }
+    if (!ok) bad.push('__wanxLibBridge.evalLib=' + actual);
+  })();
+  check('__wanxAjaxBridge.fetch',
+    typeof __wanxAjaxBridge !== 'undefined' ? __wanxAjaxBridge : null,
+    'fetch');
+  check('__wanxAjaxBridge.fetchFull',
+    typeof __wanxAjaxBridge !== 'undefined' ? __wanxAjaxBridge : null,
+    'fetchFull');
+  check('__wanxAjaxBridge.fetchAll',
+    typeof __wanxAjaxBridge !== 'undefined' ? __wanxAjaxBridge : null,
+    'fetchAll');
+  check('__wanxToastBridge.toast',
+    typeof __wanxToastBridge !== 'undefined' ? __wanxToastBridge : null,
+    'toast');
+  return bad.join(',');
+})()
+"""
+
+        private const val BRIDGE_CHECK_PRELUDE = """
+(function () {
+  var bad = [];
+  function check(label, bridge, method) {
+    var ok = false, actual = 'undefined';
+    try {
+      if (bridge) {
+        actual = typeof bridge[method];
+        ok = typeof bridge[method] === 'function' &&
+          typeof bridge.ping === 'function' &&
+          bridge.ping() === 'ok';
+        if (!ok) {
+          actual += '/ping:' + (typeof bridge.ping === 'function'
+            ? String(bridge.ping()) : typeof bridge.ping);
+        }
+      }
+    } catch (e) {
+      ok = false;
+      actual = 'error:' + (e && e.message ? e.message : e);
+    }
+    if (!ok) bad.push(label + '=' + actual);
+  }
+  (function () {
+    var ok = false, actual = 'undefined';
+    try {
+      actual = typeof __wanxLibBridge.evalLib;
+      ok = actual === 'function' &&
+        __wanxLibBridge.evalLib(__wanxBridgeProbe) === 'ok';
+      if (!ok) actual += '/probe:' +
+        String(__wanxLibBridge.evalLib(__wanxBridgeProbe));
+    } catch (e) {
+      ok = false;
+      actual = 'error:' + (e && e.message ? e.message : e);
+    }
+    if (!ok) bad.push('__wanxLibBridge.evalLib=' + actual);
+  })();
+  check('__wanxAjaxBridge.fetch',
+    typeof __wanxAjaxBridge !== 'undefined' ? __wanxAjaxBridge : null,
+    'fetch');
+  check('__wanxAjaxBridge.fetchFull',
+    typeof __wanxAjaxBridge !== 'undefined' ? __wanxAjaxBridge : null,
+    'fetchFull');
+  check('__wanxAjaxBridge.fetchAll',
+    typeof __wanxAjaxBridge !== 'undefined' ? __wanxAjaxBridge : null,
+    'fetchAll');
+  check('__wanxToastBridge.toast',
+    typeof __wanxToastBridge !== 'undefined' ? __wanxToastBridge : null,
+    'toast');
+  function need(label, ok, actual) { if (!ok) bad.push(label + '=' + actual); }
+  (function () {
+    var ok = false, actual = typeof __wanxEvalLib;
+    try {
+      ok = actual === 'function' &&
+        __wanxEvalLib(__wanxBridgeProbe) === 'ok';
+      if (!ok && actual === 'function') {
+        actual += '/probe:' + String(__wanxEvalLib(__wanxBridgeProbe));
+      }
+    } catch (e) {
+      ok = false;
+      actual = 'error:' + (e && e.message ? e.message : e);
+    }
+    need('__wanxEvalLib', ok, actual);
+  })();
+  need('__wanxAjaxSync', typeof __wanxAjaxSync === 'function',
+    typeof __wanxAjaxSync);
+  need('__wanxAjaxFullSync', typeof __wanxAjaxFullSync === 'function',
+    typeof __wanxAjaxFullSync);
+  need('__wanxAjaxAllSync', typeof __wanxAjaxAllSync === 'function',
+    typeof __wanxAjaxAllSync);
+  return bad.join(',');
+})()
+"""
+
+        /**
+         * ClassShutter whitelist: the only Java classes scripts may
+         * reach (via Packages/java.*). Explicit class list, NOT
+         * package prefixes: whole-package grants leaked
+         * java.lang.ProcessHandle / StackWalker /
+         * java.lang.management.*, java.util.concurrent.*
+         * (thread pools), java.util.prefs, Scanner, Timer and
+         * ResourceBundle class-loading. Everything not listed —
+         * android.*, org.mozilla.*, kotlin.*, sun.*, jdk.*,
+         * java.io/net/sql/awt, reflection — is invisible.
+         * Nested classes of a listed class stay visible
+         * (Base64$Decoder, Character$UnicodeBlock, ...).
+         * java.util.Base64 stays reachable for atob/btoa.
+         */
+        private fun isVisibleClass(className: String): Boolean {
+            val base = className.substringBefore('$')
+            if (base in VISIBLE_CLASSES) return true
+            return VISIBLE_PACKAGES.any { className.startsWith(it) }
+        }
+
+        /** Subpackages whose whole surface is value-type only. */
+        private val VISIBLE_PACKAGES = listOf(
+            "java.math.", "java.text.", "java.nio.charset.",
+            "java.util.regex.", "javax.crypto.",
+        )
+
+        private val VISIBLE_CLASSES = setOf(
+            // java.lang value types / math / text building.
+            "java.lang.Object", "java.lang.String",
+            "java.lang.StringBuilder", "java.lang.StringBuffer",
+            "java.lang.Character", "java.lang.Boolean",
+            "java.lang.Byte", "java.lang.Short",
+            "java.lang.Integer", "java.lang.Long",
+            "java.lang.Float", "java.lang.Double",
+            "java.lang.Number", "java.lang.Math",
+            "java.lang.StrictMath", "java.lang.Enum",
+            "java.lang.Comparable", "java.lang.Iterable",
+            "java.lang.CharSequence", "java.lang.Appendable",
+            "java.lang.Readable", "java.lang.AutoCloseable",
+            "java.lang.Cloneable", "java.lang.Void",
+            // Exception types scripts may catch / instanceof.
+            "java.lang.Throwable", "java.lang.Exception",
+            "java.lang.RuntimeException",
+            "java.lang.IllegalArgumentException",
+            "java.lang.IllegalStateException",
+            "java.lang.NullPointerException",
+            "java.lang.NumberFormatException",
+            "java.lang.IndexOutOfBoundsException",
+            "java.lang.ArrayIndexOutOfBoundsException",
+            "java.lang.StringIndexOutOfBoundsException",
+            "java.lang.ArithmeticException",
+            "java.lang.ClassCastException",
+            "java.lang.UnsupportedOperationException",
+            "java.lang.InterruptedException",
+            // java.util collections / value types (no concurrent,
+            // prefs, jar/zip, logging, spi, Scanner, Timer).
+            "java.util.ArrayList", "java.util.LinkedList",
+            "java.util.HashMap", "java.util.LinkedHashMap",
+            "java.util.TreeMap", "java.util.HashSet",
+            "java.util.LinkedHashSet", "java.util.TreeSet",
+            "java.util.Hashtable", "java.util.Vector",
+            "java.util.Stack", "java.util.ArrayDeque",
+            "java.util.PriorityQueue", "java.util.BitSet",
+            "java.util.Collections", "java.util.Arrays",
+            "java.util.Objects", "java.util.Optional",
+            "java.util.Comparator", "java.util.Iterator",
+            "java.util.List", "java.util.Map", "java.util.Set",
+            "java.util.Collection", "java.util.Queue",
+            "java.util.Deque", "java.util.ListIterator",
+            "java.util.Map.Entry", "java.util.AbstractMap",
+            "java.util.AbstractList", "java.util.AbstractSet",
+            "java.util.AbstractCollection",
+            "java.util.Base64", "java.util.UUID",
+            "java.util.Date", "java.util.Calendar",
+            "java.util.GregorianCalendar", "java.util.TimeZone",
+            "java.util.Locale", "java.util.Currency",
+            "java.util.Random", "java.util.StringTokenizer",
+            "java.util.StringJoiner",
+            "java.util.HexFormat",
+            // Buffers / digests used by crypto helpers. Exact
+            // classes only: no MessageDigestSpi, no
+            // ByteBufferAs* internal views, no MappedByteBuffer.
+            "java.nio.Buffer", "java.nio.ByteBuffer",
+            "java.nio.CharBuffer", "java.nio.IntBuffer",
+            "java.nio.LongBuffer", "java.nio.FloatBuffer",
+            "java.nio.DoubleBuffer", "java.nio.ShortBuffer",
+            "java.security.MessageDigest",
+            "java.security.SecureRandom",
+        )
+
+        /**
+         * True when [domain] (already lowercased, dot-trimmed) is a
+         * public suffix a site must not set cookies for: a dotless
+         * TLD (com, cn, ...), a known second-level public suffix
+         * (co.uk, com.cn, ...) or a known private suffix
+         * (github.io, appspot.com, ...). Exact match only, so a
+         * registrable domain under a suffix (example.co.uk,
+         * foo.github.io) is still a legitimate cookie domain. This
+         * is a small built-in table, not the full PSL.
+         */
+        private fun isPublicSuffix(domain: String): Boolean =
+            !domain.contains('.') || domain in PUBLIC_SUFFIXES
+
+        private val PUBLIC_SUFFIXES = setOf(
+            // Second-level public suffixes (common ccTLD patterns).
+            "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
+            "sch.uk", "nhs.uk", "police.uk",
+            "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn",
+            "ac.cn", "mil.cn",
+            "com.tw", "org.tw", "net.tw", "edu.tw", "gov.tw",
+            "idv.tw", "game.tw", "ebiz.tw", "club.tw",
+            "com.hk", "org.hk", "net.hk", "edu.hk", "gov.hk",
+            "idv.hk",
+            "com.sg", "org.sg", "net.sg", "edu.sg", "gov.sg",
+            "per.sg",
+            "com.au", "net.au", "org.au", "edu.au", "gov.au",
+            "asn.au", "id.au",
+            "co.jp", "or.jp", "ne.jp", "ac.jp", "go.jp", "ad.jp",
+            "ed.jp", "gr.jp", "lg.jp",
+            "co.kr", "or.kr", "ne.kr", "ac.kr", "go.kr", "re.kr",
+            "pe.kr", "es.kr", "sc.kr", "ms.kr", "hs.kr",
+            "com.br", "net.br", "org.br", "gov.br", "edu.br",
+            "com.mx", "org.mx", "gob.mx", "edu.mx",
+            "com.ar", "net.ar", "org.ar", "gob.ar", "int.ar",
+            "tur.ar",
+            "com.co", "net.co", "org.co", "gov.co", "edu.co",
+            "mil.co", "nom.co",
+            "co.in", "com.in", "net.in", "org.in", "firm.in",
+            "gen.in", "ind.in", "gov.in", "ac.in", "edu.in",
+            "res.in",
+            "co.nz", "org.nz", "net.nz", "ac.nz", "govt.nz",
+            "school.nz", "geek.nz", "gen.nz", "kiwi.nz", "maori.nz",
+            "co.za", "org.za", "net.za", "gov.za", "ac.za",
+            "edu.za", "mil.za", "nom.za", "web.za",
+            "com.tr", "org.tr", "net.tr", "gov.tr", "edu.tr",
+            "mil.tr", "biz.tr", "info.tr", "name.tr", "gen.tr",
+            "com.pl", "net.pl", "org.pl", "gov.pl", "edu.pl",
+            "biz.pl", "info.pl",
+            "com.ua", "net.ua", "org.ua", "gov.ua", "edu.ua",
+            "in.ua",
+            "co.il", "org.il", "net.il", "ac.il", "gov.il",
+            "muni.il", "k12.il",
+            "com.eg", "org.eg", "net.eg", "gov.eg", "edu.eg",
+            "eun.eg", "sci.eg",
+            "com.sa", "org.sa", "net.sa", "gov.sa", "edu.sa",
+            "med.sa", "pub.sa", "sch.sa",
+            "com.pk", "org.pk", "net.pk", "gov.pk", "edu.pk",
+            "fam.pk", "biz.pk", "web.pk",
+            "com.bd", "org.bd", "net.bd", "gov.bd", "ac.bd",
+            "edu.bd", "info.bd", "tv.bd",
+            "com.np", "org.np", "net.np", "gov.np", "edu.np",
+            "info.np", "name.np",
+            "com.lk", "org.lk", "net.lk", "gov.lk", "ac.lk",
+            "edu.lk", "sch.lk", "soc.lk", "web.lk",
+            "com.my", "org.my", "net.my", "gov.my", "edu.my",
+            "mil.my", "name.my",
+            "com.ph", "org.ph", "net.ph", "gov.ph", "edu.ph",
+            "mil.ph", "i.ph",
+            "com.vn", "org.vn", "net.vn", "gov.vn", "edu.vn",
+            "info.vn", "pro.vn", "biz.vn", "health.vn", "name.vn",
+            "co.th", "or.th", "net.th", "ac.th", "go.th", "in.th",
+            "mi.th",
+            "co.id", "or.id", "net.id", "ac.id", "go.id", "sch.id",
+            "mil.id", "web.id", "my.id", "biz.id", "desa.id",
+            "com.ng", "org.ng", "net.ng", "gov.ng", "edu.ng",
+            "sch.ng", "name.ng", "mobi.ng",
+            "com.gh", "org.gh", "net.gh", "gov.gh", "edu.gh",
+            "mil.gh",
+            "co.ke", "or.ke", "ne.ke", "ac.ke", "go.ke", "sc.ke",
+            "me.ke", "info.ke", "mobi.ke",
+            "com.pe", "org.pe", "net.pe", "gob.pe", "edu.pe",
+            "mil.pe", "nom.pe",
+            "com.ve", "org.ve", "net.ve", "gob.ve", "edu.ve",
+            "co.ve", "info.ve", "web.ve",
+            "co.cl", "gob.cl", "gov.cl", "mil.cl",
+            "com.ru", "net.ru", "org.ru", "pp.ru", "ac.ru",
+            "com.by", "gov.by", "mil.by",
+            "com.kz", "org.kz", "net.kz", "edu.kz", "gov.kz",
+            "mil.kz",
+            "com.uz", "org.uz", "net.uz", "gov.uz",
+            "com.mm", "org.mm", "net.mm", "gov.mm", "edu.mm",
+            "com.kh", "org.kh", "net.kh", "gov.kh", "edu.kh",
+            "mil.kh", "per.kh",
+            "com.la", "org.la", "net.la", "gov.la", "edu.la",
+            "c.la", "info.la",
+            "com.mo", "org.mo", "net.mo", "gov.mo", "edu.mo",
+            "com.bn", "org.bn", "net.bn", "gov.bn", "edu.bn",
+            "co.ao", "org.ao", "net.ao", "gov.ao", "edu.ao",
+            "co.mz", "org.mz", "net.mz", "gov.mz", "ac.mz",
+            "com.et", "org.et", "net.et", "gov.et", "edu.et",
+            "mil.et", "name.et", "info.et", "biz.et",
+            "com.tn", "org.tn", "net.tn", "gov.tn", "edu.tn",
+            "com.dz", "org.dz", "net.dz", "gov.dz", "edu.dz",
+            "art.dz", "soc.dz",
+            "co.ma", "org.ma", "net.ma", "gov.ma", "ac.ma",
+            "press.ma",
+            "com.qa", "org.qa", "net.qa", "gov.qa", "edu.qa",
+            "mil.qa", "sch.qa",
+            "com.kw", "org.kw", "net.kw", "gov.kw", "edu.kw",
+            "com.om", "org.om", "net.om", "gov.om", "edu.om",
+            "med.om", "museum.om", "pro.om", "ac.om",
+            "com.bh", "org.bh", "net.bh", "gov.bh", "edu.bh",
+            "biz.bh", "cc.bh", "me.bh",
+            "com.jo", "org.jo", "net.jo", "gov.jo", "edu.jo",
+            "mil.jo", "sch.jo", "per.jo",
+            "com.lb", "org.lb", "net.lb", "gov.lb", "edu.lb",
+            "com.sy", "org.sy", "net.sy", "gov.sy", "edu.sy",
+            "com.iq", "org.iq", "net.iq", "gov.iq", "edu.iq",
+            "mil.iq",
+            "co.ir", "org.ir", "net.ir", "ac.ir", "gov.ir",
+            "id.ir", "sch.ir",
+            "com.af", "org.af", "net.af", "gov.af", "edu.af",
+            "com.bt", "org.bt", "net.bt", "gov.bt", "edu.bt",
+            "com.mv", "org.mv", "net.mv", "gov.mv", "edu.mv",
+            "aero.mv", "biz.mv", "info.mv", "museum.mv", "name.mv",
+            "pro.mv",
+            "co.ug", "or.ug", "ne.ug", "ac.ug", "sc.ug", "go.ug",
+            "co.tz", "org.tz", "net.tz", "ac.tz", "go.tz", "me.tz",
+            "mobi.tz", "ne.tz", "or.tz",
+            "com.zm", "org.zm", "net.zm", "gov.zm", "ac.zm",
+            "co.zw", "org.zw", "net.zw", "ac.zw", "gov.zw",
+            "co.bw", "org.bw", "net.bw", "gov.bw", "ac.bw",
+            "com.na", "org.na", "net.na", "gov.na", "ac.na",
+            "co.mu", "org.mu", "net.mu", "gov.mu", "ac.mu",
+            "com.fj", "org.fj", "net.fj", "gov.fj", "ac.fj",
+            "school.fj",
+            "com.pg", "org.pg", "net.pg", "gov.pg", "ac.pg",
+            "mil.pg",
+            "com.sb", "org.sb", "net.sb", "gov.sb", "edu.sb",
+            "com.vu", "org.vu", "net.vu", "gov.vu", "edu.vu",
+            "com.to", "org.to", "net.to", "gov.to", "edu.to",
+            "mil.to",
+            "com.ws", "org.ws", "net.ws", "gov.ws", "edu.ws",
+            // Private suffixes (hosting platforms): cookies must not
+            // be shared across tenants.
+            "github.io", "gitlab.io", "bitbucket.io", "git.io",
+            "githubusercontent.com", "herokuapp.com",
+            "appspot.com", "firebaseapp.com", "web.app",
+            "netlify.app", "vercel.app", "pages.dev", "workers.dev",
+            "r2.dev", "s3.amazonaws.com", "cloudfront.net",
+            "azurewebsites.net", "cloudapp.net", "blogspot.com",
+            "wordpress.com", "tumblr.com", "readthedocs.io",
+            "surge.sh", "glitch.me", "repl.co", "replit.dev",
+            "deno.dev", "fly.dev", "onrender.com", "railway.app",
+            "streamlit.app", "hf.space", "gradio.live",
+            "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+            "pythonanywhere.com", "eu.pythonanywhere.com",
+            "myshopify.com", "wixsite.com", "webflow.io",
+            "neocities.org", "itch.io", "sourceforge.io",
+            "codeberg.page", "codesandbox.io", "stackblitz.io",
         )
 
         private fun stringMap(value: Any?): Map<String, String> {
@@ -1560,7 +2227,7 @@ class RhinoJsChannel(private val channel: MethodChannel) :
 
         // Browser-environment shims, defined fresh in the child scope
         // of every eval (window === child, so window.* assignments
-        // here and in the wrapper never touch the sealed scope).
+        // here and in the wrapper never touch the standard scope).
         // These only need to exist and not throw; storage/document
         // state must not cross sources.
         private const val PER_EVAL_PRELUDE = """
@@ -1604,7 +2271,7 @@ function clearInterval(id) {}
 function addEventListener(type, fn) {}
 function removeEventListener(type, fn) {}
 function __wanxEvalLib(scope) {
-  return scope ? __wanxLibBridge.evalLib(scope) : __wanxLibBridge.evalLib();
+  return __wanxLibBridge.evalLib(scope || null);
 }
 function __wanxAjaxSync(url, optionsJson) {
   return String(__wanxAjaxBridge.fetch(String(url), String(optionsJson)));
@@ -1625,8 +2292,9 @@ function alert(msg) { __wanxToastBridge.toast(String(msg)); }
 """
 
         // Pure polyfills only: no window/self/globalThis, no mutable
-        // browser state. This scope is sealed after the prelude and
-        // shared by every eval through the libScope prototype chain.
+        // browser state. Executed fresh in every eval's standard
+        // scope (then sealed), reached through the libScope
+        // prototype chain; never shared between evals.
         private const val SHARED_PRELUDE = """
 if (typeof atob === 'undefined') {
   var atob = function(s) {

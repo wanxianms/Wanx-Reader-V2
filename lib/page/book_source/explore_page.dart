@@ -1,11 +1,15 @@
 // [book-source] Explore (发现) page: pick source, category chips, book list.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:anx_reader/book_source/book_source.dart';
 import 'package:anx_reader/page/book_source/book_detail_page.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/page/book_source/source_list_page.dart';
+import 'package:anx_reader/utils/share_file.dart';
 import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -24,6 +28,11 @@ enum _ListMode { none, explore, search }
 
 class _SourceExplorePageState extends State<SourceExplorePage> {
   List<BookSource> _sources = [];
+
+  /// Enabled sources exist but none may be explored (all
+  /// enabledExplore=false or exploreUrl empty): say so instead of
+  /// the generic "no sources yet" hint.
+  bool _hasUnexplorableSources = false;
   BookSource? _source;
   List<ExploreCategory> _categories = [];
   ExploreCategory? _category;
@@ -43,6 +52,10 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
   String? _listError;
   String? _categoryEmptyMessage;
   String? _listEmptyMessage;
+
+  /// Labelled rule fallback note (ruleExplore empty -> ruleSearch)
+  /// from the service; shown above the list, never silent.
+  String? _listNotice;
 
   /// Separate monotonic request ids + cancel tokens per lane.
   /// Switching category supersedes only the list lane; switching
@@ -233,6 +246,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       _listError = null;
       if (page == 1) {
         _listEmptyMessage = null;
+        _listNotice = null;
         _books = [];
         _page = 1;
       }
@@ -297,8 +311,21 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       return;
     }
     if (!mounted) return;
-    setState(() => _sources =
-        sources.where((s) => s.exploreUrl.trim().isNotEmpty).toList());
+    // Only sources that may actually be explored: enabledExplore
+    // off or no exploreUrl means no request is ever issued for
+    // them (the service layer enforces the same gates with an
+    // explicit config error). Dedupe by the stable source id
+    // (bookSourceUrl) so the picker can key on it safely.
+    final seenIds = <String>{};
+    setState(() {
+      _sources = sources
+          .where((s) =>
+              s.enabledExplore &&
+              s.exploreUrl.trim().isNotEmpty &&
+              seenIds.add(s.bookSourceUrl))
+          .toList();
+      _hasUnexplorableSources = sources.isNotEmpty && _sources.isEmpty;
+    });
     if (_sources.isNotEmpty) {
       await _selectSource(_sources.first);
     } else if (mounted) {
@@ -338,6 +365,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       _listError = null;
       _categoryEmptyMessage = null;
       _listEmptyMessage = null;
+      _listNotice = null;
     });
     try {
       final categories = await bookSourceService.exploreCategories(source,
@@ -395,7 +423,18 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
   }
 
   Future<void> _selectCategory(ExploreCategory category) async {
-    if (category.url.isEmpty || _source == null || !mounted) return;
+    if (_source == null || !mounted) return;
+    if (category.url.trim().isEmpty) {
+      // Explicit config error, not a silent no-op and never a
+      // synthesised '<base>/explore' request. (Group-heading
+      // categories are not tappable; this covers script-driven
+      // explore actions with an empty URL.)
+      setState(() {
+        _isLoadingBooks = false;
+        _listError = '发现分类 URL 为空（配置错误），未发起请求';
+      });
+      return;
+    }
     // Only the list lane is superseded (in _loadPage); an
     // in-flight category load is untouched.
     _filterDebounce?.cancel();
@@ -408,6 +447,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       _isLoadingBooks = true;
       _listError = null;
       _listEmptyMessage = null;
+      _listNotice = null;
     });
     await _loadPage(1);
   }
@@ -434,6 +474,9 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
         _books = page == 1 ? books : [..._books, ...books];
         _page = page;
         _isLoadingBooks = false;
+        _listNotice = bookSourceService.lastExploreNotice.isEmpty
+            ? null
+            : bookSourceService.lastExploreNotice;
         if (books.isEmpty && page == 1) {
           _listEmptyMessage = bookSourceService.lastEmptyReason.isEmpty
               ? '该分类没有书籍'
@@ -451,9 +494,65 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
     }
   }
 
+  /// Export recent explore diagnostics (already sanitized:
+  /// no credentials, query values or script text) as JSON via
+  /// the system share sheet, so failures can be reported with
+  /// stage/phase/status/errorKind instead of a screenshot.
+  Future<void> _exportDiagnostics() async {
+    final diagnostics = bookSourceService.diagnostics;
+    if (diagnostics.isEmpty) {
+      sourceToast('暂无发现诊断记录');
+      return;
+    }
+    try {
+      final payload = {
+        'schema': 2,
+        'exportedAt': DateTime.now().toIso8601String(),
+        'count': diagnostics.length,
+        'diagnostics': [for (final d in diagnostics) d.toJson()],
+      };
+      final dir = await getTemporaryDirectory();
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(RegExp(r'[:.]'), '-')
+          .substring(0, 19);
+      final file = File('${dir.path}/explore-diagnostics-$stamp.json');
+      await file.writeAsString(
+          const JsonEncoder.withIndent('  ').convert(payload));
+      await shareFile(file: file, title: '发现诊断记录');
+    } catch (e) {
+      sourceToast('导出诊断失败：$e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_sources.isEmpty && !_isLoadingCategories) {
+      if (_hasUnexplorableSources) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.travel_explore, size: 56),
+                const SizedBox(height: 12),
+                const Text(
+                    '已有书源，但均未启用发现（enabledExplore=false）'
+                    '或未配置发现地址（exploreUrl 为空），未发起请求',
+                    textAlign: TextAlign.center),
+                const SizedBox(height: 12),
+                FilledButton(
+                    onPressed: () => Navigator.push(
+                        context,
+                        CupertinoPageRoute(
+                            builder: (_) => const SourceListPage())),
+                    child: const Text('去管理书源')),
+              ],
+            ),
+          ),
+        );
+      }
       return EmptySourcesHint(
           onManage: () => Navigator.push(context,
               CupertinoPageRoute(builder: (_) => const SourceListPage())));
@@ -465,20 +564,32 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
           child: Row(
             children: [
               Expanded(
-                child: DropdownButton<BookSource>(
+                // Keyed by the stable source id (bookSourceUrl),
+                // not object identity or display name: names
+                // collide, and a reloaded source list produces
+                // new objects for the same source.
+                child: DropdownButton<String>(
                   isExpanded: true,
-                  value: _source,
+                  value: _sources.any(
+                          (s) => s.bookSourceUrl == _source?.bookSourceUrl)
+                      ? _source?.bookSourceUrl
+                      : null,
                   hint: const Text('选择书源'),
                   items: [
                     for (final s in _sources)
                       DropdownMenuItem(
-                          value: s, child: Text(s.bookSourceName)),
+                          value: s.bookSourceUrl,
+                          child: Text(s.bookSourceName)),
                   ],
-                  onChanged: (s) {
-                    if (s != null) {
-                      _selectSource(s,
-                          restoreCategory:
-                              s.bookSourceUrl == _source?.bookSourceUrl);
+                  onChanged: (sourceId) {
+                    if (sourceId == null) return;
+                    for (final s in _sources) {
+                      if (s.bookSourceUrl == sourceId) {
+                        _selectSource(s,
+                            restoreCategory:
+                                sourceId == _source?.bookSourceUrl);
+                        break;
+                      }
                     }
                   },
                 ),
@@ -489,6 +600,11 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                 onPressed: _source == null
                     ? null
                     : () => _selectSource(_source!, restoreCategory: true),
+              ),
+              IconButton(
+                icon: const Icon(Icons.bug_report_outlined),
+                tooltip: '导出诊断记录',
+                onPressed: _exportDiagnostics,
               ),
             ],
           ),
@@ -608,6 +724,13 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                 ],
               ],
             ),
+          ),
+        if (_listNotice != null && _listError == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(_listNotice!,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall),
           ),
         if (_listEmptyMessage != null && _listError == null)
           Padding(

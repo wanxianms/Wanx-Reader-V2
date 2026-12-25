@@ -2,7 +2,7 @@ name: anx_reader
 description: "Wanx Reader: Android reader with Legado novel book sources."
 publish_to: 'none'
 
-version: 2.1.4+15
+version: 2.1.5+16
 
 environment:
   sdk: '>=3.5.2 <4.0.0'
