@@ -478,11 +478,9 @@ class SourceService {
         .replaceAll('&gt;', '>')
         .replaceAll('&quot;', '"');
     return t
-        .split('
-')
+        .split('\n')
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
-        .join('
-');
+        .join('\n');
   }
 }
