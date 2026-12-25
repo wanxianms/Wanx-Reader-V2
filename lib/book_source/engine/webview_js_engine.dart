@@ -49,9 +49,16 @@ class WebViewJsEngine implements JsEngine {
   /// throttling are common (see book_source_scope).
   final SourceHttp http;
 
-  HeadlessInAppWebView? _webView;
-  InAppWebViewController? _controller;
-  Future<void>? _starting;
+  /// Per-source JS realms, keyed by bookSourceUrl. Eval stays serial
+  /// (see [_queue]), so at most one realm is executing at a time and
+  /// LRU eviction only ever disposes idle realms.
+  final Map<String, _JsRealm> _realms = {};
+
+  /// Cap on live headless WebViews: enough for search/explore hopping
+  /// between a few sources without recreating realms, bounded so
+  /// memory stays flat when many sources are tried in a row.
+  static const int _maxRealms = 4;
+
   Future<void> _queue = Future.value();
 
   static String loginInfoKey(String sourceUrl) =>
@@ -91,16 +98,33 @@ class WebViewJsEngine implements JsEngine {
     } catch (_) {}
   }
 
-  Future<void> _ensureStarted() {
-    if (_controller != null) return Future.value();
-    return _starting ??= () async {
+  /// Return the realm for [sourceUrl], creating it (and evicting the
+  /// least recently used idle realm past the cap) when needed.
+  Future<_JsRealm> _realmFor(String sourceUrl) async {
+    var realm = _realms.remove(sourceUrl);
+    if (realm == null) {
+      while (_realms.length >= _maxRealms) {
+        final lruKey = _realms.keys.first;
+        _disposeRealm(_realms.remove(lruKey)!);
+      }
+      realm = _JsRealm();
+    }
+    // Re-insert at the end: map order doubles as LRU order.
+    _realms[sourceUrl] = realm;
+    await _ensureStarted(realm);
+    return realm;
+  }
+
+  Future<void> _ensureStarted(_JsRealm realm) {
+    if (realm.controller != null) return Future.value();
+    return realm.starting ??= () async {
       final ready = Completer<void>();
-      _webView = HeadlessInAppWebView(
+      realm.webView = HeadlessInAppWebView(
         initialData: InAppWebViewInitialData(
             data: '<html><head><meta charset="utf-8"></head><body></body></html>'),
         initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
         onWebViewCreated: (controller) {
-          _controller = controller;
+          realm.controller = controller;
           controller.addJavaScriptHandler(
             handlerName: 'wanxToast',
             callback: (args) {
@@ -127,35 +151,40 @@ class WebViewJsEngine implements JsEngine {
           if (!ready.isCompleted) ready.complete();
         },
       );
-      await _webView!.run();
+      await realm.webView!.run();
       await ready.future.timeout(const Duration(seconds: 15),
           onTimeout: () {});
-      if (_controller == null) {
+      if (realm.controller == null) {
         // Startup timed out without a controller: do not cache the
         // failed attempt forever, the next eval must retry fresh.
-        _starting = null;
-        _webView = null;
+        realm.starting = null;
+        realm.webView = null;
       }
     }().catchError((Object e) {
-      _starting = null;
-      _controller = null;
-      _webView = null;
+      realm.starting = null;
+      realm.controller = null;
+      realm.webView = null;
       throw e;
     });
   }
 
-  /// Dispose the headless WebView so the next eval starts from a
-  /// clean JS realm. Used when a script hangs (evaluateJavascript
-  /// timed out but the JS thread is still busy): without this, one
-  /// bad source blocks every later source behind the serial queue.
-  void _resetWebView() {
-    final view = _webView;
-    _webView = null;
-    _controller = null;
-    _starting = null;
+  void _disposeRealm(_JsRealm realm) {
+    final view = realm.webView;
+    realm.webView = null;
+    realm.controller = null;
+    realm.starting = null;
     if (view != null) {
       unawaited(view.dispose().catchError((_) {}));
     }
+  }
+
+  /// Dispose one source's realm so its next eval starts from a clean
+  /// JS realm. Used when a script hangs (evaluateJavascript timed
+  /// out but the JS thread is still busy) or returns nothing: only
+  /// that source is reset, other sources keep their realms.
+  void _resetRealm(String sourceUrl) {
+    final realm = _realms.remove(sourceUrl);
+    if (realm != null) _disposeRealm(realm);
   }
 
   @override
@@ -183,8 +212,8 @@ class WebViewJsEngine implements JsEngine {
 
   Future<String> _evalNow(String rawScript, JsContext context) async {
     final script = stripScriptWrapper(rawScript);
-    await _ensureStarted();
-    final controller = _controller;
+    final realm = await _realmFor(context.source.bookSourceUrl);
+    final controller = realm.controller;
     if (controller == null) {
       throw const JsNotSupported('WebView JS 引擎启动失败');
     }
@@ -236,15 +265,21 @@ class WebViewJsEngine implements JsEngine {
             .evaluateJavascript(source: wrapped)
             .timeout(const Duration(seconds: 30));
       } on TimeoutException {
-        // The JS thread is still busy (infinite/long loop): every
-        // later eval would queue behind it and time out too, making
-        // all sources look broken. Recreate the WebView instead.
-        _resetWebView();
+        // The JS thread is still busy (infinite/long loop): dispose
+        // this source's realm so its next eval starts clean instead
+        // of queueing behind the wedged script.
+        _resetRealm(sourceUrl);
         await _saveStore(sourceUrl, store, storeBefore);
         throw const JsNotSupported('JS 执行超时，引擎已重置，请重试');
+      } catch (e) {
+        // Platform/channel failure: the realm may be wedged; reset
+        // it so later evals of this source self-heal.
+        _resetRealm(sourceUrl);
+        await _saveStore(sourceUrl, store, storeBefore);
+        throw JsNotSupported('JS 执行失败，引擎已重置，请重试: $e');
       }
       if (raw == null) {
-        _resetWebView();
+        _resetRealm(sourceUrl);
         // Wrapper always returns a JSON string; null means the JS threw
         // outside its try/catch (or a syntax error). Surface it instead
         // of silently returning '' (which blanked the explore page).
@@ -263,6 +298,7 @@ class WebViewJsEngine implements JsEngine {
         if (d is Map) decoded = d;
       } catch (_) {}
       if (decoded == null) {
+        _resetRealm(sourceUrl);
         // Android returns "null" when the JS throws; the wrapper's own
         // result is always a JSON object, so anything else is a failure.
         throw JsNotSupported(
@@ -492,11 +528,11 @@ class WebViewJsEngine implements JsEngine {
     return '''
 (function(){ try {
   // ---- Cross-source isolation -------------------------------------
-  // One headless WebView serves every source serially, so anything a
+  // Each source runs in its own WebView realm (see _JsRealm), so
+  // this snapshot/restore is within-source hygiene: anything a
   // jsLib/script leaves on window, document, built-in prototypes,
-  // web storage or timers would leak into the next source (the
-  // "one source works, then all break" failure). Snapshot that state
-  // before running and restore it on every return path below.
+  // web storage or timers is rolled back before the next eval of
+  // the same source. Snapshot before running, restore on return.
   var __snap = (function(){
     var targets = [window];
     try { targets.push(document); } catch (e) {}
@@ -2621,4 +2657,13 @@ class WebViewJsEngine implements JsEngine {
 })()
 ''';
   }
+}
+
+/// One book source's isolated JS realm: its own headless WebView,
+/// so globals, prototypes, timers and storage a source's scripts
+/// touch are never shared with another source.
+class _JsRealm {
+  HeadlessInAppWebView? webView;
+  InAppWebViewController? controller;
+  Future<void>? starting;
 }
