@@ -367,7 +367,7 @@ class SourceHttp {
     final explicit = cs.isNotEmpty && cs != 'utf-8' && cs != 'utf8';
     if (!explicit) {
       final ct = headers.value('content-type') ?? '';
-      final m = RegExp(r'charset=["\']?([\w-]+)', caseSensitive: false)
+      final m = RegExp(r'charset=["\x27]?([\w-]+)', caseSensitive: false)
           .firstMatch(ct);
       if (m != null) cs = m.group(1)!.toLowerCase();
     }
@@ -377,7 +377,7 @@ class SourceHttp {
     final head = latin1.decode(
         bytes.sublist(0, bytes.length < 4096 ? bytes.length : 4096),
         allowInvalid: true);
-    final mm = RegExp(r'charset=["\']?([\w-]+)', caseSensitive: false)
+    final mm = RegExp(r'charset=["\x27]?([\w-]+)', caseSensitive: false)
         .firstMatch(head);
     if (mm != null) meta = mm.group(1)!.toLowerCase();
     if (meta != null && _isGb(meta) && !_isGb(cs)) {
