@@ -2,7 +2,8 @@
 // java.startBrowserAwait URL) inside the app instead of an external
 // browser, then syncs the WebView cookies into SourceHttp's jar (per
 // host, persisted) and into the saved login info for
-// source.getLoginInfo().
+// source.getLoginInfo(). Pops with the final page HTML so
+// java.startBrowserAwait can return the body to the script.
 import 'dart:convert';
 
 import 'package:anx_reader/book_source/book_source.dart';
@@ -34,6 +35,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   double _progress = 0;
   bool _ready = false;
   bool _syncing = false;
+  bool _finishing = false;
 
   @override
   void initState() {
@@ -144,9 +146,36 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
     }
   }
 
+  /// Capture the current page HTML for java.startBrowserAwait.
+  /// Falls back to the body text, then '' when unavailable.
+  Future<String> _pageHtml() async {
+    final controller = _controller;
+    if (controller == null) return '';
+    for (final script in const [
+      'document.documentElement.outerHTML',
+      'document.body ? document.body.innerHTML : ""',
+    ]) {
+      try {
+        final value = await controller.evaluateJavascript(source: script);
+        var text = value?.toString() ?? '';
+        // Android may return the JS string JSON-quoted.
+        if (text.startsWith('"') && text.endsWith('"')) {
+          try {
+            text = jsonDecode(text) as String;
+          } catch (_) {}
+        }
+        if (text.isNotEmpty && text != 'null') return text;
+      } catch (_) {}
+    }
+    return '';
+  }
+
   Future<void> _finish() async {
+    if (_finishing) return;
+    _finishing = true;
+    final html = await _pageHtml();
     await _syncCookies();
-    if (mounted) Navigator.pop(context, true);
+    if (mounted) Navigator.pop(context, html);
   }
 
   @override
@@ -155,8 +184,11 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
         ? widget.title
         : (widget.source?.bookSourceName ?? '登录');
     return PopScope(
+      // Intercept back so it also returns the page body (and syncs
+      // cookies) instead of popping with no result.
+      canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) _syncCookies();
+        if (!didPop) _finish();
       },
       child: Scaffold(
         appBar: AppBar(

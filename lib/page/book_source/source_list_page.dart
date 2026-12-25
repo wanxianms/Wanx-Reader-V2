@@ -233,6 +233,66 @@ class _SourceListPageState extends State<SourceListPage> {
     }
   }
 
+  /// Check enabled sources one by one with each source's
+  /// checkKeyWord; results stream into a dialog, nothing is
+  /// disabled automatically.
+  Future<void> _checkSources() async {
+    final sources = _sources.where((s) => s.enabled).toList();
+    if (sources.isEmpty) {
+      sourceToast('没有启用的书源');
+      return;
+    }
+    final results = <String>[];
+    var cancelled = false;
+    var done = false;
+    void Function(void Function())? refresh;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) {
+          refresh = setLocal;
+          return AlertDialog(
+            title: Text(done ? '校验完成' : '校验书源 ${results.length}/${sources.length}'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: results.length,
+                itemBuilder: (_, i) => Text(results[i]),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  cancelled = true;
+                  Navigator.pop(context);
+                },
+                child: Text(done ? '关闭' : '停止'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    for (final source in sources) {
+      if (cancelled) break;
+      final result = await bookSourceService
+          .checkSource(source)
+          .timeout(const Duration(seconds: 30), onTimeout: () => (
+                ok: false,
+                keyword: source.ruleSearch.checkKeyWord,
+                count: 0,
+                message: '超时'
+              ));
+      results.add(
+          '${result.ok ? '✓' : '✗'} ${source.bookSourceName}：${result.message}');
+      if (!cancelled) refresh?.call(() {});
+    }
+    done = true;
+    if (!cancelled) refresh?.call(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final body = _loading
@@ -317,6 +377,14 @@ class _SourceListPageState extends State<SourceListPage> {
                     label: const Text('粘贴导入'),
                   ),
                 ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _checkSources,
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: const Text('校验书源'),
+                  ),
+                ),
               ],
             ),
           ),
@@ -328,6 +396,10 @@ class _SourceListPageState extends State<SourceListPage> {
       appBar: AppBar(
         title: const Text('书源管理'),
         actions: [
+          IconButton(
+              icon: const Icon(Icons.fact_check_outlined),
+              tooltip: '校验书源',
+              onPressed: _checkSources),
           IconButton(
               icon: const Icon(Icons.content_paste),
               tooltip: '粘贴导入',

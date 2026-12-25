@@ -223,6 +223,31 @@ class BookSource {
         ruleContent = ContentRule.fromJson(_m(j['ruleContent']));
 
   bool get isNovel => bookSourceType == 0;
+
+  /// Whether [url] is a book-detail URL for this source, per the
+  /// Legado bookUrlPattern regex. Empty pattern never matches (it
+  /// would otherwise claim every URL); an invalid pattern is treated
+  /// as no match instead of throwing. Patterns written for Java/JS
+  /// regex (escaped slashes, inline (?i) flags) are normalized for
+  /// Dart's RegExp.
+  bool matchesBookUrl(String url) {
+    final pattern = bookUrlPattern.trim();
+    final target = url.trim();
+    if (pattern.isEmpty || target.isEmpty) return false;
+    var normalized = pattern.replaceAll(r'\/', '/');
+    var caseSensitive = true;
+    final inlineFlags = RegExp(r'^\(\?([a-zA-Z]+)\)').firstMatch(normalized);
+    if (inlineFlags != null) {
+      if (inlineFlags.group(1)!.contains('i')) caseSensitive = false;
+      normalized = normalized.substring(inlineFlags.end);
+    }
+    try {
+      return RegExp(normalized, caseSensitive: caseSensitive)
+          .hasMatch(target);
+    } catch (_) {
+      return false;
+    }
+  }
   bool get needsJs =>
       jsLib.isNotEmpty ||
       exploreUrl.contains('@js:') ||

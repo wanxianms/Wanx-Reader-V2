@@ -426,6 +426,68 @@ class SourceService {
     return _parseBookList(source, rule, source.ruleSearch);
   }
 
+  /// Sources whose bookUrlPattern matches [url] (Legado link
+  /// matching for opening a book by URL). When no pattern matches,
+  /// falls back to sources on the same host as the URL.
+  List<BookSource> matchingSourcesForUrl(
+      List<BookSource> sources, String url) {
+    final target = url.trim();
+    if (target.isEmpty) return const [];
+    final byPattern =
+        sources.where((source) => source.matchesBookUrl(target)).toList();
+    if (byPattern.isNotEmpty) return byPattern;
+    final host = Uri.tryParse(target)?.host ?? '';
+    if (host.isEmpty) return const [];
+    return sources
+        .where((source) => Uri.tryParse(source.bookSourceUrl)?.host == host)
+        .toList();
+  }
+
+  /// Check one source the Legado way: search with
+  /// ruleSearch.checkKeyWord (falling back to a common title when
+  /// empty). A checkKeyWord of the form `--<url>` checks that book
+  /// URL directly instead of searching. Never throws; the result
+  /// says whether the source answered and with how many books.
+  Future<({bool ok, String keyword, int count, String message})> checkSource(
+      BookSource source,
+      {CancelToken? cancelToken}) async {
+    var keyword = source.ruleSearch.checkKeyWord.trim();
+    if (keyword.startsWith('--')) {
+      final url = keyword.substring(2).trim();
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        try {
+          final info = await bookInfo(source, url);
+          final ok = info.name.isNotEmpty || info.tocUrl.isNotEmpty;
+          return (
+            ok: ok,
+            keyword: url,
+            count: ok ? 1 : 0,
+            message: ok ? '详情可打开' : '详情为空'
+          );
+        } catch (e) {
+          return (ok: false, keyword: url, count: 0, message: '$e');
+        }
+      }
+      keyword = url;
+    }
+    if (keyword.isEmpty) keyword = '斗破苍穹';
+    if (source.searchUrl.trim().isEmpty) {
+      return (ok: false, keyword: keyword, count: 0, message: '没有搜索地址');
+    }
+    try {
+      final books =
+          await search(source, keyword, cancelToken: cancelToken);
+      return (
+        ok: books.isNotEmpty,
+        keyword: keyword,
+        count: books.length,
+        message: books.isEmpty ? '搜「$keyword」无结果' : '搜「$keyword」${books.length} 条'
+      );
+    } catch (e) {
+      return (ok: false, keyword: keyword, count: 0, message: '$e');
+    }
+  }
+
   /// Explore categories. Supports "name::url" lines and @js returning a
   /// JSON array of {title, url} (Legado explore style, e.g. 番茄源).
   Future<List<ExploreCategory>> exploreCategories(

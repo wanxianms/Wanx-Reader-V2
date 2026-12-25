@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../network/source_http.dart';
+import 'chinese_convert.dart';
 import 'analyze_url.dart';
 import 'js_engine.dart';
 
@@ -37,7 +38,10 @@ class WebViewJsEngine implements JsEngine {
       : http = http ?? SourceHttp();
 
   final void Function(String message)? onToast;
-  final Future<void> Function(String url, String title)? onStartBrowser;
+  /// Opens the in-app browser; returns the final page HTML (or null
+  /// when cancelled) so java.startBrowserAwait can hand the body
+  /// back to the script like Legado does.
+  final Future<String?> Function(String url, String title)? onStartBrowser;
   /// java.searchBook / refreshExplore / reLoginView / open actions.
   final Future<void> Function(Map<String, dynamic> action)? onAction;
 
@@ -110,7 +114,7 @@ class WebViewJsEngine implements JsEngine {
               final url = args.isNotEmpty ? '${args.first}' : '';
               final title = args.length > 1 ? '${args[1]}' : '';
               if (onStartBrowser != null) {
-                await onStartBrowser!(url, title);
+                return await onStartBrowser!(url, title) ?? '';
               } else if (url.isNotEmpty) {
                 await launchUrl(Uri.parse(url),
                     mode: LaunchMode.externalApplication);
@@ -161,8 +165,9 @@ class WebViewJsEngine implements JsEngine {
     final storeBefore = jsonEncode(store);
     // Bodies fetched for java.ajax during this eval, keyed by request JSON.
     final ajaxCache = <String, String>{};
-    // URLs already shown in the in-app browser during this eval.
-    final browserDone = <String>{};
+    // Pages already shown in the in-app browser during this eval,
+    // mapped to their final HTML for java.startBrowserAwait.
+    final browserResults = <String, String>{};
     final actionDone = <String>{};
 
     // Two-pass: a cache miss aborts the script with a marker; fetch the
@@ -173,7 +178,7 @@ class WebViewJsEngine implements JsEngine {
           loginInfo: loginInfo,
           store: store,
           ajaxCache: ajaxCache,
-          browserDone: browserDone);
+          browserResults: browserResults);
       final raw = await controller
           .evaluateJavascript(source: wrapped)
           .timeout(const Duration(seconds: 30));
@@ -220,15 +225,19 @@ class WebViewJsEngine implements JsEngine {
       if (browser is Map) {
         final url = '${browser['url'] ?? ''}';
         final title = '${browser['title'] ?? ''}';
-        if (url.isNotEmpty && browserDone.add(url)) {
+        if (url.isNotEmpty && !browserResults.containsKey(url)) {
+          String? body;
           if (onStartBrowser != null) {
-            // In-app WebView login page; it syncs cookies into http.
-            await onStartBrowser!(url, title);
+            // In-app WebView page; it syncs cookies into http and
+            // returns the final page HTML for the script.
+            body = await onStartBrowser!(url, title);
           } else {
-            // No UI callback registered: previous external behaviour.
+            // No UI callback registered: previous external behaviour,
+            // no page body available.
             await launchUrl(Uri.parse(url),
                 mode: LaunchMode.externalApplication);
           }
+          browserResults[url] = body ?? '';
           await _syncLoginState(context, store, url);
         }
         continue;
@@ -359,7 +368,7 @@ class WebViewJsEngine implements JsEngine {
     required Map<String, String> loginInfo,
     required Map<String, dynamic> store,
     required Map<String, String> ajaxCache,
-    required Set<String> browserDone,
+    required Map<String, String> browserResults,
   }) {
     final loginJson = jsonEncode(loginInfo);
     // Names declared by jsLib (top-level function/var/let/const) so the
@@ -426,7 +435,7 @@ class WebViewJsEngine implements JsEngine {
   var __loginInfo = ${jsonEncode(loginJson)};
   var __store = ${jsonEncode(store)};
   var __ajaxCache = ${jsonEncode(ajaxCache)};
-  var __browserDone = ${jsonEncode(browserDone.toList())};
+  var __browserResults = ${jsonEncode(browserResults)};
   var __cookies = ${jsonEncode(cookieSnapshot)};
   var __infoMap = ${jsonEncode(context.variables['infoMap'] ?? {})};
   function __ns(name){ if (!__store[name] || typeof __store[name] !== 'object') __store[name] = {}; return __store[name]; }
@@ -463,7 +472,9 @@ class WebViewJsEngine implements JsEngine {
     longToast: function(m){ window.flutter_inappwebview.callHandler('wanxToast', String(m)); },
     startBrowserAwait: function(url, title){
       url = String(url);
-      if (__browserDone.indexOf(url) >= 0) return '';
+      if (Object.prototype.hasOwnProperty.call(__browserResults, url)) {
+        return __browserResults[url];
+      }
       throw {__wanxBrowser: {url: url, title: String(title || '')}};
     },
     startBrowser: function(url, title){
@@ -672,8 +683,8 @@ class WebViewJsEngine implements JsEngine {
     if(!decrypt){ addRk(0); for(var r=1;r<exp.Nr;r++){ sub(false); shift(false); mix(false); addRk(r); } sub(false); shift(false); addRk(exp.Nr); }
     else { addRk(exp.Nr); for(var r=exp.Nr-1;r>=1;r--){ shift(true); sub(true); addRk(r); mix(true); } shift(true); sub(true); addRk(0); }
     return s; }
-  function __pkcsPad(data){ var pad=16-(data.length%16),out=new Uint8Array(data.length+pad); out.set(data); for(var i=data.length;i<out.length;i++)out[i]=pad; return out; }
-  function __pkcsUnpad(data){ if(!data.length)return data; var pad=data[data.length-1]; if(pad<1||pad>16||pad>data.length)throw new Error('bad padding'); return data.slice(0,data.length-pad); }
+  function __pkcsPad(data, blockSize){ blockSize=blockSize||16; var pad=blockSize-(data.length%blockSize),out=new Uint8Array(data.length+pad); out.set(data); for(var i=data.length;i<out.length;i++)out[i]=pad; return out; }
+  function __pkcsUnpad(data, blockSize){ blockSize=blockSize||16; if(!data.length)return data; var pad=data[data.length-1]; if(pad<1||pad>blockSize||pad>data.length)throw new Error('bad padding'); return data.slice(0,data.length-pad); }
   function __ghash(h,data){ // returns 16-byte GHASH
     function mul(x,y){ var z=new Uint8Array(16),v=new Uint8Array(y);
       for(var i=0;i<128;i++){ if((x[i>>3]>>(7-(i&7)))&1){ for(var j=0;j<16;j++)z[j]^=v[j]; }
@@ -706,22 +717,136 @@ class WebViewJsEngine implements JsEngine {
   function __cipherRun(transformation,key,iv,data,decrypt,aad,tagBits){
     var parts=String(transformation||'AES').toUpperCase().split('/');
     var algo=parts[0],mode=parts[1]||'ECB',pad=parts[2]||'PKCS5PADDING';
-    if(algo!=='AES') throw new Error('暂不支持的算法: '+transformation);
-    key=__bytes(key); iv=iv==null?new Uint8Array(16):__bytes(iv); data=__bytes(data);
-    if([16,24,32].indexOf(key.length)<0) throw new Error('AES key length '+key.length);
-    if(mode==='GCM') return __aesGcm(key,iv,data,decrypt,aad,tagBits);
-    var exp=__aesExpand(key),input=data;
-    if(!decrypt&&pad!=='NOPADDING') input=__pkcsPad(input);
-    if(input.length%16!==0) throw new Error('data length not multiple of 16');
+    key=__bytes(key); data=__bytes(data);
+    var blockSize, encryptBlock, decryptBlock;
+    if(algo==='AES'){
+      if([16,24,32].indexOf(key.length)<0) throw new Error('AES key length '+key.length);
+      iv=iv==null?new Uint8Array(16):__bytes(iv);
+      if(mode==='GCM') return __aesGcm(key,iv,data,decrypt,aad,tagBits);
+      var exp=__aesExpand(key);
+      blockSize=16;
+      encryptBlock=function(b){ return __aesBlock(b,exp,false); };
+      decryptBlock=function(b){ return __aesBlock(b,exp,true); };
+    } else if(algo==='DES'||algo==='DESEDE'||algo==='DES3'||algo==='TRIPLEDES'||algo==='3DES'){
+      if([8,16,24].indexOf(key.length)<0) throw new Error('DES key length '+key.length);
+      iv=iv==null?new Uint8Array(8):__bytes(iv);
+      blockSize=8;
+      encryptBlock=function(b){ return __desEdeBlock(b,key,false); };
+      decryptBlock=function(b){ return __desEdeBlock(b,key,true); };
+    } else throw new Error('暂不支持的算法: '+transformation);
+    if(mode==='CFB'||mode==='OFB'||mode==='CTR'){
+      // Full-block feedback modes; padding does not apply.
+      var streamOut=new Uint8Array(data.length),feedback=iv.slice(0,blockSize);
+      if(feedback.length<blockSize){ var fb=new Uint8Array(blockSize); fb.set(feedback); feedback=fb; }
+      for(var soff=0;soff<data.length;soff+=blockSize){
+        var keyStream=encryptBlock(feedback);
+        var chunk=Math.min(blockSize,data.length-soff);
+        for(var si=0;si<chunk;si++) streamOut[soff+si]=data[soff+si]^keyStream[si];
+        if(mode==='CFB') feedback=(decrypt?data:streamOut).slice(soff,soff+blockSize);
+        else if(mode==='OFB') feedback=keyStream;
+        else { // CTR: increment big-endian counter
+          feedback=feedback.slice();
+          for(var ci=blockSize-1;ci>=0;ci--){ feedback[ci]=(feedback[ci]+1)&255; if(feedback[ci])break; }
+        }
+        if(feedback.length<blockSize){ var fb2=new Uint8Array(blockSize); fb2.set(feedback); feedback=fb2; }
+      }
+      return streamOut;
+    }
+    var input=data;
+    if(!decrypt&&pad!=='NOPADDING') input=__pkcsPad(input,blockSize);
+    if(input.length%blockSize!==0) throw new Error('data length not multiple of '+blockSize);
     var out=new Uint8Array(input.length),prev=iv;
-    for(var off=0;off<input.length;off+=16){ var block=input.slice(off,off+16),res;
-      if(mode==='CBC'&&!decrypt){ for(var i=0;i<16;i++)block[i]^=prev[i]; res=__aesBlock(block,exp,false); prev=res; }
-      else if(mode==='CBC'&&decrypt){ res=__aesBlock(block,exp,true); for(var i=0;i<16;i++)res[i]^=prev[i]; prev=block; }
-      else if(mode==='ECB'){ res=__aesBlock(block,exp,decrypt); }
+    for(var off=0;off<input.length;off+=blockSize){ var block=input.slice(off,off+blockSize),res;
+      if(mode==='CBC'&&!decrypt){ for(var i=0;i<blockSize;i++)block[i]^=prev[i]; res=encryptBlock(block); prev=res; }
+      else if(mode==='CBC'&&decrypt){ res=decryptBlock(block); for(var i=0;i<blockSize;i++)res[i]^=prev[i]; prev=block; }
+      else if(mode==='ECB'){ res=decrypt?decryptBlock(block):encryptBlock(block); }
       else throw new Error('暂不支持的模式: '+transformation);
       out.set(res,off); }
-    if(decrypt&&pad!=='NOPADDING') out=__pkcsUnpad(out);
+    if(decrypt&&pad!=='NOPADDING') out=__pkcsUnpad(out,blockSize);
     return out; }
+  // ---- Synchronous DES / TripleDES (ECB/CBC/CFB/OFB/CTR) ----
+  var __desIP = [58,50,42,34,26,18,10,2,60,52,44,36,28,20,12,4,62,54,46,38,30,22,14,6,64,56,48,40,32,24,16,8,57,49,41,33,25,17,9,1,59,51,43,35,27,19,11,3,61,53,45,37,29,21,13,5,63,55,47,39,31,23,15,7];
+  var __desFP = [40,8,48,16,56,24,64,32,39,7,47,15,55,23,63,31,38,6,46,14,54,22,62,30,37,5,45,13,53,21,61,29,36,4,44,12,52,20,60,28,35,3,43,11,51,19,59,27,34,2,42,10,50,18,58,26,33,1,41,9,49,17,57,25];
+  var __desE = [32,1,2,3,4,5,4,5,6,7,8,9,8,9,10,11,12,13,12,13,14,15,16,17,16,17,18,19,20,21,20,21,22,23,24,25,24,25,26,27,28,29,28,29,30,31,32,1];
+  var __desP = [16,7,20,21,29,12,28,17,1,15,23,26,5,18,31,10,2,8,24,14,32,27,3,9,19,13,30,6,22,11,4,25];
+  var __desPC1 = [57,49,41,33,25,17,9,1,58,50,42,34,26,18,10,2,59,51,43,35,27,19,11,3,60,52,44,36,63,55,47,39,31,23,15,7,62,54,46,38,30,22,14,6,61,53,45,37,29,21,13,5,28,20,12,4];
+  var __desPC2 = [14,17,11,24,1,5,3,28,15,6,21,10,23,19,12,4,26,8,16,7,27,20,13,2,41,52,31,37,47,55,30,40,51,45,33,48,44,49,39,56,34,53,46,42,50,36,29,32];
+  var __desRot = [1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1];
+  var __desS = [
+    [[14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7],[0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8],[4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0],[15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13]],
+    [[15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10],[3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5],[0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15],[13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9]],
+    [[10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8],[13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1],[13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7],[1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12]],
+    [[7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15],[13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9],[10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4],[3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14]],
+    [[2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9],[14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6],[4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14],[11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3]],
+    [[12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11],[10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8],[9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6],[4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13]],
+    [[4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1],[13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6],[1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2],[6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12]],
+    [[13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7],[1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2],[7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8],[2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11]]];
+  function __desPermute(input, table){
+    var out = new Uint8Array(Math.ceil(table.length / 8));
+    for (var i = 0; i < table.length; i++) {
+      var bit = (input[(table[i] - 1) >> 3] >> (7 - ((table[i] - 1) & 7))) & 1;
+      if (bit) out[i >> 3] |= 1 << (7 - (i & 7));
+    }
+    return out;
+  }
+  function __desSubkeys(key){
+    var cd = __desPermute(key, __desPC1);
+    var c = [], d = [], i;
+    for (i = 0; i < 28; i++) {
+      c.push((cd[i >> 3] >> (7 - (i & 7))) & 1);
+      d.push((cd[(i + 28) >> 3] >> (7 - ((i + 28) & 7))) & 1);
+    }
+    var subs = [];
+    for (var round = 0; round < 16; round++) {
+      var rot = __desRot[round];
+      c = c.slice(rot).concat(c.slice(0, rot));
+      d = d.slice(rot).concat(d.slice(0, rot));
+      var both = c.concat(d), sub = new Uint8Array(6);
+      for (i = 0; i < 48; i++) if (both[__desPC2[i] - 1]) sub[i >> 3] |= 1 << (7 - (i & 7));
+      subs.push(sub);
+    }
+    return subs;
+  }
+  function __desBlock(input, key, decrypt){
+    var subs = __desSubkeys(key);
+    var block = __desPermute(input, __desIP);
+    var l = block.slice(0, 4), r = block.slice(4, 8);
+    for (var round = 0; round < 16; round++) {
+      var sub = subs[decrypt ? 15 - round : round];
+      var expanded = __desPermute(r, __desE);
+      for (var i = 0; i < 6; i++) expanded[i] ^= sub[i];
+      var sOut = new Uint8Array(4);
+      for (var box = 0; box < 8; box++) {
+        var bits = [];
+        for (var b = 0; b < 6; b++) {
+          var pos = box * 6 + b;
+          bits.push((expanded[pos >> 3] >> (7 - (pos & 7))) & 1);
+        }
+        var row = (bits[0] << 1) | bits[5];
+        var col = (bits[1] << 3) | (bits[2] << 2) | (bits[3] << 1) | bits[4];
+        var value = __desS[box][row][col];
+        if (box % 2 === 0) sOut[box >> 1] |= value << 4;
+        else sOut[box >> 1] |= value;
+      }
+      var f = __desPermute(sOut, __desP);
+      var next = new Uint8Array(4);
+      for (var j = 0; j < 4; j++) next[j] = l[j] ^ f[j];
+      l = r; r = next;
+    }
+    var pre = new Uint8Array(8);
+    pre.set(r, 0); pre.set(l, 4);
+    return __desPermute(pre, __desFP);
+  }
+  function __desEdeBlock(input, key, decrypt){
+    // 8-byte key: single DES; 16-byte: K1 K2 K1; 24-byte: K1 K2 K3.
+    if (key.length === 8) return __desBlock(input, key, decrypt);
+    var k1 = key.slice(0, 8), k2 = key.slice(8, 16);
+    var k3 = key.length >= 24 ? key.slice(16, 24) : k1;
+    if (!decrypt) {
+      return __desBlock(__desBlock(__desBlock(input, k1, false), k2, true), k3, false);
+    }
+    return __desBlock(__desBlock(__desBlock(input, k3, true), k2, false), k1, true);
+  }
   function __makeCipher(transformation){
     var c={_t:transformation,_mode:1,_key:null,_iv:null,_aad:null,_tagBits:128,ENCRYPT_MODE:1,DECRYPT_MODE:2,
       init:function(mode,key,spec){ c._mode=mode; c._key=key&&(key.key!==undefined?key.key:key);
@@ -791,8 +916,7 @@ class WebViewJsEngine implements JsEngine {
       .replace('HH', p(d.getHours())).replace('mm', p(d.getMinutes())).replace('ss', p(d.getSeconds()));
   };
   java.timeFormatUTC = java.timeFormat;
-  java.t2s = function(s){ return String(s); };
-  java.s2t = function(s){ return String(s); };
+  ${chineseConvertJs}
   java.getUserAgent = function(){ return navigator.userAgent; };
   java.androidId = function(){ return __get('java','__androidId') || __put('java','__androidId', java.randomUUID().replace(/-/g,'')); };
   java.copyText = function(){};
@@ -1775,7 +1899,7 @@ class WebViewJsEngine implements JsEngine {
       };
       return cp;
     }
-    function runAes(dataBytes, keyBytes, ivBytes, cfg, decrypt){
+    function runCipher(algo, dataBytes, keyBytes, ivBytes, cfg, decrypt){
       var mode = 'CBC';
       if (cfg && cfg.mode) mode = typeof cfg.mode === 'string' ? cfg.mode.toUpperCase() : (cfg.mode.__mode || 'CBC');
       var padName = 'PKCS5Padding', zeroPad = false;
@@ -1784,12 +1908,13 @@ class WebViewJsEngine implements JsEngine {
         if (/nopadding/i.test(pn)) padName = 'NoPadding';
         else if (/zero/i.test(pn)) { padName = 'NoPadding'; zeroPad = true; }
       }
+      var blockSize = algo === 'AES' ? 16 : 8;
       var input = dataBytes;
       if (!decrypt && zeroPad) {
-        var rem = input.length % 16;
-        if (rem) { var padded = new Uint8Array(input.length + 16 - rem); padded.set(input); input = padded; }
+        var rem = input.length % blockSize;
+        if (rem) { var padded = new Uint8Array(input.length + blockSize - rem); padded.set(input); input = padded; }
       }
-      var out = __cipherRun('AES/' + mode + '/' + padName, keyBytes, ivBytes, input, decrypt);
+      var out = __cipherRun(algo + '/' + mode + '/' + padName, keyBytes, ivBytes, input, decrypt);
       if (decrypt && zeroPad) {
         var end = out.length;
         while (end > 0 && out[end - 1] === 0) end--;
@@ -1797,46 +1922,53 @@ class WebViewJsEngine implements JsEngine {
       }
       return out;
     }
-    var AES = {
-      encrypt: function(message, key, cfg){
-        cfg = cfg || {};
-        var data = __waBytes(message);
-        if (typeof key === 'string' && !cfg.iv) {
-          var salt = new Uint8Array(8);
-          for (var i = 0; i < 8; i++) salt[i] = Math.floor(Math.random() * 256);
-          var derived = evpBytes(__bytes(key), salt, 32, 16);
-          var ct = runAes(data, derived.slice(0, 32), derived.slice(32, 48), cfg, false);
-          var full = new Uint8Array(16 + ct.length);
-          full.set(__bytes('Salted__')); full.set(salt, 8); full.set(ct, 16);
-          return cipherParams(full, derived.slice(32, 48), derived.slice(0, 32));
+    function makeCipher(algo, keyLen, ivLen){
+      return {
+        encrypt: function(message, key, cfg){
+          cfg = cfg || {};
+          var data = __waBytes(message);
+          if (typeof key === 'string' && !cfg.iv) {
+            var salt = new Uint8Array(8);
+            for (var i = 0; i < 8; i++) salt[i] = Math.floor(Math.random() * 256);
+            var derived = evpBytes(__bytes(key), salt, keyLen, ivLen);
+            var ct = runCipher(algo, data, derived.slice(0, keyLen), derived.slice(keyLen, keyLen + ivLen), cfg, false);
+            var full = new Uint8Array(16 + ct.length);
+            full.set(__bytes('Salted__')); full.set(salt, 8); full.set(ct, 16);
+            return cipherParams(full, derived.slice(keyLen, keyLen + ivLen), derived.slice(0, keyLen));
+          }
+          var keyBytes = __waBytes(key);
+          var ivBytes = cfg.iv ? __waBytes(cfg.iv) : new Uint8Array(ivLen);
+          return cipherParams(runCipher(algo, data, keyBytes, ivBytes, cfg, false), ivBytes, keyBytes);
+        },
+        decrypt: function(cipher, key, cfg){
+          cfg = cfg || {};
+          var ctBytes;
+          if (cipher && cipher.__wanxCipherParams) ctBytes = __waBytes(cipher.ciphertext);
+          else if (typeof cipher === 'string') ctBytes = __b64dec(cipher);
+          else ctBytes = __waBytes(cipher);
+          var isSalted = ctBytes.length > 16 && __str(ctBytes.slice(0, 8)) === 'Salted__';
+          if (typeof key === 'string' && isSalted) {
+            var salt = ctBytes.slice(8, 16);
+            var derived = evpBytes(__bytes(key), salt, keyLen, ivLen);
+            return __wordArray(runCipher(algo, ctBytes.slice(16), derived.slice(0, keyLen), derived.slice(keyLen, keyLen + ivLen), cfg, true));
+          }
+          var keyBytes = __waBytes(key);
+          var ivBytes = cfg.iv ? __waBytes(cfg.iv) : new Uint8Array(ivLen);
+          return __wordArray(runCipher(algo, ctBytes, keyBytes, ivBytes, cfg, true));
         }
-        var keyBytes = __waBytes(key);
-        var ivBytes = cfg.iv ? __waBytes(cfg.iv) : new Uint8Array(16);
-        return cipherParams(runAes(data, keyBytes, ivBytes, cfg, false), ivBytes, keyBytes);
-      },
-      decrypt: function(cipher, key, cfg){
-        cfg = cfg || {};
-        var ctBytes;
-        if (cipher && cipher.__wanxCipherParams) ctBytes = __waBytes(cipher.ciphertext);
-        else if (typeof cipher === 'string') ctBytes = __b64dec(cipher);
-        else ctBytes = __waBytes(cipher);
-        var isSalted = ctBytes.length > 16 && __str(ctBytes.slice(0, 8)) === 'Salted__';
-        if (typeof key === 'string' && isSalted) {
-          var salt = ctBytes.slice(8, 16);
-          var derived = evpBytes(__bytes(key), salt, 32, 16);
-          return __wordArray(runAes(ctBytes.slice(16), derived.slice(0, 32), derived.slice(32, 48), cfg, true));
-        }
-        var keyBytes = __waBytes(key);
-        var ivBytes = cfg.iv ? __waBytes(cfg.iv) : new Uint8Array(16);
-        return __wordArray(runAes(ctBytes, keyBytes, ivBytes, cfg, true));
-      }
-    };
+      };
+    }
+    var AES = makeCipher('AES', 32, 16);
+    var DES = makeCipher('DES', 8, 8);
+    var TripleDES = makeCipher('DESede', 24, 8);
     return {
       enc: enc,
-      mode: { CBC: { __mode: 'CBC' }, ECB: { __mode: 'ECB' } },
+      mode: { CBC: { __mode: 'CBC' }, ECB: { __mode: 'ECB' }, CFB: { __mode: 'CFB' }, OFB: { __mode: 'OFB' }, CTR: { __mode: 'CTR' } },
       pad: { Pkcs7: { __pad: 'Pkcs7' }, NoPadding: { __pad: 'NoPadding' }, ZeroPadding: { __pad: 'ZeroPadding' } },
       lib: { WordArray: { create: function(b){ return __wordArray(__waBytes(b)); } } },
       AES: AES,
+      DES: DES,
+      TripleDES: TripleDES,
       MD5: function(m){ return __wordArray(__md5(__waBytes(m))); },
       SHA1: function(m){ return __wordArray(__sha1(__waBytes(m))); },
       SHA256: function(m){ return __wordArray(__sha256(__waBytes(m))); }

@@ -26,8 +26,9 @@ final bookSourceJsEngine = WebViewJsEngine(
   http: _bookSourceHttp,
   onStartBrowser: (url, title) async {
     final context = navigatorKey.currentContext;
-    if (context == null) return;
-    await Navigator.of(context).push<bool>(
+    if (context == null) return null;
+    // Returns the final page HTML for java.startBrowserAwait.
+    return Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => SourceLoginPage(
           url: url,
@@ -47,7 +48,7 @@ final bookSourceService = SourceService(
 
 /// Open the in-app login page for [source] directly (loginUrl is a URL).
 Future<void> openSourceLogin(BuildContext context, BookSource source) async {
-  await Navigator.of(context).push<bool>(
+  await Navigator.of(context).push<String>(
     MaterialPageRoute(
       builder: (_) => SourceLoginPage(
         url: source.loginUrl.trim(),

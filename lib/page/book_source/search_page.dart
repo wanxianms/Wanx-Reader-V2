@@ -32,6 +32,29 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
     final keyword = _controller.text.trim();
     if (keyword.isEmpty || _searching) return;
     final sources = await bookSourceDao.listSources(onlyEnabled: true);
+    // Pasting a book link: match sources by bookUrlPattern (host
+    // fallback) and open the detail directly instead of searching.
+    if (keyword.startsWith('http://') || keyword.startsWith('https://')) {
+      if (!mounted) return;
+      final matched =
+          bookSourceService.matchingSourcesForUrl(sources, keyword);
+      setState(() {
+        _sources = sources;
+        _results = matched
+            .map((source) => SearchBook(
+                  name: '链接书籍',
+                  bookUrl: keyword,
+                  sourceUrl: source.bookSourceUrl,
+                  sourceName: source.bookSourceName,
+                ))
+            .toList();
+        _status = matched.isEmpty
+            ? '没有书源能匹配这个链接'
+            : '链接匹配到 ${matched.length} 个书源';
+      });
+      if (matched.length == 1) _open(_results.first);
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _sources = sources;
@@ -82,7 +105,7 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
             textInputAction: TextInputAction.search,
             onSubmitted: (_) => _search(),
             decoration: InputDecoration(
-              hintText: '输入书名或作者，跨书源找书',
+              hintText: '输入书名或作者，或粘贴书籍链接',
               prefixIcon: const Icon(Icons.search),
               suffixIcon: IconButton(
                   icon: const Icon(Icons.arrow_forward), onPressed: _search),

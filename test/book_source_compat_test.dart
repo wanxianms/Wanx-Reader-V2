@@ -3,7 +3,9 @@
 // JSONPath extensions, ### marker, single-quote URL options, model fields.
 import 'package:anx_reader/book_source/engine/analyze_rule.dart';
 import 'package:anx_reader/book_source/engine/analyze_url.dart';
+import 'package:anx_reader/book_source/engine/chinese_convert.dart';
 import 'package:anx_reader/book_source/models/book_source.dart';
+import 'package:anx_reader/book_source/service/source_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _html = '<html><body><div id="main">'
@@ -324,6 +326,62 @@ void main() {
       expect(withHeader('{"User-Agent":"UA2"}').headerMap['User-Agent'],
           'UA2');
       expect(withHeader('').headerMap, isEmpty);
+    });
+  });
+
+  group('chinese t2s/s2t', () {
+    test('traditional to simplified', () {
+      expect(chineseT2S('這是一個測試，學習國語漢字'), '这是一个测试，学习国语汉字');
+      expect(chineseT2S('閱讀下載章節內容'), '阅读下载章节内容');
+      expect(chineseT2S('帳號密碼驗證碼'), '账号密码验证码');
+    });
+    test('simplified to traditional', () {
+      expect(chineseS2T('这是一个测试，学习国语汉字'), '這是一個測試，學習國語漢字');
+      expect(chineseS2T('阅读下载章节内容'), '閱讀下載章節內容');
+      expect(chineseS2T('账号密码验证码'), '帳號密碼驗證碼');
+    });
+    test('ambiguous phrases and passthrough', () {
+      expect(chineseS2T('头发和发现'), '頭髮和發現');
+      expect(chineseT2S('頭髮和發現'), '头发和发现');
+      expect(chineseS2T('干杯干净干活'), '乾杯乾淨幹活');
+      expect(chineseS2T('皇后在里面'), '皇后在裡面');
+      expect(chineseT2S('abc123'), 'abc123');
+      expect(chineseS2T(''), '');
+    });
+  });
+
+  group('bookUrlPattern matching', () {
+    BookSource src(String url, String pattern) => BookSource.fromJson(
+        <String, dynamic>{
+          'bookSourceUrl': url,
+          'bookSourceName': url,
+          'bookUrlPattern': pattern,
+        });
+    test('regex match and non-match', () {
+      final s = src('https://example.com', r'https://example\.com/book/\d+');
+      expect(s.matchesBookUrl('https://example.com/book/123'), isTrue);
+      expect(s.matchesBookUrl('https://example.com/list/123'), isFalse);
+    });
+    test('escaped slashes and inline flags normalized', () {
+      final s = src('https://example.com',
+          r'(?i)https?:\/\/example\.com\/book\/\d+.*');
+      expect(s.matchesBookUrl('HTTPS://EXAMPLE.COM/book/9'), isTrue);
+    });
+    test('empty or invalid pattern never matches', () {
+      expect(src('https://a.com', '').matchesBookUrl('https://a.com/b/1'),
+          isFalse);
+      expect(src('https://a.com', '([').matchesBookUrl('https://a.com/b/1'),
+          isFalse);
+    });
+    test('matchingSourcesForUrl pattern first, host fallback', () {
+      final service = SourceService();
+      final a = src('https://a.com', r'a\.com/book/\d+');
+      final b = src('https://b.com', '');
+      expect(service.matchingSourcesForUrl([a, b], 'https://a.com/book/1'),
+          [a]);
+      expect(service.matchingSourcesForUrl([a, b], 'https://b.com/x/1'), [b]);
+      expect(service.matchingSourcesForUrl([a, b], 'https://c.com/x/1'),
+          isEmpty);
     });
   });
 }
