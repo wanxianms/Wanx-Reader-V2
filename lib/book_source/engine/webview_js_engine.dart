@@ -1146,7 +1146,7 @@ class WebViewJsEngine implements JsEngine {
   /// Opens the in-app browser; returns the final page HTML (or null
   /// when cancelled) so java.startBrowserAwait can hand the body
   /// back to the script like Legado does.
-  final Future<String?> Function(String url, String title)? onStartBrowser;
+  final Future<String?> Function(String url, String title, String sourceUrl)? onStartBrowser;
   /// java.searchBook / refreshExplore / reLoginView / open actions.
   final Future<void> Function(Map<String, dynamic> action)? onAction;
 
@@ -1358,7 +1358,7 @@ class WebViewJsEngine implements JsEngine {
     }
     // Re-insert at the end: map order doubles as LRU order.
     _realms[sourceUrl] = realm;
-    final starting = _ensureStarted(realm, budget: budget);
+    final starting = _ensureStarted(realm, budget: budget, sourceUrl: sourceUrl);
     if (context != null) {
       final cap = budget == null
           ? deadline
@@ -1375,7 +1375,7 @@ class WebViewJsEngine implements JsEngine {
     return realm;
   }
 
-  Future<void> _ensureStarted(_JsRealm realm, {Duration? budget}) {
+  Future<void> _ensureStarted(_JsRealm realm, {Duration? budget, String sourceUrl = ''}) {
     if (realm.controller != null) return Future.value();
     return realm.starting ??= () async {
       final ready = Completer<void>();
@@ -1399,7 +1399,7 @@ class WebViewJsEngine implements JsEngine {
               final url = args.isNotEmpty ? '${args.first}' : '';
               final title = args.length > 1 ? '${args[1]}' : '';
               if (onStartBrowser != null) {
-                return await onStartBrowser!(url, title) ?? '';
+                return await onStartBrowser!(url, title, sourceUrl) ?? '';
               } else if (url.isNotEmpty) {
                 await launchUrl(Uri.parse(url),
                     mode: LaunchMode.externalApplication);
@@ -1903,7 +1903,7 @@ class WebViewJsEngine implements JsEngine {
             if (onStartBrowser != null) {
               // In-app WebView page; it syncs cookies into http
               // and returns the final page HTML for the script.
-              body = await onStartBrowser!(url, title);
+              body = await onStartBrowser!(url, title, context.source.bookSourceUrl);
             } else {
               // No UI callback registered: previous external
               // behaviour, no page body available.

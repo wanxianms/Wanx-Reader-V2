@@ -279,9 +279,9 @@ class _BookDetailState extends ConsumerState<BookDetail> {
             // book title and author
             Positioned(
               left: 190,
+              right: 0,
               top: 5 + top,
               child: SizedBox(
-                width: width - 190,
                 height: 140,
                 child: SingleChildScrollView(
                   child: Column(
@@ -296,7 +296,9 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                         minLines: 1,
                         decoration: const InputDecoration(
                           border: InputBorder.none,
+                          filled: false,
                           isCollapsed: true,
+                          contentPadding: EdgeInsets.zero,
                         ),
                         onChanged: (value) {
                           widget.book.title = value.replaceAll('\n', ' ');
@@ -311,12 +313,32 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                         minLines: 1,
                         decoration: const InputDecoration(
                           border: InputBorder.none,
+                          filled: false,
                           isCollapsed: true,
+                          contentPadding: EdgeInsets.zero,
                         ),
                         onChanged: (value) {
                           widget.book.author = value;
                         },
                       ),
+                      if ((widget.book.description ?? '')
+                          .trim()
+                          .isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          widget.book.description!.trim(),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.4,
+                            color: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.color,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -387,7 +409,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
         );
 
         return Padding(
-          padding: const EdgeInsets.only(left: 20, right: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           child: highlightDigit(
               context,
               L10n.of(context).bookDetailNthBook(widget.book.id),
@@ -398,7 +420,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
 
       Widget buildRankItem() {
         return Padding(
-          padding: const EdgeInsets.only(left: 20, right: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           child: RichText(
             text: TextSpan(
               children: [
@@ -441,7 +463,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
               int hours = totalReadingTime ~/ 3600;
               int minutes = totalReadingTime % 3600 ~/ 60;
               return Padding(
-                padding: const EdgeInsets.only(left: 20, right: 20),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Row(
                   children: [
                     highlightDigit(
@@ -478,22 +500,26 @@ class _BookDetailState extends ConsumerState<BookDetail> {
 
       return SizedBox(
         height: 130,
-        width: MediaQuery.of(context).size.width,
+        width: double.infinity,
         child: FilledContainer(
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            scrollDirection: Axis.horizontal,
-            children: [
-              Row(
-                children: [
-                  buildNthBooksItem(),
-                  verticalDivider,
-                  buildRankItem(),
-                  verticalDivider,
-                  buildReadingTimeItem(),
-                ],
-              ),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(
+              children: [
+                Expanded(
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown, child: buildNthBooksItem())),
+                verticalDivider,
+                Expanded(
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown, child: buildRankItem())),
+                verticalDivider,
+                Expanded(
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: buildReadingTimeItem())),
+              ],
+            ),
           ),
         ),
       );
@@ -501,7 +527,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
 
     Widget buildTagEditor() {
       return FilledContainer(
-        width: MediaQuery.of(context).size.width,
+        width: double.infinity,
         margin: const EdgeInsets.symmetric(vertical: 10),
         padding: const EdgeInsets.all(12),
         child: AsyncSkeletonWrapper(
@@ -760,7 +786,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
       return SingleChildScrollView(
         child: SizedBox(
             // height: 500,
-            width: MediaQuery.of(context).size.width,
+            width: double.infinity,
             child: FilledContainer(
               padding: const EdgeInsets.all(12),
               child: Column(

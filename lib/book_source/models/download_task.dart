@@ -463,7 +463,17 @@ bool _sameDownloadTask(DownloadTaskRecord a, DownloadTaskRecord b) {
   if (downloadTaskIdentity(a) == downloadTaskIdentity(b)) return true;
   final aLibrary = (a.finalBookId ?? '').trim();
   final bLibrary = (b.finalBookId ?? '').trim();
-  return aLibrary.isNotEmpty && aLibrary == bLibrary;
+  if (aLibrary.isNotEmpty && aLibrary == bLibrary) return true;
+  // Legacy duplicates whose bookUrl carries a per-session query:
+  // same source, same book/author and same chapter count is the
+  // same download, however the address was spelled.
+  return a.bookName.trim().isNotEmpty &&
+      a.bookName.trim() == b.bookName.trim() &&
+      a.author.trim() == b.author.trim() &&
+      a.sourceName.trim().isNotEmpty &&
+      a.sourceName.trim() == b.sourceName.trim() &&
+      a.totalChapters > 0 &&
+      a.totalChapters == b.totalChapters;
 }
 
 int _downloadTaskRank(DownloadTaskRecord r) => switch (r.status) {

@@ -332,8 +332,10 @@ class _SourceListPageState extends State<SourceListPage> {
   Future<void> _login(BookSource source) async {
     final loginUrl = source.loginUrl.trim();
     if (loginUrl.startsWith('http://') || loginUrl.startsWith('https://')) {
-      await openSourceLogin(context, source);
-      sourceToast('${source.bookSourceName} 登录已保存');
+      final saved = await openSourceLogin(context, source);
+      sourceToast(saved
+          ? '${source.bookSourceName} 登录已保存'
+          : '${source.bookSourceName} 未检测到新的登录状态');
       return;
     }
     final action = loginUrl.contains('webLogin')
@@ -346,9 +348,26 @@ class _SourceListPageState extends State<SourceListPage> {
       return;
     }
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final before = prefs.getString(
+              WebViewJsEngine.loginInfoKey(source.bookSourceUrl)) ??
+          '';
+      final beforeCookies = bookSourceHttp
+          .allCookieStrings(sourceUrl: source.bookSourceUrl)
+          .toString();
       await bookSourceJsEngine.eval(
           '$loginUrl\n$action', JsContext(source: source));
-      sourceToast('${source.bookSourceName} 登录已保存');
+      final after = prefs.getString(
+              WebViewJsEngine.loginInfoKey(source.bookSourceUrl)) ??
+          '';
+      final afterCookies = bookSourceHttp
+          .allCookieStrings(sourceUrl: source.bookSourceUrl)
+          .toString();
+      final saved = (after.isNotEmpty && after != before) ||
+          (afterCookies != '{}' && afterCookies != beforeCookies);
+      sourceToast(saved
+          ? '${source.bookSourceName} 登录已保存'
+          : '${source.bookSourceName} 未检测到新的登录状态');
     } catch (e) {
       sourceToast('$e');
     }

@@ -17,13 +17,20 @@ class SourceLoginPage extends StatefulWidget {
     required this.url,
     required this.http,
     this.source,
+    this.sourceUrl = '',
     this.title = '',
+    this.onSaved,
   });
 
   final String url;
   final SourceHttp http;
   final BookSource? source;
+  final String sourceUrl;
   final String title;
+  final void Function()? onSaved;
+
+  String get effectiveSourceUrl =>
+      source?.bookSourceUrl ?? sourceUrl;
 
   @override
   State<SourceLoginPage> createState() => _SourceLoginPageState();
@@ -36,6 +43,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   bool _ready = false;
   bool _syncing = false;
   bool _finishing = false;
+  String _seededCookie = '';
 
   @override
   void initState() {
@@ -53,10 +61,12 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       // logging into one site never appears logged into another.
       await CookieManager.instance().deleteAllCookies();
       await WebStorageManager.instance().deleteAllData();
+      await InAppWebViewController.clearAllCache();
     } catch (_) {}
     try {
       final existing = widget.http.cookieString(widget.url,
-          sourceUrl: widget.source?.bookSourceUrl ?? '');
+          sourceUrl: widget.effectiveSourceUrl);
+      _seededCookie = existing;
       if (existing.isNotEmpty) {
         final uri = Uri.tryParse(widget.url);
         final manager = CookieManager.instance();
@@ -107,14 +117,15 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
           if (d != null && d.isNotEmpty) domains.add(d);
         }
         if (cookies.isEmpty) continue;
+        final host = Uri.tryParse(u)?.host ?? '';
         final str = cookies
-            .where((c) => c.name.isNotEmpty)
+            .where((c) => c.name.isNotEmpty && _domainMatches(host, c.domain))
             .map((c) => '${c.name}=${c.value}')
             .join('; ');
         if (str.isEmpty) continue;
         widget.http.setCookieString(u, str,
             fromLogin: true,
-            sourceUrl: widget.source?.bookSourceUrl ?? '');
+            sourceUrl: widget.effectiveSourceUrl);
         sourceCookie ??= str;
       }
       // Also query bare domains (cookies may be scoped to a parent domain
@@ -126,20 +137,25 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
           final cookies = await manager.getCookies(url: WebUri(u));
           if (cookies.isEmpty) continue;
           final str = cookies
-              .where((c) => c.name.isNotEmpty)
+              .where((c) => c.name.isNotEmpty && _domainMatches(d, c.domain))
               .map((c) => '${c.name}=${c.value}')
               .join('; ');
           if (str.isNotEmpty) {
             widget.http.setCookieString(u, str,
             fromLogin: true,
-            sourceUrl: widget.source?.bookSourceUrl ?? '');
+            sourceUrl: widget.effectiveSourceUrl);
           }
         } catch (_) {}
       }
-      final source = widget.source;
-      if (source != null && sourceCookie != null) {
+      if (sourceCookie != null &&
+          sourceCookie.isNotEmpty &&
+          sourceCookie != _seededCookie) {
+        widget.onSaved?.call();
+      }
+      final sourceUrl = widget.effectiveSourceUrl;
+      if (sourceUrl.isNotEmpty && sourceCookie != null) {
         final prefs = await SharedPreferences.getInstance();
-        final key = WebViewJsEngine.loginInfoKey(source.bookSourceUrl);
+        final key = WebViewJsEngine.loginInfoKey(sourceUrl);
         final info = <String, String>{};
         final raw = prefs.getString(key);
         if (raw != null) {
@@ -156,6 +172,13 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
     } finally {
       _syncing = false;
     }
+  }
+
+  static bool _domainMatches(String host, String? domain) {
+    if (domain == null || domain.isEmpty) return true;
+    final d = domain.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
+    final h = host.toLowerCase();
+    return h == d || h.endsWith('.$d');
   }
 
   /// Capture the current page HTML for java.startBrowserAwait.

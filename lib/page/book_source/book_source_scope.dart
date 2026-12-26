@@ -159,6 +159,24 @@ Future<String?> _headlessWebViewFetch(
     if (!done.isCompleted) done.complete(html);
   }
 
+  try {
+    await CookieManager.instance().deleteAllCookies();
+    await WebStorageManager.instance().deleteAllData();
+    final seed = _bookSourceHttp.cookieString(url, sourceUrl: sourceUrl);
+    if (seed.isNotEmpty) {
+      for (final part in seed.split(';')) {
+        final pair = part.split('=');
+        if (pair.length < 2) continue;
+        await CookieManager.instance().setCookie(
+          url: WebUri(url),
+          name: pair[0].trim(),
+          value: pair.sublist(1).join('=').trim(),
+          domain: Uri.tryParse(url)?.host,
+          path: '/',
+        );
+      }
+    }
+  } catch (_) {}
   webView = HeadlessInAppWebView(
     initialUrlRequest: URLRequest(
       url: WebUri(url),
@@ -196,7 +214,7 @@ final bookSourceJsEngine = WebViewJsEngine(
   onToast: (m) => AnxToast.show(m),
   onAction: (action) async => bookSourceActionHandler?.call(action),
   http: _bookSourceHttp,
-  onStartBrowser: (url, title) async {
+  onStartBrowser: (url, title, sourceUrl) async {
     final context = navigatorKey.currentContext;
     if (context == null) return null;
     // Returns the final page HTML for java.startBrowserAwait.
@@ -205,6 +223,7 @@ final bookSourceJsEngine = WebViewJsEngine(
         builder: (_) => SourceLoginPage(
           url: url,
           title: title,
+          sourceUrl: sourceUrl,
           http: _bookSourceHttp,
         ),
       ),
@@ -219,16 +238,19 @@ final bookSourceService = SourceService(
 );
 
 /// Open the in-app login page for [source] directly (loginUrl is a URL).
-Future<void> openSourceLogin(BuildContext context, BookSource source) async {
+Future<bool> openSourceLogin(BuildContext context, BookSource source) async {
+  var saved = false;
   await Navigator.of(context).push<String>(
     MaterialPageRoute(
       builder: (_) => SourceLoginPage(
         url: source.loginUrl.trim(),
         source: source,
         http: _bookSourceHttp,
+        onSaved: () => saved = true,
       ),
     ),
   );
+  return saved;
 }
 
 void sourceToast(String message) => AnxToast.show(message);

@@ -8,6 +8,8 @@ DownloadTaskRecord task(
   DownloadTaskStatus status = DownloadTaskStatus.completed,
   int updatedAt = 1,
   String? finalBookId,
+  String sourceName = '示例源',
+  String author = '作者',
 }) =>
     DownloadTaskRecord(
       id: id,
@@ -15,6 +17,8 @@ DownloadTaskRecord task(
       sourceUrl: sourceUrl,
       bookUrl: bookUrl,
       bookName: '同一本书',
+      author: author,
+      sourceName: sourceName,
       status: status,
       totalChapters: 413,
       completedChapters: 413,
@@ -56,6 +60,20 @@ void main() {
       ]);
       expect(records, hasLength(2));
       expect(records.first.id, 'b');
+    });
+
+    test('session-query duplicates collapse by source and book', () {
+      final records = dedupeDownloadTasks([
+        task('a', bookUrl: 'https://example.com/book/1?session=aaa'),
+        task('b',
+            bookUrl: 'https://example.com/book/1?session=bbb',
+            updatedAt: 2),
+        task('c',
+            bookUrl: 'https://other.example/book/9',
+            sourceName: '另一个源',
+            updatedAt: 3),
+      ]);
+      expect(records, hasLength(2));
     });
 
     test('task key is stable across url variants', () {

@@ -32,6 +32,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
   String? _loadError;
   DownloadGroup _group = DownloadGroup.all;
   Timer? _timer;
+  bool _loadInFlight = false;
 
   /// Resolved bookshelf copies for completed tasks (finalBookId),
   /// keyed by task id. Null value = looked up, book gone.
@@ -54,6 +55,8 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
   }
 
   Future<void> _load() async {
+    if (_loadInFlight) return;
+    _loadInFlight = true;
     try {
       // De-duplicated once here: filter counts, section counts and
       // cards all derive from this list, so they cannot disagree.
@@ -75,6 +78,8 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
           _loadError = '$e';
         });
       }
+    } finally {
+      _loadInFlight = false;
     }
   }
 
@@ -108,6 +113,9 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
   }
 
   DownloadTaskStatus _effectiveStatus(DownloadTaskRecord r) {
+    // Persisted terminal state wins over a stale runtime entry, so
+    // a completed task always lands in the completed filter.
+    if (r.status.isTerminal) return r.status;
     final runtime = bookDownloadManager.runtimeTaskFor(r);
     return runtime?.running == true ? runtime!.status : r.status;
   }
@@ -596,6 +604,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
       padding: const EdgeInsets.fromLTRB(
           WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.xs),
       child: Card(
+        key: ValueKey('download-${r.id}'),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.all(WanxSpace.md),

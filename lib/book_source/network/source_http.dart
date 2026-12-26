@@ -106,6 +106,7 @@ class SourceHttp {
         final cookies = decoded['cookies'];
         if (cookies is Map) {
           cookies.forEach((key, jar) {
+            if ('$key'.startsWith('\n')) return;
             if (jar is Map) {
               _cookiesBySourceHost.putIfAbsent('$key', () => {}).addAll(
                   jar.map((k, v) => MapEntry('$k', '${v ?? ''}')));
@@ -959,6 +960,7 @@ class SourceHttp {
   /// Cookie header string for [url]'s host in [sourceUrl]'s jar
   /// ('' when none). For the JS cookie.getCookie bridge.
   String cookieString(String url, {String sourceUrl = ''}) {
+    if (sourceUrl.isEmpty) return '';
     final host = Uri.tryParse(url)?.host ?? url;
     final jar = _cookiesBySourceHost[_jarKey(sourceUrl, host)];
     if (jar == null || jar.isEmpty) return '';
@@ -986,6 +988,7 @@ class SourceHttp {
   /// [fromLogin]).
   void setCookieString(String url, String cookie,
       {bool fromLogin = false, String sourceUrl = ''}) {
+    if (sourceUrl.isEmpty) return;
     final host = Uri.tryParse(url)?.host ?? url;
     if (host.isEmpty) return;
     final key = _jarKey(sourceUrl, host);
@@ -1008,6 +1011,7 @@ class SourceHttp {
   }
 
   void removeCookies(String url, {String sourceUrl = ''}) {
+    if (sourceUrl.isEmpty) return;
     final host = Uri.tryParse(url)?.host ?? url;
     final key = _jarKey(sourceUrl, host);
     _cookiesBySourceHost.remove(key);
