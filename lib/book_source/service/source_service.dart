@@ -18,7 +18,17 @@ export 'source_diagnostic.dart';
 
 class SourceException implements Exception {
   final String sourceName, stage, message;
-  const SourceException(this.sourceName, this.stage, this.message);
+
+  /// When the failure is a captcha/human-verification (or login /
+  /// anti-bot refusal) wall, the address the manual-verification
+  /// WebView should open. Null for ordinary failures, which keep
+  /// the plain retry entry.
+  final String? challengeUrl;
+  const SourceException(this.sourceName, this.stage, this.message,
+      {this.challengeUrl});
+
+  bool get needsManualVerify =>
+      challengeUrl != null && challengeUrl!.startsWith('http');
   @override
   String toString() => '[$sourceName/$stage] $message';
 }
@@ -819,9 +829,9 @@ class SourceService {
   /// loginCheckJs/bodyJs — so a body those scripts transform into
   /// a challenge/login page is still caught, while usable JSON
   /// and long content-rich bodies pass at any status.
-  String? _blockedReason(BookSource source, int status, String body) =>
-      SourceHttp.classifyResponse(status, body, source.bookSourceName)
-          ?.message;
+  SourceHttpException? _blockedReason(
+          BookSource source, int status, String body) =>
+      SourceHttp.classifyResponse(status, body, source.bookSourceName);
 
   /// Same classification for statuses that arrive as exceptions
   /// (the HTTP layer rejects >= 500, so 5xx never reaches
@@ -1051,7 +1061,11 @@ class SourceService {
         // the stale token that caused it; force re-evaluation on
         // the next attempt instead of replaying them.
         _invalidateHeaderCache(source);
-        throw SourceException(source.bookSourceName, stage, blocked);
+        throw SourceException(source.bookSourceName, stage, blocked.message,
+            challengeUrl: blocked.kind == SourceHttpErrorKind.challenge ||
+                    blocked.kind == SourceHttpErrorKind.loginRequired
+                ? resp.finalUrl
+                : null);
       }
       trace?.phase = 'parse';
       return AnalyzeRule(body, baseUrl: resp.finalUrl);
@@ -1077,7 +1091,14 @@ class SourceService {
         }
         // Already classified (401/403/404/429/5xx/challenge/login/
         // TLS/budget) with source context: surface it verbatim.
-        throw SourceException(source.bookSourceName, stage, e.message);
+        // A challenge/login/anti-bot verdict also carries the
+        // address for the manual-verification WebView.
+        throw SourceException(source.bookSourceName, stage, e.message,
+            challengeUrl: e.kind == SourceHttpErrorKind.challenge ||
+                    e.kind == SourceHttpErrorKind.loginRequired ||
+                    e.kind == SourceHttpErrorKind.forbidden
+                ? (e.url ?? trace?.resolvedUrl)
+                : null);
       }
       // JS-path failures (java.ajax 404 etc.) carry the status in
       // the message; keep it for diagnostics too.

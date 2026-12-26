@@ -20,6 +20,7 @@ class SourceLoginPage extends StatefulWidget {
     this.sourceUrl = '',
     this.title = '',
     this.userAgent = '',
+    this.hint = '',
     this.onSaved,
   });
 
@@ -35,6 +36,10 @@ class SourceLoginPage extends StatefulWidget {
   /// as logged out, so chapter fetches returned locked fragments
   /// even right after a successful login.
   final String userAgent;
+
+  /// Guidance bar above the WebView (manual verification: what to
+  /// do on the page and how to finish). Empty for plain login.
+  final String hint;
   final void Function()? onSaved;
 
   String get effectiveUserAgent {
@@ -276,6 +281,18 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
         ),
         body: Column(
           children: [
+            if (widget.hint.isNotEmpty)
+              Container(
+                width: double.infinity,
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Text(widget.hint,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSecondaryContainer)),
+              ),
             if (_progress < 1)
               LinearProgressIndicator(value: _progress == 0 ? null : _progress),
             Expanded(

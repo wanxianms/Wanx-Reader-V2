@@ -211,6 +211,21 @@ void main() {
           SourceHttpErrorKind.loginRequired);
     });
 
+    test('challenge verdict carries manual-verify address', () {
+      const challenge = '<html><head><title>人机验证</title></head>'
+          '<body>verify</body></html>';
+      final e = SourceHttp.classifyResponse(403, challenge, '源',
+          url: 'https://example.com/explore');
+      expect(e?.kind, SourceHttpErrorKind.challenge);
+      expect(e?.url, 'https://example.com/explore');
+      expect(e?.message, contains('手动验证'));
+      const withUrl = SourceException('源', 'explore', '触发人机验证',
+          challengeUrl: 'https://example.com/explore');
+      expect(withUrl.needsManualVerify, isTrue);
+      const plain = SourceException('源', 'explore', '请求超时');
+      expect(plain.needsManualVerify, isFalse);
+    });
+
     test('classifyResponse escapes: usable JSON / content-rich 403', () {
       expect(SourceHttp.jsonLooksUsable('{"code":0,"data":[]}'), isTrue);
       expect(SourceHttp.jsonLooksUsable('{"data":[1]}'), isTrue);

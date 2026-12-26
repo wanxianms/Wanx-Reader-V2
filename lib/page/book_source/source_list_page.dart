@@ -626,6 +626,11 @@ class _SourceListPageState extends State<SourceListPage> {
                           await _editSource(s);
                         case 'login':
                           await _login(s);
+                        case 'verify':
+                          final saved = await openManualVerify(context, s);
+                          sourceToast(saved
+                              ? '${s.bookSourceName} 验证状态已保存'
+                              : '${s.bookSourceName} 未检测到新的验证状态');
                         case 'settings':
                           await _editLoginUi(s);
                         case 'delete':
@@ -651,6 +656,14 @@ class _SourceListPageState extends State<SourceListPage> {
                             contentPadding: EdgeInsets.zero,
                           ),
                         ),
+                      const PopupMenuItem(
+                        value: 'verify',
+                        child: ListTile(
+                          leading: Icon(Icons.verified_user_outlined),
+                          title: Text('手动验证'),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
                       if (s.loginUi.trim().isNotEmpty)
                         const PopupMenuItem(
                           value: 'settings',

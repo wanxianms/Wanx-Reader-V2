@@ -255,6 +255,64 @@ Future<bool> openSourceLogin(BuildContext context, BookSource source) async {
   return saved;
 }
 
+/// Open the manual human-verification page for [source]: the same
+/// in-app WebView as login (per-source cookie isolation, source UA,
+/// cookies synced back into this source's jar and persisted), but
+/// opened on the address that demanded verification ([url], falling
+/// back to the login page, then the source home) so the user can
+/// pass the captcha by hand. Returns true when new cookies were
+/// saved during the visit.
+Future<bool> openManualVerify(BuildContext context, BookSource source,
+    {String? url}) async {
+  final target = [url, source.loginUrl.trim(), source.bookSourceUrl]
+      .firstWhere((u) => u != null && u.startsWith('http'),
+          orElse: () => source.bookSourceUrl)!;
+  var saved = false;
+  await Navigator.of(context).push<String>(
+    MaterialPageRoute(
+      builder: (_) => SourceLoginPage(
+        url: target,
+        title: '手动验证 · ${source.bookSourceName}',
+        hint: '在页面里完成人机验证（滑动/点选/输入验证码），'
+            '看到正常页面后点右上角「完成」，验证状态会保存到该书源。',
+        source: source,
+        http: _bookSourceHttp,
+        onSaved: () => saved = true,
+      ),
+    ),
+  );
+  return saved;
+}
+
+/// Captcha detected: ask first (a dialog, not a surprise WebView),
+/// then open the manual-verification page. Returns true when the
+/// user went through verification, so the caller can retry the
+/// request that hit the wall.
+Future<bool> promptManualVerify(BuildContext context, BookSource source,
+    {String? url}) async {
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('需要人机验证'),
+      content: Text('「${source.bookSourceName}」触发了验证码/人机验证。'
+          '打开验证页面手动完成验证后，会自动重试刚才的请求。'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('手动验证'),
+        ),
+      ],
+    ),
+  );
+  if (go != true || !context.mounted) return false;
+  await openManualVerify(context, source, url: url);
+  return true;
+}
+
 void sourceToast(String message) => AnxToast.show(message);
 
 /// Book result card shared by 找书 and 发现: cover, title, author /

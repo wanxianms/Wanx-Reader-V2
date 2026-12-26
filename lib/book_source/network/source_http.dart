@@ -45,8 +45,14 @@ class SourceHttpException implements Exception {
   final String message;
   final int? statusCode;
   final Object? cause;
+
+  /// Address that produced this verdict, when known. For a
+  /// challenge/login verdict this is where the manual-verification
+  /// WebView opens, so the user can pass the captcha on the exact
+  /// page that demanded it instead of hunting for an entry point.
+  final String? url;
   const SourceHttpException(this.kind, this.message,
-      {this.statusCode, this.cause});
+      {this.statusCode, this.cause, this.url});
 
   @override
   String toString() => message;
@@ -278,7 +284,7 @@ class SourceHttp {
   /// additionally requires interstitial signals (title, hard
   /// phrases, password form) beyond a bare keyword.
   static SourceHttpException? classifyResponse(
-      int status, String body, String sourceName) {
+      int status, String body, String sourceName, {String? url}) {
     final t = body.trim();
     final name = sourceName.isEmpty ? '' : '($sourceName)';
     // 404 is final and unambiguous: no usable-JSON / content-rich
@@ -308,7 +314,8 @@ class SourceHttp {
         _visibleTextLength(lower) < 20) {
       return SourceHttpException(
         SourceHttpErrorKind.challenge,
-        '触发验证码/人机验证$name，请在书源中登录或完成验证后重试',
+        '触发验证码/人机验证$name，请点「手动验证」完成验证后重试',
+        url: url,
       );
     }
     bool has(List<String> marks) => marks.any(lower.contains);
@@ -361,8 +368,9 @@ class SourceHttp {
         SourceHttpErrorKind.challenge,
         '触发验证码/人机验证$name'
         '${status >= 400 ? '（HTTP $status）' : ''}，'
-        '请在书源中登录或完成验证后重试',
+        '请点「手动验证」完成验证后重试',
         statusCode: status >= 400 ? status : null,
+        url: url,
       );
     }
 
@@ -374,6 +382,7 @@ class SourceHttp {
         '需要登录或登录已失效$name'
         '${status >= 400 ? '（HTTP $status）' : ''}，请先登录该书源后重试',
         statusCode: status >= 400 ? status : null,
+        url: url,
       );
     }
 
@@ -771,7 +780,8 @@ class SourceHttp {
         // long content-rich bodies pass (see classifyResponse).
         final classified = allowErrorStatus
             ? null
-            : classifyResponse(status, body, source.bookSourceName);
+            : classifyResponse(status, body, source.bookSourceName,
+                url: resp.realUri.toString());
         if (classified != null) throw classified;
         return SourceResponse(status, resp.realUri.toString(), body, bytes);
       } catch (e) {
@@ -856,8 +866,9 @@ class SourceHttp {
           // Usable JSON / long content-rich bodies pass even on an
           // error status; anything else is the classified failure,
           // not content for scripts.
-          final classifiedErr =
-              classifyResponse(errStatus, errBody, source.bookSourceName);
+          final classifiedErr = classifyResponse(
+              errStatus, errBody, source.bookSourceName,
+              url: target.url);
           if (classifiedErr == null && errBytes.isNotEmpty) {
             return SourceResponse(
                 errStatus, target.url, errBody, errBytes);
@@ -868,6 +879,7 @@ class SourceHttp {
             '${sceneTag()}${statusMessage(errStatus, source.bookSourceName)}',
             statusCode: errStatus,
             cause: e,
+            url: target.url,
           );
         }
 

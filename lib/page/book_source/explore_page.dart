@@ -51,6 +51,14 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
   bool _isLoadingBooks = false;
   String? _categoryError;
   String? _listError;
+
+  /// Manual-verification address for the current category/list
+  /// error, set only when that error is a captcha/human wall.
+  /// Non-null turns the error banner's action into 「手动验证」
+  /// and pops the verification dialog once per failure.
+  String? _categoryVerifyUrl;
+  String? _listVerifyUrl;
+  bool _verifyPrompting = false;
   String? _categoryEmptyMessage;
   String? _listEmptyMessage;
 
@@ -161,6 +169,77 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
     }
   }
 
+  /// Where manual verification should open for [e], or null when
+  /// [e] is not a captcha/human wall. Classified errors carry the
+  /// exact address; JS-path failures only carry the wording, so
+  /// those open the source home (which re-triggers / clears the
+  /// same wall and syncs its cookies to this source).
+  String? _verifyUrlFor(Object e) {
+    if (e is SourceException && e.needsManualVerify) {
+      return e.challengeUrl;
+    }
+    final message = '$e';
+    if (message.contains('验证码') || message.contains('人机验证')) {
+      final home = _source?.bookSourceUrl ?? '';
+      if (home.startsWith('http')) return home;
+    }
+    return null;
+  }
+
+  void _noteListError(Object e) {
+    _listError = '$e';
+    _listVerifyUrl = _verifyUrlFor(e);
+    final url = _listVerifyUrl;
+    if (url != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _promptVerify(url, _retryList);
+      });
+    }
+  }
+
+  void _noteCategoryError(Object e) {
+    _categoryError = '$e';
+    _categoryVerifyUrl = _verifyUrlFor(e);
+    final url = _categoryVerifyUrl;
+    final source = _source;
+    if (url != null && source != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _promptVerify(
+              url, () => _selectSource(source, restoreCategory: true));
+        }
+      });
+    }
+  }
+
+  /// Captcha detected: dialog first, then the verification
+  /// WebView, then retry the request that hit the wall.
+  Future<void> _promptVerify(String url, VoidCallback retry) async {
+    final source = _source;
+    if (source == null || _verifyPrompting || !mounted) return;
+    _verifyPrompting = true;
+    try {
+      final done = await promptManualVerify(context, source, url: url);
+      if (done && mounted) retry();
+    } finally {
+      _verifyPrompting = false;
+    }
+  }
+
+  /// Banner tap: straight into the verification WebView (the user
+  /// already chose it), then retry.
+  Future<void> _verifyThen(String url, VoidCallback retry) async {
+    final source = _source;
+    if (source == null || _verifyPrompting || !mounted) return;
+    _verifyPrompting = true;
+    try {
+      await openManualVerify(context, source, url: url);
+      if (mounted) retry();
+    } finally {
+      _verifyPrompting = false;
+    }
+  }
+
   Future<void> _runCategoryAction(ExploreCategory c) async {
     final source = _source;
     if (source == null) return;
@@ -179,6 +258,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
     setState(() {
       _isLoadingBooks = true;
       _listError = null;
+      _listVerifyUrl = null;
     });
     try {
       await bookSourceService.evalAction(source, c.action,
@@ -199,7 +279,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       if (!_isCurrentList(id, source.bookSourceUrl)) return;
       setState(() {
         _isLoadingBooks = false;
-        if (!_isCancel(e)) _listError = '$e';
+        if (!_isCancel(e)) _noteListError(e);
       });
     }
   }
@@ -245,6 +325,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       _searchKey = key;
       _isLoadingBooks = true;
       _listError = null;
+      _listVerifyUrl = null;
       if (page == 1) {
         _listEmptyMessage = null;
         _listNotice = null;
@@ -268,7 +349,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       if (!_isCurrentList(id, source.bookSourceUrl, searchKey: key)) return;
       setState(() {
         _isLoadingBooks = false;
-        if (!_isCancel(e)) _listError = '$e';
+        if (!_isCancel(e)) _noteListError(e);
       });
     }
   }
@@ -373,7 +454,9 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       _isLoadingCategories = true;
       _isLoadingBooks = false;
       _categoryError = null;
+      _categoryVerifyUrl = null;
       _listError = null;
+      _listVerifyUrl = null;
       _categoryEmptyMessage = null;
       _listEmptyMessage = null;
       _listNotice = null;
@@ -428,7 +511,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
         _isLoadingCategories = false;
         // Cancellation is not an error; the source picker and
         // refresh stay available either way for a retry.
-        if (!_isCancel(e)) _categoryError = '$e';
+        if (!_isCancel(e)) _noteCategoryError(e);
       });
     }
   }
@@ -457,6 +540,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
       _page = 1;
       _isLoadingBooks = true;
       _listError = null;
+      _listVerifyUrl = null;
       _listEmptyMessage = null;
       _listNotice = null;
     });
@@ -475,6 +559,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
     setState(() {
       _isLoadingBooks = true;
       _listError = null;
+      _listVerifyUrl = null;
       if (page == 1) _listEmptyMessage = null;
     });
     try {
@@ -500,7 +585,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
         _isLoadingBooks = false;
         // Categories (and already-loaded books) stay; cancellation
         // shows no error.
-        if (!_isCancel(e)) _listError = '$e';
+        if (!_isCancel(e)) _noteListError(e);
       });
     }
   }
@@ -634,9 +719,13 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
             icon: Icons.error_outline,
             tone: WanxTone.danger,
             message: '发现分类加载失败：${_categoryError!}',
-            actionLabel: '重试',
-            onAction:
-                _source == null ? null : () => _selectSource(_source!),
+            actionLabel: _categoryVerifyUrl != null ? '手动验证' : '重试',
+            onAction: _source == null
+                ? null
+                : _categoryVerifyUrl != null
+                    ? () => _verifyThen(_categoryVerifyUrl!,
+                        () => _selectSource(_source!, restoreCategory: true))
+                    : () => _selectSource(_source!),
           ),
         if (_categoryEmptyMessage != null)
           WanxBanner(
@@ -743,10 +832,16 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
             icon: Icons.error_outline,
             tone: WanxTone.danger,
             message: _listError!,
-            actionLabel: _listMode == _ListMode.none ? null : '重试',
+            actionLabel: _listMode == _ListMode.none
+                ? null
+                : _listVerifyUrl != null
+                    ? '手动验证'
+                    : '重试',
             onAction: _listMode == _ListMode.none || _isLoadingBooks
                 ? null
-                : _retryList,
+                : _listVerifyUrl != null
+                    ? () => _verifyThen(_listVerifyUrl!, _retryList)
+                    : _retryList,
           ),
         if (_listNotice != null && _listError == null)
           WanxBanner(
