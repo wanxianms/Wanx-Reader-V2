@@ -109,21 +109,26 @@ class Book {
   }
 
   factory Book.fromDb(Map<String, dynamic> map) {
+    // Tolerant of legacy/partial rows: one bad row must not make
+    // the whole bookshelf unopenable.
+    DateTime parseTime(Object? v) =>
+        DateTime.tryParse(v as String? ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0);
     return Book(
-      id: map['id'] as int,
+      id: (map['id'] as num?)?.toInt() ?? -1,
       title: map['title'] as String? ?? '',
       coverPath: map['cover_path'] as String? ?? '',
       filePath: map['file_path'] as String? ?? '',
       lastReadPosition: map['last_read_position'] as String? ?? '',
       readingPercentage: (map['reading_percentage'] as num?)?.toDouble() ?? 0.0,
       author: map['author'] as String? ?? '',
-      isDeleted: (map['is_deleted'] as int? ?? 0) == 1,
+      isDeleted: (map['is_deleted'] as num? ?? 0) == 1,
       description: map['description'] as String?,
       rating: (map['rating'] as num?)?.toDouble() ?? 0.0,
-      groupId: map['group_id'] as int? ?? 0,
+      groupId: (map['group_id'] as num?)?.toInt() ?? 0,
       md5: map['file_md5'] as String?,
-      createTime: DateTime.parse(map['create_time'] as String),
-      updateTime: DateTime.parse(map['update_time'] as String),
+      createTime: parseTime(map['create_time']),
+      updateTime: parseTime(map['update_time']),
     );
   }
 }

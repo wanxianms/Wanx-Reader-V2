@@ -17,6 +17,35 @@ String chapterImageMarker(String url) =>
 final RegExp chapterImageMarkerRegExp =
     RegExp(r'\[\[wanx-img:(https?://[^\]\s]+)\]\]');
 
+/// Remove characters that are illegal in XML 1.0 (most C0 controls,
+/// lone surrogates, U+FFFE/U+FFFF). Source sites occasionally embed
+/// them in titles/body; one such byte makes the whole XHTML/OPF
+/// document unparseable for strict EPUB readers. Tab/LF/CR and all
+/// normal text (including CJK and emoji) pass through unchanged.
+String stripXmlInvalidChars(String s) {
+  var dirty = false;
+  for (final r in s.runes) {
+    if (!_isXmlChar(r)) {
+      dirty = true;
+      break;
+    }
+  }
+  if (!dirty) return s;
+  final buf = StringBuffer();
+  for (final r in s.runes) {
+    if (_isXmlChar(r)) buf.writeCharCode(r);
+  }
+  return buf.toString();
+}
+
+bool _isXmlChar(int r) =>
+    r == 0x9 ||
+    r == 0xA ||
+    r == 0xD ||
+    (r >= 0x20 && r <= 0xD7FF) ||
+    (r >= 0xE000 && r <= 0xFFFD) ||
+    (r >= 0x10000 && r <= 0x10FFFF);
+
 class NormalizedChapter {
   const NormalizedChapter({
     required this.xhtmlBody,
@@ -59,6 +88,7 @@ class ChapterContentNormalizer {
   /// Normalize raw chapter content (HTML fragment or plain text with
   /// optional image markers) into a sanitized XHTML body.
   static NormalizedChapter normalize(String raw, {String baseUrl = ''}) {
+    raw = stripXmlInvalidChars(raw);
     final warnings = <String>[];
     final imageUrls = <String>[];
     void addImage(String url) {
@@ -109,6 +139,7 @@ class ChapterContentNormalizer {
   /// paragraphs with image markers in reading order. Used when a
   /// chapter is first fetched so images survive caching.
   static String toCacheText(String raw, {String baseUrl = ''}) {
+    raw = stripXmlInvalidChars(raw);
     if (!looksLikeHtml(raw)) {
       return raw
           .split('\n')
@@ -282,7 +313,7 @@ class ChapterContentNormalizer {
     buf.write('</$tag>');
   }
 
-  static String _esc(String s) => s
+  static String _esc(String s) => stripXmlInvalidChars(s)
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')

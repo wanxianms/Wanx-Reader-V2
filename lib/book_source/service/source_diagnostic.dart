@@ -286,7 +286,10 @@ class SourceDiagnostic {
         msg.contains('执行已取消')) {
       return 'cancelled';
     }
-    if (lower.contains('rhino_timeout') || msg.contains('执行超时')) {
+    if (lower.contains('rhino_timeout') ||
+        msg.contains('执行超时') ||
+        msg.contains('请求超时') ||
+        msg.contains('预算已耗尽')) {
       return 'timeout';
     }
     if (lower.contains('rhino_busy') ||

@@ -4,6 +4,7 @@ import 'package:anx_reader/book_source/engine/webview_js_engine.dart';
 import 'package:anx_reader/main.dart' show navigatorKey;
 import 'package:anx_reader/page/book_source/source_login_page.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -232,6 +233,9 @@ Future<void> openSourceLogin(BuildContext context, BookSource source) async {
 
 void sourceToast(String message) => AnxToast.show(message);
 
+/// Book result card shared by 找书 and 发现: cover, title, author /
+/// kind / word count, source name, latest chapter and intro. The
+/// whole card is one button for screen readers.
 class SearchBookTile extends StatelessWidget {
   const SearchBookTile({super.key, required this.book, required this.onTap});
   final SearchBook book;
@@ -239,34 +243,110 @@ class SearchBookTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final subtitle = [
+    final theme = Theme.of(context);
+    final meta = [
       if (book.author.isNotEmpty) book.author,
       if (book.kind.isNotEmpty) book.kind,
       if (book.wordCount.isNotEmpty) book.wordCount,
-      book.sourceName,
     ].join(' · ');
-    return ListTile(
-      leading: book.coverUrl.isEmpty
-          ? const SizedBox(
-              width: 40, height: 56, child: Icon(Icons.menu_book_outlined))
-          : Image.network(
-              book.coverUrl,
-              width: 40,
-              height: 56,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => const SizedBox(
-                  width: 40,
-                  height: 56,
-                  child: Icon(Icons.menu_book_outlined)),
+    final semanticLabel = [
+      '《${book.name}》',
+      if (book.author.isNotEmpty) '作者 ${book.author}',
+      if (book.kind.isNotEmpty) book.kind,
+      '来源 ${book.sourceName}',
+      if (book.lastChapter.isNotEmpty) '最新 ${book.lastChapter}',
+      '打开详情',
+    ].join('，');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.xs),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: Semantics(
+          button: true,
+          label: semanticLabel,
+          onTap: onTap,
+          child: ExcludeSemantics(
+            child: InkWell(
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(minHeight: kWanxMinTouchTarget),
+                child: Padding(
+                  padding: const EdgeInsets.all(WanxSpace.md),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      WanxCover(
+                        title: book.name,
+                        imageUrl: book.coverUrl,
+                        width: 52,
+                        height: 72,
+                      ),
+                      const SizedBox(width: WanxSpace.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              book.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            if (meta.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                meta,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant),
+                              ),
+                            ],
+                            const SizedBox(height: WanxSpace.sm),
+                            Wrap(
+                              spacing: WanxSpace.sm,
+                              runSpacing: WanxSpace.xs,
+                              children: [
+                                WanxStatusChip(
+                                  label: book.sourceName,
+                                  icon: Icons.rss_feed,
+                                  tone: WanxTone.info,
+                                ),
+                                if (book.lastChapter.isNotEmpty)
+                                  WanxStatusChip(
+                                    label: '最新：${book.lastChapter}',
+                                    icon: Icons.update,
+                                  ),
+                              ],
+                            ),
+                            if (book.intro.isNotEmpty) ...[
+                              const SizedBox(height: WanxSpace.sm),
+                              Text(
+                                book.intro,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                    height: 1.4),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: WanxSpace.xs),
+                      Icon(Icons.chevron_right,
+                          color: theme.colorScheme.onSurfaceVariant),
+                    ],
+                  ),
+                ),
+              ),
             ),
-      title: Text(book.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        book.intro.isEmpty ? subtitle : '$subtitle\n${book.intro}',
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
+          ),
+        ),
       ),
-      isThreeLine: book.intro.isNotEmpty,
-      onTap: onTap,
     );
   }
 }
@@ -277,17 +357,12 @@ class EmptySourcesHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.travel_explore, size: 56),
-          const SizedBox(height: 12),
-          const Text('还没有书源，先导入 Legado 小说书源 JSON'),
-          const SizedBox(height: 12),
-          FilledButton(onPressed: onManage, child: const Text('去导入书源')),
-        ],
-      ),
+    return WanxStateView(
+      icon: Icons.travel_explore,
+      title: '还没有书源',
+      message: '导入 Legado 小说书源 JSON 后，就可以在这里找书、发现和下载到书架离线阅读。',
+      primaryLabel: '去导入书源',
+      onPrimary: onManage,
     );
   }
 }

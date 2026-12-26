@@ -131,6 +131,22 @@ CREATE TABLE IF NOT EXISTS download_chapters(
         .toList();
   }
 
+  /// Bookshelf id previously linked for this source book, if any.
+  /// Used to make import idempotent: a task that died in
+  /// `importing` after the book landed (but before final_book_id
+  /// was written) settles against this id instead of re-importing.
+  Future<String?> getLibraryBookId(String sourceUrl, String bookUrl) async {
+    final database = await db;
+    final rows = await database.query('source_books',
+        columns: ['library_book_id'],
+        where: 'source_url = ? AND book_url = ?',
+        whereArgs: [sourceUrl, bookUrl],
+        limit: 1);
+    if (rows.isEmpty) return null;
+    final id = rows.first['library_book_id'] as String?;
+    return (id == null || id.isEmpty) ? null : id;
+  }
+
   /// Link a downloaded source book to its library record (V2).
   Future<void> linkSourceBookToLibrary({
     required String sourceUrl,
@@ -138,33 +154,70 @@ CREATE TABLE IF NOT EXISTS download_chapters(
     required String libraryBookId,
     String? downloadTaskId,
     String downloadStatus = 'completed',
+    bool clearEpubPath = false,
   }) async {
     final database = await db;
     final now = DateTime.now().millisecondsSinceEpoch;
-    final updated = await database.update(
-      'source_books',
-      {
-        'library_book_id': libraryBookId,
-        'anx_book_id': libraryBookId,
-        if (downloadTaskId != null) 'download_task_id': downloadTaskId,
-        'download_status': downloadStatus,
-        'last_downloaded_at': now,
-        'updated_at': now,
-      },
-      where: 'source_url = ? AND book_url = ?',
-      whereArgs: [sourceUrl, bookUrl],
-    );
-    if (updated == 0) {
-      await database.insert('source_books', {
-        'source_url': sourceUrl,
-        'book_url': bookUrl,
-        'library_book_id': libraryBookId,
-        'anx_book_id': libraryBookId,
-        'download_task_id': downloadTaskId,
-        'download_status': downloadStatus,
-        'last_downloaded_at': now,
-        'updated_at': now,
-      });
+    // Single upsert statement: no read-then-write window in which a
+    // concurrent download could lose the library link. The library
+    // now owns the book file, so the temp EPUB path can be cleared
+    // once the temp file itself is cleaned up after import.
+    try {
+      await database.rawInsert(
+      '''
+INSERT INTO source_books(
+  source_url, book_url, library_book_id, anx_book_id,
+  download_task_id, download_status, last_downloaded_at, updated_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(source_url, book_url) DO UPDATE SET
+  library_book_id = excluded.library_book_id,
+  anx_book_id = excluded.anx_book_id,
+  download_task_id = COALESCE(excluded.download_task_id, download_task_id),
+  download_status = excluded.download_status,
+  last_downloaded_at = excluded.last_downloaded_at,
+  updated_at = excluded.updated_at
+  ${clearEpubPath ? ', epub_path = NULL' : ''}
+''',
+      [
+        sourceUrl,
+        bookUrl,
+        libraryBookId,
+        libraryBookId,
+        downloadTaskId,
+        downloadStatus,
+        now,
+        now,
+      ],
+      );
+    } on DatabaseException {
+      // Legacy source_books without the UNIQUE(source_url, book_url)
+      // constraint cannot use ON CONFLICT; fall back to update/insert.
+      final updated = await database.update(
+        'source_books',
+        {
+          'library_book_id': libraryBookId,
+          'anx_book_id': libraryBookId,
+          if (downloadTaskId != null) 'download_task_id': downloadTaskId,
+          'download_status': downloadStatus,
+          'last_downloaded_at': now,
+          'updated_at': now,
+          if (clearEpubPath) 'epub_path': null,
+        },
+        where: 'source_url = ? AND book_url = ?',
+        whereArgs: [sourceUrl, bookUrl],
+      );
+      if (updated == 0) {
+        await database.insert('source_books', {
+          'source_url': sourceUrl,
+          'book_url': bookUrl,
+          'library_book_id': libraryBookId,
+          'anx_book_id': libraryBookId,
+          'download_task_id': downloadTaskId,
+          'download_status': downloadStatus,
+          'last_downloaded_at': now,
+          'updated_at': now,
+        });
+      }
     }
   }
 
@@ -208,6 +261,10 @@ CREATE TABLE IF NOT EXISTS download_chapters(
     await database.delete('book_sources', where: 'url = ?', whereArgs: [url]);
   }
 
+  /// Atomic upsert (single statement, no read-then-replace window):
+  /// metadata columns are refreshed while an existing library link
+  /// (library_book_id / download_task_id / download_status) survives
+  /// a re-download unless explicitly replaced.
   Future<void> upsertSourceBook({
     required String sourceUrl, required String bookUrl, String tocUrl = '',
     String name = '', String author = '', String coverUrl = '',
@@ -215,24 +272,49 @@ CREATE TABLE IF NOT EXISTS download_chapters(
     String? epubPath, String? anxBookId,
   }) async {
     final database = await db;
-    // Preserve an existing library link across re-downloads.
-    final prev = await getSourceBook(sourceUrl, bookUrl);
-    await database.insert(
-      'source_books',
-      {
-        'source_url': sourceUrl, 'book_url': bookUrl, 'toc_url': tocUrl,
-        'name': name, 'author': author, 'cover_url': coverUrl,
-        'downloaded_chapters': downloadedChapters,
-        'total_chapters': totalChapters, 'epub_path': epubPath,
-        'anx_book_id': anxBookId ?? prev?['anx_book_id'],
-        'library_book_id': prev?['library_book_id'],
-        'download_task_id': prev?['download_task_id'],
-        'download_status': prev?['download_status'],
-        'last_downloaded_at': prev?['last_downloaded_at'],
-        'updated_at': DateTime.now().millisecondsSinceEpoch,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      await database.rawInsert(
+        '''
+INSERT INTO source_books(
+  source_url, book_url, toc_url, name, author, cover_url,
+  downloaded_chapters, total_chapters, epub_path, anx_book_id, updated_at)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(source_url, book_url) DO UPDATE SET
+  toc_url = excluded.toc_url,
+  name = excluded.name,
+  author = excluded.author,
+  cover_url = excluded.cover_url,
+  downloaded_chapters = excluded.downloaded_chapters,
+  total_chapters = excluded.total_chapters,
+  epub_path = excluded.epub_path,
+  anx_book_id = COALESCE(excluded.anx_book_id, anx_book_id),
+  updated_at = excluded.updated_at
+''',
+        [
+          sourceUrl, bookUrl, tocUrl, name, author, coverUrl,
+          downloadedChapters, totalChapters, epubPath, anxBookId, now,
+        ],
+      );
+    } on DatabaseException {
+      final prev = await getSourceBook(sourceUrl, bookUrl);
+      await database.insert(
+        'source_books',
+        {
+          'source_url': sourceUrl, 'book_url': bookUrl, 'toc_url': tocUrl,
+          'name': name, 'author': author, 'cover_url': coverUrl,
+          'downloaded_chapters': downloadedChapters,
+          'total_chapters': totalChapters, 'epub_path': epubPath,
+          'anx_book_id': anxBookId ?? prev?['anx_book_id'],
+          'library_book_id': prev?['library_book_id'],
+          'download_task_id': prev?['download_task_id'],
+          'download_status': prev?['download_status'],
+          'last_downloaded_at': prev?['last_downloaded_at'],
+          'updated_at': now,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
   }
 
   Future<Map<String, Object?>?> getSourceBook(

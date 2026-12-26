@@ -1755,18 +1755,29 @@ class SourceService {
     return chapters;
   }
 
-  Future<String> content(BookSource source, String chapterUrl) async {
+  /// Fetch one chapter's content (following nextContentUrl pages).
+  /// [cancelToken] is threaded into every HTTP fetch, JS evaluation
+  /// and rule evaluation so pause/cancel of a download stops the
+  /// in-flight chapter instead of waiting for it to finish; a
+  /// cancellation surfaces as a dio cancel exception
+  /// (CancelToken.isCancel), never as empty/failed content.
+  Future<String> content(BookSource source, String chapterUrl,
+      {CancelToken? cancelToken}) async {
     final parts = <String>[];
     final seenUrls = <String>{};
     final queue = <String>[chapterUrl];
     final r = source.ruleContent;
     var guard = 0;
     while (queue.isNotEmpty && guard++ < 20) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw SourceHttp.cancelException(chapterUrl);
+      }
       final next = queue.removeAt(0);
       if (next.isEmpty || !seenUrls.add(next)) continue;
       final rule = await _fetchRule(source, next, 'content',
-          extra: {'chapterUrl': next});
-      var text = await getValue(source, rule, r.content);
+          extra: {'chapterUrl': next}, cancelToken: cancelToken);
+      var text =
+          await getValue(source, rule, r.content, cancelToken: cancelToken);
       if (r.replaceRegex.contains('<js>') || r.replaceRegex.contains('@js:')) {
         // Script replaceRegex transforms the whole content.
         try {
@@ -1778,9 +1789,13 @@ class SourceService {
                       : r.replaceRegex.indexOf('</js>'))
               : r.replaceRegex.replaceFirst(RegExp(r'^\s*@js:'), '');
           final out = await jsEngine.eval(
-              script, _ctx(source, result: text, baseUrl: next));
+              script,
+              _ctx(source,
+                  result: text, baseUrl: next, cancelToken: cancelToken));
           if (out.isNotEmpty) text = out;
-        } catch (_) {}
+        } catch (e) {
+          if (_isCancel(e)) rethrow;
+        }
       } else if (r.replaceRegex.contains('##')) {
         final segs = r.replaceRegex.split('##');
         for (var i = 0; i + 1 < segs.length; i += 2) {
@@ -1791,8 +1806,10 @@ class SourceService {
       }
       parts.add(_cleanContent(text, baseUrl: next));
       if (r.nextContentUrl.isNotEmpty) {
-        queue.addAll(
-            _nextUrls(next, await getValue(source, rule, r.nextContentUrl)));
+        queue.addAll(_nextUrls(
+            next,
+            await getValue(source, rule, r.nextContentUrl,
+                cancelToken: cancelToken)));
       }
     }
     return parts.join('\n');
