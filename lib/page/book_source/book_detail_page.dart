@@ -10,6 +10,7 @@ import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/page/book_source/download_center_page.dart';
 import 'package:anx_reader/page/book_source/download_manager.dart';
+import 'package:anx_reader/page/book_source/preview_reader_page.dart';
 import 'package:anx_reader/service/book.dart' show pushToReadingPage;
 import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
@@ -171,6 +172,40 @@ class _SourceBookDetailPageState
     final book = _libraryBook;
     if (book == null) return;
     pushToReadingPage(ref, context, book);
+  }
+
+  /// Undownloaded books may preview the first
+  /// [previewChapterLimit] chapters online from the toc.
+  bool _canPreview(int index) =>
+      _libraryBook == null &&
+      previewChapterIndexes(_chapters).contains(index);
+
+  void _openPreview(int index) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PreviewReaderPage(
+          source: widget.source,
+          bookTitle: _title,
+          chapters: _chapters,
+          initialChapterIndex: index,
+          onDownload: _download,
+        ),
+      ),
+    );
+  }
+
+  void _onChapterTap(int index) {
+    if (_chapters[index].isVolume) return;
+    if (_libraryBook != null) {
+      _openLibraryBook();
+      return;
+    }
+    if (_canPreview(index)) {
+      _openPreview(index);
+    } else {
+      sourceToast(
+          '预阅读只支持前 $previewChapterLimit 章，下载全本后可读全部章节');
+    }
   }
 
   void _openDownloadCenter() {
@@ -452,6 +487,18 @@ class _SourceBookDetailPageState
                 ),
               Row(
                 children: [
+                  if (_libraryBook == null &&
+                      previewChapterIndexes(_chapters).isNotEmpty) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openPreview(
+                            previewChapterIndexes(_chapters).first),
+                        icon: const Icon(Icons.visibility_outlined),
+                        label: const Text('预读前十章'),
+                      ),
+                    ),
+                    const SizedBox(width: WanxSpace.sm),
+                  ],
                   if (_libraryBook != null) ...[
                     Expanded(
                       child: FilledButton.icon(
@@ -544,6 +591,21 @@ class _SourceBookDetailPageState
           ),
         ),
       ),
+      if (_libraryBook == null && _chapters.isNotEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+                WanxSpace.page, 0, WanxSpace.page, WanxSpace.sm),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '未下载可在线预读前 $previewChapterLimit 章，点击章节开始',
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant),
+              ),
+            ),
+          ),
+        ),
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: WanxSpace.page),
@@ -609,14 +671,20 @@ class _SourceBookDetailPageState
             itemBuilder: (context, position) {
               final index = visible[position];
               final chapter = _chapters[index];
+              final canPreview = _canPreview(index);
               return Semantics(
+                button: !chapter.isVolume,
                 label: chapter.isVolume
                     ? '卷：${chapter.title}'
                     : '第 ${index + 1} 章 ${chapter.title}'
-                        '${chapter.isVip ? '，VIP 章节' : ''}',
+                        '${chapter.isVip ? '，VIP 章节' : ''}'
+                        '${canPreview ? '，可预阅读' : ''}',
                 child: ExcludeSemantics(
                   child: ListTile(
                     dense: false,
+                    onTap: chapter.isVolume
+                        ? null
+                        : () => _onChapterTap(index),
                     leading: SizedBox(
                       width: 40,
                       child: Text(
@@ -634,13 +702,26 @@ class _SourceBookDetailPageState
                           ? const TextStyle(fontWeight: FontWeight.w700)
                           : null,
                     ),
-                    trailing: chapter.isVip
-                        ? const WanxStatusChip(
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (canPreview)
+                          const WanxStatusChip(
+                            label: '可预览',
+                            icon: Icons.visibility_outlined,
+                            tone: WanxTone.info,
+                          ),
+                        if (chapter.isVip) ...[
+                          if (canPreview)
+                            const SizedBox(width: WanxSpace.xs),
+                          const WanxStatusChip(
                             label: 'VIP',
                             icon: Icons.lock_outline,
                             tone: WanxTone.warning,
-                          )
-                        : null,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               );

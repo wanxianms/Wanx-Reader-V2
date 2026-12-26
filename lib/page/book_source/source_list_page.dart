@@ -348,6 +348,7 @@ class _SourceListPageState extends State<SourceListPage> {
       return;
     }
     try {
+      await bookSourceHttp.ensureCookiesLoaded();
       final prefs = await SharedPreferences.getInstance();
       final before = prefs.getString(
               WebViewJsEngine.loginInfoKey(source.bookSourceUrl)) ??

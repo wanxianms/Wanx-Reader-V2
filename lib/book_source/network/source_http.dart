@@ -83,17 +83,32 @@ class SourceHttp {
   /// are sent even when that source's cookie jar toggle is off.
   final Set<String> _loginJars = {};
   Future<void>? _cookiesLoading;
+  bool _cookiesLoaded = false;
+  Future<void> _persistChain = Future<void>.value();
 
   static const _cookiesPrefsKey = 'book_source_cookies';
 
-  Future<void> _ensureCookiesLoaded() {
+  /// Load persisted per-source cookie jars from disk. Every path
+  /// that reads or seeds cookies (login page, headless WebView,
+  /// JS cookie bridge) must await this first: the synchronous
+  /// readers below only see the in-memory jars, which are empty
+  /// right after an app restart. Seeding a login page from the
+  /// empty in-memory jar and then syncing the site's anonymous
+  /// cookies back used to overwrite the saved login session.
+  Future<void> ensureCookiesLoaded() {
     return _cookiesLoading ??= () async {
       try {
         final prefs = await SharedPreferences.getInstance();
         final raw = prefs.getString(_cookiesPrefsKey);
-        if (raw == null || raw.isEmpty) return;
+        if (raw == null || raw.isEmpty) {
+          _cookiesLoaded = true;
+          return;
+        }
         final decoded = jsonDecode(raw);
-        if (decoded is! Map) return;
+        if (decoded is! Map) {
+          _cookiesLoaded = true;
+          return;
+        }
         // Only the per-source format (v2) is loaded. The old
         // shared-by-host jars are dropped on purpose: they mixed
         // cookies across sources and could keep a poisoned cookie
@@ -101,6 +116,7 @@ class SourceHttp {
         // next login.
         if (decoded['v'] != 2) {
           await prefs.remove(_cookiesPrefsKey);
+          _cookiesLoaded = true;
           return;
         }
         final cookies = decoded['cookies'];
@@ -108,8 +124,13 @@ class SourceHttp {
           cookies.forEach((key, jar) {
             if ('$key'.startsWith('\n')) return;
             if (jar is Map) {
-              _cookiesBySourceHost.putIfAbsent('$key', () => {}).addAll(
-                  jar.map((k, v) => MapEntry('$k', '${v ?? ''}')));
+              // In-memory values win: a cookie set before the load
+              // finished is newer than the disk copy.
+              final target =
+                  _cookiesBySourceHost.putIfAbsent('$key', () => {});
+              jar.forEach((k, v) {
+                target.putIfAbsent('$k', () => '${v ?? ''}');
+              });
             }
           });
         }
@@ -117,25 +138,45 @@ class SourceHttp {
         if (loginJars is List) {
           _loginJars.addAll(loginJars.map((e) => '$e'));
         }
-      } catch (_) {}
+        _cookiesLoaded = true;
+      } catch (_) {
+        // Allow the next caller to retry instead of caching the
+        // failure (and an empty jar) for the whole session.
+        _cookiesLoading = null;
+      }
     }();
   }
 
-  void _persistCookies() {
-    () async {
+  Future<void> _ensureCookiesLoaded() => ensureCookiesLoaded();
+
+  /// Persist jars, serialised so overlapping writes cannot land
+  /// out of order. Never writes before the disk copy has loaded:
+  /// writing the still-empty in-memory jar would erase the saved
+  /// login session. Await [flushCookies] when the caller needs
+  /// the session on disk before returning (login sync).
+  Future<void> _persistCookies() {
+    _persistChain = _persistChain.then((_) async {
       try {
-        await _ensureCookiesLoaded();
+        await ensureCookiesLoaded();
+        if (!_cookiesLoaded) return;
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(
             _cookiesPrefsKey,
             jsonEncode({
               'v': 2,
-              'cookies': _cookiesBySourceHost,
+              'cookies': {
+                for (final e in _cookiesBySourceHost.entries)
+                  e.key: Map<String, String>.of(e.value),
+              },
               'loginJars': _loginJars.toList(),
             }));
       } catch (_) {}
-    }();
+    });
+    return _persistChain;
   }
+
+  /// Wait until every cookie write scheduled so far is on disk.
+  Future<void> flushCookies() => _persistChain;
 
   SourceHttp({Dio? dio, this.minInterval = const Duration(milliseconds: 300)})
       : _dio = dio ??
@@ -571,18 +612,20 @@ class SourceHttp {
       ...target.headers,
     };
     final host = Uri.tryParse(target.url)?.host ?? '';
-    final jarKey = _jarKey(source.bookSourceUrl, host);
     // Respect the source's cookie-jar toggle: persisted cookies are
     // sent only when the jar is on or they came from that source's
     // own login. Cookies set during this fetch chain (anti-bot stub
     // -> retry) are tracked separately below and always echoed back
     // within the chain, but never persisted when the jar is off.
-    final jarAllowed =
-        source.enabledCookieJar || _loginJars.contains(jarKey);
+    // Cookies saved for a parent domain (login on example.com,
+    // API on api.example.com) are sent to subdomains too; when
+    // the jar toggle is off only login jars contribute.
+    final jarCookies = _jarLookup(source.bookSourceUrl, host,
+        includeAll: source.enabledCookieJar);
     final chainCookies = <String, String>{};
     void applyCookieHeader() {
       final merged = <String, String>{
-        if (jarAllowed) ...?_cookiesBySourceHost[jarKey],
+        ...jarCookies,
         ...chainCookies,
       };
       if (merged.isNotEmpty) {
@@ -957,29 +1000,78 @@ class SourceHttp {
       );
   }
 
+  /// Host of a URL or bare host string, lower-cased, no port.
+  static String _hostOf(String urlOrHost) {
+    final raw = urlOrHost.trim();
+    if (raw.contains('://')) {
+      return Uri.tryParse(raw)?.host.toLowerCase() ?? '';
+    }
+    var host = raw.split('/').first.toLowerCase();
+    if (host.startsWith('[')) {
+      final end = host.indexOf(']');
+      if (end > 0) host = host.substring(1, end);
+    } else if (host.contains(':')) {
+      host = host.split(':').first;
+    }
+    return host;
+  }
+
+  /// [host] plus its parent domains (api.example.com ->
+  /// example.com), never a public suffix.
+  static List<String> _hostAndParents(String host) {
+    final out = <String>[host];
+    var rest = host;
+    while (rest.split('.').length > 2) {
+      rest = rest.substring(rest.indexOf('.') + 1);
+      if (_publicSuffixes.contains(rest)) break;
+      out.add(rest);
+    }
+    return out;
+  }
+
+  /// Merged cookies for [host] in [sourceUrl]'s scope: parent
+  /// domain jars first, exact host wins per cookie name. With
+  /// [includeAll] false only login jars contribute (jar toggle
+  /// off must not resurrect ordinary persisted cookies).
+  Map<String, String> _jarLookup(String sourceUrl, String host,
+      {required bool includeAll}) {
+    final merged = <String, String>{};
+    for (final h in _hostAndParents(host).reversed) {
+      final key = _jarKey(sourceUrl, h);
+      if (!includeAll && !_loginJars.contains(key)) continue;
+      final jar = _cookiesBySourceHost[key];
+      if (jar != null) merged.addAll(jar);
+    }
+    return merged;
+  }
+
+  bool _hasLoginJar(String sourceUrl, String host) =>
+      _hostAndParents(host)
+          .any((h) => _loginJars.contains(_jarKey(sourceUrl, h)));
+
   /// Cookie header string for [url]'s host in [sourceUrl]'s jar
-  /// ('' when none). For the JS cookie.getCookie bridge.
+  /// ('' when none), parent-domain jars included. For the JS
+  /// cookie.getCookie bridge. Callers must have awaited
+  /// [ensureCookiesLoaded] after an app restart.
   String cookieString(String url, {String sourceUrl = ''}) {
     if (sourceUrl.isEmpty) return '';
-    final host = Uri.tryParse(url)?.host ?? url;
-    final jar = _cookiesBySourceHost[_jarKey(sourceUrl, host)];
-    if (jar == null || jar.isEmpty) return '';
+    final host = _hostOf(url);
+    if (host.isEmpty) return '';
+    final jar = _jarLookup(sourceUrl, host, includeAll: true);
+    if (jar.isEmpty) return '';
     return jar.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }
 
   /// Snapshot of [sourceUrl]'s jars as host -> cookie header string.
   /// Only that source's cookies are exposed to its scripts.
   Map<String, String> allCookieStrings({String sourceUrl = ''}) {
+    if (sourceUrl.isEmpty) return {};
     final prefix = '$sourceUrl\n';
     return {
-      for (final key in _cookiesBySourceHost.keys)
-        if (key.startsWith(prefix) &&
-            cookieString(key.substring(prefix.length),
-                    sourceUrl: sourceUrl)
-                .isNotEmpty)
-          key.substring(prefix.length): cookieString(
-              key.substring(prefix.length),
-              sourceUrl: sourceUrl),
+      for (final e in _cookiesBySourceHost.entries)
+        if (e.key.startsWith(prefix) && e.value.isNotEmpty)
+          e.key.substring(prefix.length):
+              e.value.entries.map((c) => '${c.key}=${c.value}').join('; '),
     };
   }
 
@@ -989,7 +1081,7 @@ class SourceHttp {
   void setCookieString(String url, String cookie,
       {bool fromLogin = false, String sourceUrl = ''}) {
     if (sourceUrl.isEmpty) return;
-    final host = Uri.tryParse(url)?.host ?? url;
+    final host = _hostOf(url);
     if (host.isEmpty) return;
     final key = _jarKey(sourceUrl, host);
     final jar = <String, String>{};
@@ -1012,7 +1104,8 @@ class SourceHttp {
 
   void removeCookies(String url, {String sourceUrl = ''}) {
     if (sourceUrl.isEmpty) return;
-    final host = Uri.tryParse(url)?.host ?? url;
+    final host = _hostOf(url);
+    if (host.isEmpty) return;
     final key = _jarKey(sourceUrl, host);
     _cookiesBySourceHost.remove(key);
     _loginJars.remove(key);
@@ -1063,7 +1156,8 @@ class SourceHttp {
       List<String>? setCookies, Map<String, String> chainCookies) {
     if (setCookies == null) return;
     final key = _jarKey(source.bookSourceUrl, host);
-    final persist = source.enabledCookieJar || _loginJars.contains(key);
+    final persist =
+        source.enabledCookieJar || _hasLoginJar(source.bookSourceUrl, host);
     final jar = persist
         ? _cookiesBySourceHost.putIfAbsent(key, () => {})
         : null;

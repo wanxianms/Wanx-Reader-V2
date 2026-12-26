@@ -1314,6 +1314,32 @@ class WebViewJsEngine implements JsEngine {
       await prefs
           .setString(_varsKey(sourceUrl), afterJson)
           .timeout(const Duration(seconds: 2));
+      // Mirror putLoginInfo into the login-info prefs key that
+      // getLoginInfo and the login UI read, merging over what
+      // browser-login sync saved there (cookie etc.).
+      final storedLogin = (store['source'] is Map)
+          ? (store['source'] as Map)['__loginInfo']
+          : null;
+      if (storedLogin is String && storedLogin.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(storedLogin);
+          if (decoded is Map && decoded.isNotEmpty) {
+            final key = loginInfoKey(sourceUrl);
+            final info = <String, String>{};
+            final raw = prefs.getString(key);
+            if (raw != null) {
+              try {
+                (jsonDecode(raw) as Map)
+                    .forEach((k, v) => info['$k'] = '${v ?? ''}');
+              } catch (_) {}
+            }
+            decoded.forEach((k, v) => info['$k'] = '${v ?? ''}');
+            await prefs
+                .setString(key, jsonEncode(info))
+                .timeout(const Duration(seconds: 2));
+          }
+        } catch (_) {}
+      }
     } catch (_) {}
   }
 
@@ -1612,6 +1638,17 @@ class WebViewJsEngine implements JsEngine {
     var passDeadline = passEnd(const Duration(seconds: 8));
     _JsRealm? realm;
     dynamic controller;
+    // Persisted cookie jars must be in memory before any script
+    // reads cookie.getCookie / java.ajax headers; after an app
+    // restart they are otherwise empty until the first fetch.
+    try {
+      await _raceAbort(http.ensureCookiesLoaded(), context,
+          deadline: deadline);
+    } on DioException {
+      rethrow;
+    } on JsNotSupported {
+      rethrow;
+    } catch (_) {}
     var loginInfo = context.loginInfo;
     if (loginInfo.isEmpty) {
       try {
@@ -1637,6 +1674,23 @@ class WebViewJsEngine implements JsEngine {
     final store = await _raceAbort(_loadStore(sourceUrl), context,
         deadline: deadline);
     _throwIfCancelledOrDeadline(context, deadline);
+    // source.putLoginInfo writes into the store; merge it over
+    // the prefs copy so a script login survives restarts even
+    // when no browser login ever wrote the prefs key.
+    final storedLogin = (store['source'] is Map)
+        ? (store['source'] as Map)['__loginInfo']
+        : null;
+    if (storedLogin is String && storedLogin.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(storedLogin);
+        if (decoded is Map) {
+          loginInfo = {
+            ...loginInfo,
+            ...decoded.map((k, v) => MapEntry('$k', '${v ?? ''}')),
+          };
+        }
+      } catch (_) {}
+    }
     final storeBefore = jsonEncode(store);
     // Reverse-call cookie updates from a previous eval were
     // already merged into the live jar on receipt; drop their
@@ -2031,6 +2085,9 @@ class WebViewJsEngine implements JsEngine {
       await prefs
           .setString(key, jsonEncode(info))
           .timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    try {
+      await http.flushCookies().timeout(const Duration(seconds: 2));
     } catch (_) {}
   }
 

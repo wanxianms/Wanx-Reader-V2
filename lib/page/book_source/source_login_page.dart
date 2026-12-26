@@ -55,6 +55,12 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   /// Seed the WebView with cookies we already have for this host, so a
   /// previous login session is reused.
   Future<void> _prepare() async {
+    // Load persisted jars first: right after an app restart the
+    // in-memory jar is empty, and seeding from it (then syncing
+    // anonymous cookies back) would erase the saved login.
+    try {
+      await widget.http.ensureCookiesLoaded();
+    } catch (_) {}
     try {
       // Per-source isolation: WebView cookie/storage is app-global.
       // Clear it, then seed only this source's saved cookies, so
@@ -167,6 +173,9 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
         info['cookie'] = sourceCookie;
         await prefs.setString(key, jsonEncode(info));
       }
+      // The session must be on disk before this page returns, or
+      // closing the app right after login loses it.
+      await widget.http.flushCookies();
     } catch (_) {
       // Cookie sync is best-effort; the page itself must stay usable.
     } finally {

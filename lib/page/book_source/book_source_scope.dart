@@ -160,6 +160,7 @@ Future<String?> _headlessWebViewFetch(
   }
 
   try {
+    await _bookSourceHttp.ensureCookiesLoaded();
     await CookieManager.instance().deleteAllCookies();
     await WebStorageManager.instance().deleteAllData();
     final seed = _bookSourceHttp.cookieString(url, sourceUrl: sourceUrl);
