@@ -15,6 +15,7 @@ import 'dart:typed_data';
 
 import 'package:anx_reader/book_source/engine/analyze_url.dart';
 import 'package:anx_reader/book_source/engine/js_engine.dart';
+import 'package:anx_reader/book_source/engine/webview_js_engine.dart';
 import 'package:anx_reader/book_source/models/book_source.dart';
 import 'package:anx_reader/book_source/network/source_http.dart';
 import 'package:anx_reader/book_source/service/source_diagnostic.dart';
@@ -69,7 +70,8 @@ class _RoutingHttp extends SourceHttp {
       int? retries,
       int? maxRetries,
       Duration? totalBudget,
-      String? scene}) {
+      String? scene,
+      bool allowErrorStatus = false}) {
     fetches[source.bookSourceUrl] =
         (fetches[source.bookSourceUrl] ?? 0) + 1;
     lastCancelToken = cancelToken;
@@ -77,6 +79,13 @@ class _RoutingHttp extends SourceHttp {
     if (handler == null) return Future.value(_ok(target));
     return handler(source, target, cancelToken);
   }
+}
+
+class _FixedJsEngine implements JsEngine {
+  _FixedJsEngine(this.value);
+  final String value;
+  @override
+  Future<String> eval(String script, JsContext context) async => value;
 }
 
 class _ThrowJsEngine implements JsEngine {
@@ -126,6 +135,8 @@ void main() {
         '列表规则未匹配到任何节点': 'parse',
         '网络连接失败(源)': 'network',
         '请求失败(源): SocketException': 'network',
+        'DioException [request cancelled]: manually cancelled\n'
+            'Error: superseded': 'cancelled',
         'something entirely unexpected': 'unknown',
       };
       cases.forEach((message, kind) {
@@ -214,6 +225,32 @@ void main() {
       expect(SourceHttp.classifyResponse(403, rich, '源'), isNull);
     });
 
+    test('classifyResponse: anti-bot JS-probe stub is challenge', () {
+      const probe = '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+          '<script>var buid = "ffffffff"</script>'
+          '<script src="/C2WF/probe.js?v=1"></script></head>'
+          '<body></body></html>';
+      expect(SourceHttp.classifyResponse(200, probe, '源')?.kind,
+          SourceHttpErrorKind.challenge);
+      expect(SourceHttp.classifyResponse(202, probe, '源')?.kind,
+          SourceHttpErrorKind.challenge);
+    });
+
+    test('Rhino DOMParser error falls back (Chinese locale)', () {
+      expect(
+          WebViewJsEngine.debugRhinoErrorFallsBack(
+              'ReferenceError', '“DOMParser” 未定义。'),
+          isTrue);
+      expect(
+          WebViewJsEngine.debugRhinoErrorFallsBack(
+              'ReferenceError', 'DOMParser is not defined'),
+          isTrue);
+      expect(
+          WebViewJsEngine.debugRhinoErrorFallsBack(
+              'ReferenceError', '“myThing” 未定义。'),
+          isFalse);
+    });
+
     test('cancelException is recognised as cancellation', () {
       final e = SourceHttp.cancelException('https://a.example.com/x');
       expect(CancelToken.isCancel(e), isTrue);
@@ -296,6 +333,39 @@ void main() {
       expect(caught, isA<SourceException>());
       expect('$caught', contains('请求超时'));
       expect(SourceDiagnostic.errorKindOf(caught), 'timeout');
+    });
+  });
+
+  group('explore diagnostics regressions (2026-12-26)', () {
+    test('JS list rule: placeholder-host 404 body reaches the rule',
+        () async {
+      final http = _RoutingHttp({
+        'https://api.example.com': (s, t, token) async => SourceResponse(
+            404,
+            t.url,
+            '<html>not found</html>',
+            Uint8List.fromList(utf8.encode('<html>not found</html>'))),
+      });
+      final service = SourceService(
+          http: http,
+          jsEngine: _FixedJsEngine(
+              '[{"name":"书一","bookUrl":"/b1"}]'));
+      final source = BookSource.fromJson(<String, dynamic>{
+        'bookSourceUrl': 'https://api.example.com',
+        'bookSourceName': '源',
+        'enabledExplore': true,
+        'exploreUrl': '分类::https://placeholder.example.com/category/id=1',
+        'ruleExplore': {
+          'bookList': '<js>java.ajax(realUrl)</js>\n\$.data.books',
+          'name': '\$.name',
+          'bookUrl': '\$.bookUrl',
+        },
+      });
+      final books = await service.explore(
+          source, 'https://placeholder.example.com/category/id=1');
+      expect(books.map((b) => b.name), ['书一']);
+      expect(service.lastDiagnostic?.outcome, 'ok');
+      expect(service.lastDiagnostic?.status, 404);
     });
   });
 

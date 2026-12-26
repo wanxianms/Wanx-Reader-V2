@@ -415,8 +415,95 @@ DownloadRecoveryAction downloadRecoveryAction({
   return DownloadRecoveryAction.resume;
 }
 
-String downloadTaskKey(String sourceUrl, String bookUrl) =>
-    sha256.convert(utf8.encode('$sourceUrl\n$bookUrl')).toString();
+/// Canonical form for identity comparison: legacy rows may store the
+/// same book with a trailing slash, fragment, default port, or
+/// reordered query parameters, and each variant used to become its
+/// own download task (same book listed several times).
+String normalizeDownloadUrl(String raw) {
+  final value = raw.trim();
+  if (value.isEmpty) return '';
+  final uri = Uri.tryParse(value);
+  if (uri == null || uri.host.isEmpty) {
+    return value.replaceAll(RegExp(r'/+$'), '').toLowerCase();
+  }
+  var path = uri.path.replaceAll(RegExp(r'/+$'), '');
+  if (path.isEmpty) path = '/';
+  final query = uri.queryParametersAll.entries
+      .expand((e) => e.value.map((v) => '${e.key}=$v'))
+      .toList()
+    ..sort();
+  final port = uri.hasPort &&
+          !((uri.scheme == 'http' && uri.port == 80) ||
+              (uri.scheme == 'https' && uri.port == 443))
+      ? ':${uri.port}'
+      : '';
+  return '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}$port'
+      '$path${query.isEmpty ? '' : '?${query.join('&')}'}';
+}
+
+String downloadTaskKey(String sourceUrl, String bookUrl) => sha256
+    .convert(utf8.encode(
+        '${normalizeDownloadUrl(sourceUrl)}\n${normalizeDownloadUrl(bookUrl)}'))
+    .toString();
+
+/// Identity of a task for de-duplication: same source+book, or the
+/// same bookshelf copy (legacy duplicates that imported one book).
+String downloadTaskIdentity(DownloadTaskRecord r) {
+  final book = normalizeDownloadUrl(r.bookUrl);
+  if (book.isNotEmpty) {
+    return 'book:${normalizeDownloadUrl(r.sourceUrl)}\n$book';
+  }
+  final libraryId = (r.finalBookId ?? '').trim();
+  if (libraryId.isNotEmpty) return 'library:$libraryId';
+  return 'id:${r.id}';
+}
+
+bool _sameDownloadTask(DownloadTaskRecord a, DownloadTaskRecord b) {
+  if (a.id == b.id || a.taskKey == b.taskKey) return true;
+  if (downloadTaskIdentity(a) == downloadTaskIdentity(b)) return true;
+  final aLibrary = (a.finalBookId ?? '').trim();
+  final bLibrary = (b.finalBookId ?? '').trim();
+  return aLibrary.isNotEmpty && aLibrary == bLibrary;
+}
+
+int _downloadTaskRank(DownloadTaskRecord r) => switch (r.status) {
+      DownloadTaskStatus.completed => 60,
+      DownloadTaskStatus.completedPartial => 55,
+      DownloadTaskStatus.downloading ||
+      DownloadTaskStatus.building ||
+      DownloadTaskStatus.validating ||
+      DownloadTaskStatus.importing ||
+      DownloadTaskStatus.preparing =>
+        50,
+      DownloadTaskStatus.queued => 40,
+      DownloadTaskStatus.paused || DownloadTaskStatus.waitingRetry => 30,
+      DownloadTaskStatus.failed => 20,
+      DownloadTaskStatus.cancelled => 10,
+    };
+
+/// Collapse duplicate rows for the same book into one record (the
+/// most advanced / most recently updated), preserving input order.
+/// Counts and cards must both come from this de-duplicated list.
+List<DownloadTaskRecord> dedupeDownloadTasks(
+    List<DownloadTaskRecord> records) {
+  final kept = <DownloadTaskRecord>[];
+  for (final record in records) {
+    final index = kept.indexWhere((r) => _sameDownloadTask(r, record));
+    if (index < 0) {
+      kept.add(record);
+      continue;
+    }
+    final current = kept[index];
+    final better = _downloadTaskRank(record) > _downloadTaskRank(current) ||
+        (_downloadTaskRank(record) == _downloadTaskRank(current) &&
+            (record.updatedAt > current.updatedAt ||
+                (record.updatedAt == current.updatedAt &&
+                    record.completedChapters >
+                        current.completedChapters)));
+    if (better) kept[index] = record;
+  }
+  return kept;
+}
 
 class DownloadTaskRecord {
   final String id;

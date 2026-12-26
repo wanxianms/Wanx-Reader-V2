@@ -111,7 +111,19 @@ class DownloadDao {
     final db = await _db;
     final rows = await db.query('download_tasks',
         where: 'task_key = ?', whereArgs: [taskKey], limit: 1);
-    return rows.isEmpty ? null : DownloadTaskRecord.fromMap(rows.first);
+    if (rows.isNotEmpty) return DownloadTaskRecord.fromMap(rows.first);
+    // Legacy rows keyed by the un-normalized URL: match by the
+    // canonical identity so a re-download reuses the old row instead
+    // of creating a duplicate task for the same book.
+    final all = await db.query('download_tasks',
+        orderBy: 'priority DESC, updated_at DESC');
+    for (final row in all) {
+      final record = DownloadTaskRecord.fromMap(row);
+      if (downloadTaskKey(record.sourceUrl, record.bookUrl) == taskKey) {
+        return record;
+      }
+    }
+    return null;
   }
 
   Future<List<DownloadTaskRecord>> listByStatuses(
@@ -123,7 +135,7 @@ class DownloadDao {
         where: 'status IN ($marks)',
         whereArgs: statuses.map((s) => s.dbValue).toList(),
         orderBy: 'priority DESC, updated_at ASC');
-    return rows.map(DownloadTaskRecord.fromMap).toList();
+    return dedupeDownloadTasks(rows.map(DownloadTaskRecord.fromMap).toList());
   }
 
   /// Transition with state-machine validation + optimistic locking.
@@ -418,7 +430,9 @@ class DownloadDao {
     final db = await _db;
     final rows =
         await db.query('download_tasks', orderBy: 'priority DESC, updated_at DESC');
-    return rows.map(DownloadTaskRecord.fromMap).toList();
+    // One card per book: legacy duplicate rows collapse here so the
+    // filter counts and the list always agree.
+    return dedupeDownloadTasks(rows.map(DownloadTaskRecord.fromMap).toList());
   }
 
   Future<void> setPriority(String taskId, int priority) async {
@@ -430,11 +444,25 @@ class DownloadDao {
 
   Future<void> deleteTask(String taskId) async {
     final db = await _db;
+    // Delete every duplicate row for the same book too, otherwise
+    // the collapsed duplicates would resurface after deletion.
+    final rows = await db.query('download_tasks');
+    final all = rows.map(DownloadTaskRecord.fromMap).toList();
+    final target = all.where((r) => r.id == taskId).firstOrNull;
+    final ids = target == null
+        ? [taskId]
+        : all
+            .where((r) =>
+                dedupeDownloadTasks([target, r]).length == 1)
+            .map((r) => r.id)
+            .toList();
     await db.transaction((txn) async {
-      await txn.delete('download_chapters',
-          where: 'task_id = ?', whereArgs: [taskId]);
-      await txn
-          .delete('download_tasks', where: 'id = ?', whereArgs: [taskId]);
+      for (final id in ids) {
+        await txn.delete('download_chapters',
+            where: 'task_id = ?', whereArgs: [id]);
+        await txn
+            .delete('download_tasks', where: 'id = ?', whereArgs: [id]);
+      }
     });
   }
 

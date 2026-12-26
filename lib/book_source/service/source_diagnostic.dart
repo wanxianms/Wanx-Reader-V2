@@ -282,8 +282,12 @@ class SourceDiagnostic {
     final lower = msg.toLowerCase();
     if (lower.contains('rhino_bridge_missing')) return 'bridge_missing';
     if (lower.contains('rhino_cancelled') ||
+        lower.contains('superseded') ||
+        lower.contains('request cancelled') ||
+        lower.contains('manually cancelled') ||
         msg.contains('请求已取消') ||
-        msg.contains('执行已取消')) {
+        msg.contains('执行已取消') ||
+        msg.contains('已取消')) {
       return 'cancelled';
     }
     if (lower.contains('rhino_timeout') ||

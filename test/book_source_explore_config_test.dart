@@ -64,7 +64,8 @@ class _FakeHttp extends SourceHttp {
       int? retries,
       int? maxRetries,
       Duration? totalBudget,
-      String? scene}) async {
+      String? scene,
+      bool allowErrorStatus = false}) async {
     fetches++;
     lastUrl = target.url;
     if (error != null) throw error!;

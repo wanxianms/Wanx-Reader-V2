@@ -865,6 +865,7 @@ class SourceService {
       String? scene,
       int? maxRetries,
       SourceFetchTrace? trace,
+      bool allowErrorStatus = false,
       Map<String, dynamic> extra = const {}}) async {
     trace?.rawUrl = urlRule;
     try {
@@ -954,7 +955,8 @@ class SourceService {
           cancelToken: cancelToken,
           totalBudget: _remaining(deadline),
           maxRetries: maxRetries,
-          scene: scene);
+          scene: scene,
+          allowErrorStatus: allowErrorStatus);
       trace?.finalUrl = resp.finalUrl;
       trace?.status = resp.status;
       trace?.responseLength = resp.bodyText.length;
@@ -1006,7 +1008,8 @@ class SourceService {
       // Classify only now, after the HTTP layer's WebView fallback
       // and loginCheckJs/bodyJs have had their chance to rescue the
       // response: a rescued body no longer looks blocked and passes.
-      final blocked = _blockedReason(source, resp.status, body);
+      final blocked =
+          allowErrorStatus ? null : _blockedReason(source, resp.status, body);
       if (blocked != null) {
         // Auth/challenge verdict: cached dynamic headers may be
         // the stale token that caused it; force re-evaluation on
@@ -1050,6 +1053,19 @@ class SourceService {
       throw SourceException(
           source.bookSourceName, stage, reason ?? '$e');
     }
+  }
+
+  /// A JS-only list rule (<js>...</js> optionally chained, or
+  /// @js:) may ignore the fetched body entirely and issue its
+  /// own request from the URL parameters — placeholder-host
+  /// categories (e.g. a dummy host carrying gender/category_id)
+  /// 404 on the placeholder fetch in Legado too, but there the
+  /// body still reaches the rule. Allow the error status through
+  /// so the rule can run; declarative rules keep the strict
+  /// classified-error behaviour.
+  static bool _isJsListRule(String bookList) {
+    final t = bookList.trim();
+    return t.startsWith('<js>') || t.startsWith('@js:');
   }
 
   /// Parse a book list, returning the matched-node count alongside
@@ -1112,6 +1128,7 @@ class SourceService {
           cancelToken: cancelToken,
           deadline: deadline,
           scene: deadline == null ? null : 'explore',
+          allowErrorStatus: _isJsListRule(source.ruleSearch.bookList),
           maxRetries: deadline == null ? null : 1);
       final parsed = await _parseBookList(source, rule, source.ruleSearch,
           cancelToken: cancelToken,
@@ -1491,6 +1508,7 @@ class SourceService {
         scene: 'explore',
         maxRetries: 1,
         trace: trace,
+        allowErrorStatus: _isJsListRule(exploreRule.bookList),
         extra: _infoMapExtra(infoMap));
     _checkDeadline(source, 'explore', deadline);
     final parsed = await _parseBookList(source, rule, exploreRule,

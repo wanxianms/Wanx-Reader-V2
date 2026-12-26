@@ -42,7 +42,6 @@ class _SourceBookDetailPageState
   /// for a same title+author bookshelf match.
   Book? _libraryBook;
   bool _libraryExact = false;
-  bool _libraryChecked = false;
   BookDownloadTask? _watchedTask;
   VoidCallback? _taskListener;
 
@@ -110,7 +109,6 @@ class _SourceBookDetailPageState
           setState(() {
             _libraryBook = book;
             _libraryExact = true;
-            _libraryChecked = true;
           });
           return;
         }
@@ -128,8 +126,7 @@ class _SourceBookDetailPageState
             setState(() {
               _libraryBook = book;
               _libraryExact = false;
-              _libraryChecked = true;
-            });
+              });
             return;
           }
         }
@@ -137,7 +134,7 @@ class _SourceBookDetailPageState
     } catch (_) {
       // No library copy (or it was deleted): download entry stays.
     }
-    if (mounted) setState(() => _libraryChecked = true);
+    if (mounted) setState(() {});
   }
 
   void _download() {
@@ -502,12 +499,17 @@ class _SourceBookDetailPageState
     return _tocReversed ? indexes.reversed.toList() : indexes;
   }
 
-  Widget _tocSection(BuildContext context) {
+  /// Whole page is ONE scroll view: header, toc controls and the
+  /// chapter list are all slivers of the same CustomScrollView, so
+  /// a swipe anywhere (cover/intro included) scrolls the page.
+  /// Previously the header was capped at 45% with its own scroll
+  /// and only the small Expanded toc strip at the bottom moved.
+  List<Widget> _tocSlivers(BuildContext context) {
     final theme = Theme.of(context);
     final visible = _visibleChapterIndexes;
-    return Column(
-      children: [
-        Padding(
+    return [
+      SliverToBoxAdapter(
+        child: Padding(
           padding: const EdgeInsets.fromLTRB(
               WanxSpace.page, WanxSpace.sm, WanxSpace.page, WanxSpace.xs),
           child: Row(
@@ -541,7 +543,9 @@ class _SourceBookDetailPageState
             ],
           ),
         ),
-        Padding(
+      ),
+      SliverToBoxAdapter(
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: WanxSpace.page),
           child: WanxSearchField(
             controller: _tocSearchController,
@@ -550,8 +554,10 @@ class _SourceBookDetailPageState
             onChanged: (value) => setState(() => _tocQuery = value),
           ),
         ),
-        if (_tocQuery.trim().isNotEmpty)
-          Semantics(
+      ),
+      if (_tocQuery.trim().isNotEmpty)
+        SliverToBoxAdapter(
+          child: Semantics(
             liveRegion: true,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -564,76 +570,84 @@ class _SourceBookDetailPageState
               ),
             ),
           ),
-        Expanded(
-          child: _chapters.isEmpty
-              ? const WanxStateView(
-                  icon: Icons.format_list_bulleted,
-                  title: '目录为空',
-                  message: '该书源没有返回章节目录，无法下载。换个书源再试。',
-                  compact: true,
-                )
-              : visible.isEmpty
-                  ? WanxStateView(
-                      icon: Icons.search_off,
-                      title: '没有匹配的章节',
-                      message: '目录里没有标题包含「$_tocQuery」的章节。',
-                      compact: true,
-                      primaryLabel: '清除搜索',
-                      onPrimary: () => setState(() {
-                        _tocQuery = '';
-                        _tocSearchController.clear();
-                      }),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.only(
-                          top: WanxSpace.sm, bottom: WanxSpace.xl),
-                      itemCount: visible.length,
-                      itemBuilder: (context, position) {
-                        final index = visible[position];
-                        final chapter = _chapters[index];
-                        return Semantics(
-                          label: chapter.isVolume
-                              ? '卷：${chapter.title}'
-                              : '第 ${index + 1} 章 ${chapter.title}'
-                                  '${chapter.isVip ? '，VIP 章节' : ''}',
-                          child: ExcludeSemantics(
-                            child: ListTile(
-                              dense: false,
-                              leading: SizedBox(
-                                width: 40,
-                                child: Text(
-                                  chapter.isVolume ? '卷' : '${index + 1}',
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.labelMedium
-                                      ?.copyWith(
-                                          color: theme
-                                              .colorScheme.onSurfaceVariant),
-                                ),
-                              ),
-                              title: Text(
-                                chapter.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: chapter.isVolume
-                                    ? const TextStyle(
-                                        fontWeight: FontWeight.w700)
-                                    : null,
-                              ),
-                              trailing: chapter.isVip
-                                  ? const WanxStatusChip(
-                                      label: 'VIP',
-                                      icon: Icons.lock_outline,
-                                      tone: WanxTone.warning,
-                                    )
-                                  : null,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
         ),
-      ],
-    );
+      if (_chapters.isEmpty)
+        const SliverToBoxAdapter(
+          child: SizedBox(
+            height: 240,
+            child: WanxStateView(
+            icon: Icons.format_list_bulleted,
+            title: '目录为空',
+            message: '该书源没有返回章节目录，无法下载。换个书源再试。',
+            compact: true,
+            ),
+          ),
+        )
+      else if (visible.isEmpty)
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 240,
+            child: WanxStateView(
+            icon: Icons.search_off,
+            title: '没有匹配的章节',
+            message: '目录里没有标题包含「$_tocQuery」的章节。',
+            compact: true,
+            primaryLabel: '清除搜索',
+            onPrimary: () => setState(() {
+              _tocQuery = '';
+              _tocSearchController.clear();
+            }),
+            ),
+          ),
+        )
+      else
+        SliverPadding(
+          padding: const EdgeInsets.only(
+              top: WanxSpace.sm, bottom: WanxSpace.xl),
+          sliver: SliverList.builder(
+            itemCount: visible.length,
+            itemBuilder: (context, position) {
+              final index = visible[position];
+              final chapter = _chapters[index];
+              return Semantics(
+                label: chapter.isVolume
+                    ? '卷：${chapter.title}'
+                    : '第 ${index + 1} 章 ${chapter.title}'
+                        '${chapter.isVip ? '，VIP 章节' : ''}',
+                child: ExcludeSemantics(
+                  child: ListTile(
+                    dense: false,
+                    leading: SizedBox(
+                      width: 40,
+                      child: Text(
+                        chapter.isVolume ? '卷' : '${index + 1}',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant),
+                      ),
+                    ),
+                    title: Text(
+                      chapter.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: chapter.isVolume
+                          ? const TextStyle(fontWeight: FontWeight.w700)
+                          : null,
+                    ),
+                    trailing: chapter.isVip
+                        ? const WanxStatusChip(
+                            label: 'VIP',
+                            icon: Icons.lock_outline,
+                            tone: WanxTone.warning,
+                          )
+                        : null,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+    ];
   }
 
   @override
@@ -654,24 +668,16 @@ class _SourceBookDetailPageState
       bottomNavigationBar: _loading || _error != null
           ? (_libraryBook == null ? null : _actionBar(context))
           : _actionBar(context),
-      body: Column(
-        children: [
-          // Cap + scroll the header so a long expanded intro cannot
-          // overflow the column / squeeze the toc to nothing.
-          ConstrainedBox(
-            constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(context).height * 0.45),
-            child: SingleChildScrollView(
-              child: Column(
-                children: [
-                  _header(context),
-                  if (offlineCard != null) offlineCard,
-                ],
-              ),
-            ),
-          ),
+      body: CustomScrollView(
+        // Always scrollable so the whole page (header included)
+        // responds to swipes even while loading / on error.
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(child: _header(context)),
+          if (offlineCard != null) SliverToBoxAdapter(child: offlineCard),
           if (_loading)
-            Expanded(
+            SliverFillRemaining(
+              hasScrollBody: false,
               child: WanxStateView(
                 icon: Icons.hourglass_top_outlined,
                 title: '正在加载详情与目录…',
@@ -681,7 +687,8 @@ class _SourceBookDetailPageState
               ),
             )
           else if (_error != null)
-            Expanded(
+            SliverFillRemaining(
+              hasScrollBody: false,
               child: WanxStateView(
                 icon: Icons.cloud_off,
                 title: '详情加载失败',
@@ -698,9 +705,7 @@ class _SourceBookDetailPageState
               ),
             )
           else
-            Expanded(child: _tocSection(context)),
-          if (!_libraryChecked && _libraryBook == null)
-            const SizedBox.shrink(),
+            ..._tocSlivers(context),
         ],
       ),
     );

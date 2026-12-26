@@ -55,7 +55,10 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
 
   Future<void> _load() async {
     try {
-      final records = await bookDownloadManager.listAllTasks();
+      // De-duplicated once here: filter counts, section counts and
+      // cards all derive from this list, so they cannot disagree.
+      final records =
+          dedupeDownloadTasks(await bookDownloadManager.listAllTasks());
       if (!mounted) return;
       setState(() {
         _records = records;
@@ -773,9 +776,12 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
     }
     final counts = <DownloadGroup, int>{
       for (final group in DownloadGroup.values)
-        group: _records
-            .where((r) => group.contains(_effectiveStatus(r)))
-            .length,
+        group: group == DownloadGroup.all
+            ? _records.length
+            : _records
+                .where(
+                    (r) => downloadGroupOf(_effectiveStatus(r)) == group)
+                .length,
     };
     final visible = _records
         .where((r) => _group.contains(_effectiveStatus(r)))
@@ -823,14 +829,20 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                           if (_group == DownloadGroup.all)
                             for (final group in DownloadGroup.values)
                               if (group != DownloadGroup.all &&
-                                  visible.any((r) => group
-                                      .contains(_effectiveStatus(r)))) ...[
+                                  visible.any((r) =>
+                                      downloadGroupOf(
+                                          _effectiveStatus(r)) ==
+                                      group)) ...[
                                 WanxSectionHeader(
                                   title: group.label,
                                   count: counts[group],
                                 ),
+                                // Exactly one group per task, so a
+                                // card can never repeat across sections.
                                 for (final record in visible.where((r) =>
-                                    group.contains(_effectiveStatus(r))))
+                                    downloadGroupOf(
+                                        _effectiveStatus(r)) ==
+                                    group))
                                   _taskCard(record),
                               ]
                           else

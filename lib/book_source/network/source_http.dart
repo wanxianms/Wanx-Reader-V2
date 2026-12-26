@@ -254,6 +254,21 @@ class SourceHttp {
     }
     if (jsonLooksUsable(t)) return null;
     final lower = t.toLowerCase();
+    // Anti-bot JS-probe stub: a near-empty page whose only job is
+    // to run a probe script and set cookies (observed: 790-byte
+    // body, no visible text, /probe.js + var buid). It is not
+    // content; classifying it as challenge makes fetch() try the
+    // WebView stack (which can run the probe) instead of handing
+    // the stub to list rules that then match zero nodes.
+    if (status < 400 &&
+        t.length < 3000 &&
+        (lower.contains('probe.js') || lower.contains('var buid')) &&
+        _visibleTextLength(lower) < 20) {
+      return SourceHttpException(
+        SourceHttpErrorKind.challenge,
+        '触发验证码/人机验证$name，请在书源中登录或完成验证后重试',
+      );
+    }
     bool has(List<String> marks) => marks.any(lower.contains);
     final title = RegExp(r'<title[^>]*>(.*?)</title>', dotAll: true)
             .firstMatch(lower)
@@ -477,6 +492,10 @@ class SourceHttp {
   /// the whole call: throttling, every attempt, retry backoff
   /// and the WebView fallback all have to fit inside it; when
   /// omitted the legacy unbounded behaviour is unchanged.
+  /// [allowErrorStatus] returns the response (even 404) instead
+  /// of throwing the classified error, for JS list rules that
+  /// ignore the fetched body and issue their own request from
+  /// the category URL parameters (placeholder-host categories).
   /// [scene] is an optional caller label (e.g. search/detail/
   /// content/explore) used in budget/status errors and for the
   /// explore retry default above.
@@ -488,6 +507,7 @@ class SourceHttp {
     int? maxRetries,
     Duration? totalBudget,
     String? scene,
+    bool allowErrorStatus = false,
   }) async {
     final budgetedOrExplore =
         totalBudget != null || (scene?.contains('explore') ?? false);
@@ -667,7 +687,8 @@ class SourceHttp {
         // disguises it. The one exception is a URL the source
         // explicitly flagged webView, where the plain request is
         // just a probe and the WebView is the intended fetch.
-        if ((target.webView ||
+        if (!allowErrorStatus &&
+            (target.webView ||
                 (status != 404 && _looksBlocked(status, body))) &&
             !triedWebView) {
           triedWebView = true;
@@ -704,8 +725,9 @@ class SourceHttp {
         // path: an error page is an explicit classified failure,
         // never content for the rule/JS parsers. Usable JSON and
         // long content-rich bodies pass (see classifyResponse).
-        final classified =
-            classifyResponse(status, body, source.bookSourceName);
+        final classified = allowErrorStatus
+            ? null
+            : classifyResponse(status, body, source.bookSourceName);
         if (classified != null) throw classified;
         return SourceResponse(status, resp.realUri.toString(), body, bytes);
       } catch (e) {
@@ -766,6 +788,10 @@ class SourceHttp {
           final errBody = errBytes.isEmpty
               ? ''
               : _decode(errBytes, target.charset, errResp!.headers);
+          if (allowErrorStatus) {
+            return SourceResponse(
+                errStatus, target.url, errBody, errBytes);
+          }
           // Same 404 rule as the response path: no WebView
           // re-fetch of a missing page (explicit webView flag
           // excepted), no identical retry — classified throw.

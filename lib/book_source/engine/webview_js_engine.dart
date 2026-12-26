@@ -866,7 +866,15 @@ class WebViewJsEngine implements JsEngine {
     }
     final e = error.toLowerCase();
     if (e.contains('sealed object')) return true;
-    if (errorName == 'ReferenceError' || e.contains('is not defined')) {
+    // Rhino localises ReferenceError by device locale: the same
+    // missing browser global arrives as 'DOMParser is not defined'
+    // or as '“DOMParser” 未定义。' (observed on device, where the
+    // English-only check below never matched and the wrapper's
+    // own __parseHtml died instead of falling back to WebView).
+    if (errorName == 'ReferenceError' ||
+        e.contains('is not defined') ||
+        e.contains('not defined') ||
+        error.contains('未定义')) {
       const browserGlobals = [
         'document', 'window', 'navigator', 'localstorage',
         'sessionstorage', 'location', 'history', 'domparser',
@@ -876,8 +884,12 @@ class WebViewJsEngine implements JsEngine {
         'mutationobserver', 'intersectionobserver', 'eventsource',
         'websocket', 'indexeddb', 'performance',
       ];
+      final bare = e.replaceAll(RegExp(r'["“”\x27`]'), '');
       for (final name in browserGlobals) {
-        if (e.contains('$name is not defined')) return true;
+        if (RegExp('(^|[^a-z0-9_\$])$name([^a-z0-9_\$]|\$)')
+            .hasMatch(bare)) {
+          return true;
+        }
       }
     }
     if (errorName == 'TypeError' || e.contains('is not a function')) {
@@ -895,6 +907,10 @@ class WebViewJsEngine implements JsEngine {
     }
     return false;
   }
+
+  /// Test hook for the Rhino -> WebView fallback verdict.
+  static bool debugRhinoErrorFallsBack(String errorName, String error) =>
+      _rhinoJsonErrorFallsBack(errorName, error, false);
 
   /// Returns the wrapped script's JSON result, or null only
   /// when WebView fallback is the right verdict: Rhino channel

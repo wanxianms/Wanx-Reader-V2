@@ -762,8 +762,13 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
   Widget _buildBookArea(BuildContext context) {
     if (_books.isNotEmpty) {
       return ListView.builder(
-        padding:
-            const EdgeInsets.only(top: WanxSpace.sm, bottom: WanxSpace.xl),
+        // Bottom padding clears the floating bottom bar (64dp +
+        // its offset) so 「加载下一页」 can scroll fully above it
+        // instead of resting underneath; add the system bottom
+        // inset for gesture-nav devices.
+        padding: EdgeInsets.only(
+            top: WanxSpace.sm,
+            bottom: 104 + MediaQuery.paddingOf(context).bottom),
         itemCount: _books.length + 1,
         itemBuilder: (context, i) {
           if (i == _books.length) {

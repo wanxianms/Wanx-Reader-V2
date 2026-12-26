@@ -51,10 +51,34 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   bool? _expanded;
 
+  /// Floating bottom bar auto-shrink: after 5s without touch it
+  /// slides down to a sliver so it stops covering page content
+  /// (e.g. the explore page's load-next-page button); any touch
+  /// on the page restores it and restarts the countdown.
+  bool _bottomBarShrunk = false;
+  Timer? _bottomBarTimer;
+
+  void _scheduleBottomBarShrink() {
+    _bottomBarTimer?.cancel();
+    _bottomBarTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && !_bottomBarShrunk) {
+        setState(() => _bottomBarShrunk = true);
+      }
+    });
+  }
+
+  void _onUserTouch() {
+    if (_bottomBarShrunk) {
+      setState(() => _bottomBarShrunk = false);
+    }
+    _scheduleBottomBarShrink();
+  }
+
   @override
   void initState() {
     super.initState();
     Prefs().addListener(_onPrefsChanged);
+    _scheduleBottomBarShrink();
     WidgetsBinding.instance.addPostFrameCallback((_) => initAnx());
   }
 
@@ -64,6 +88,7 @@ class _HomePageState extends ConsumerState<HomePage> {
 
   @override
   void dispose() {
+    _bottomBarTimer?.cancel();
     Prefs().removeListener(_onPrefsChanged);
     super.dispose();
   }
@@ -294,7 +319,12 @@ class _HomePageState extends ConsumerState<HomePage> {
           if (navBarItems[currentIndex]['identifier'] == 'ai') {
             currentIndex = 0;
           }
-          return Scaffold(
+          return Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) => _onUserTouch(),
+            onPointerUp: (_) => _onUserTouch(),
+            onPointerCancel: (_) => _onUserTouch(),
+            child: Scaffold(
             extendBody: true,
             body: BottomBar(
               // Up to 6 destinations now (书源 added); a fixed 330
@@ -314,7 +344,13 @@ class _HomePageState extends ConsumerState<HomePage> {
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(500),
               ),
-              child: Container(
+              child: AnimatedSlide(
+                offset: Offset(0, _bottomBarShrunk ? 0.72 : 0),
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOutCubic,
+                child: IgnorePointer(
+                ignoring: _bottomBarShrunk,
+                child: Container(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(32),
                   boxShadow: [
@@ -373,6 +409,9 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ),
                 ),
               ),
+                ),
+              ),
+            ),
             ),
           );
         }
