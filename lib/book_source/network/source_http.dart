@@ -1456,7 +1456,7 @@ class SourceHttp {
     try {
       final decoded = jsonDecode(responseText);
       final chapterData =
-          decoded is Map ? (decoded['data'] as Map?)?['chapterData'] : null;
+          decoded is Map ? ((decoded['data'] as Map?)?['chapterData']) : null;
       if (chapterData is Map && isLockedChapterData(chapterData)) {
         _readerFullNegativeUntil[source.bookSourceUrl] =
             DateTime.now().add(const Duration(minutes: 5));
