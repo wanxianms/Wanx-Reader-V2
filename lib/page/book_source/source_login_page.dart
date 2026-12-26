@@ -19,6 +19,7 @@ class SourceLoginPage extends StatefulWidget {
     this.source,
     this.sourceUrl = '',
     this.title = '',
+    this.userAgent = '',
     this.onSaved,
   });
 
@@ -27,7 +28,25 @@ class SourceLoginPage extends StatefulWidget {
   final BookSource? source;
   final String sourceUrl;
   final String title;
+
+  /// UA the source's content requests use. The login session must
+  /// be created under the same UA: sites that bind the session to
+  /// the device/UA treat a cookie replayed under a different UA
+  /// as logged out, so chapter fetches returned locked fragments
+  /// even right after a successful login.
+  final String userAgent;
   final void Function()? onSaved;
+
+  String get effectiveUserAgent {
+    if (userAgent.trim().isNotEmpty) return userAgent.trim();
+    final headers = source?.headerMap ?? const <String, String>{};
+    for (final e in headers.entries) {
+      if (e.key.toLowerCase() == 'user-agent' && e.value.trim().isNotEmpty) {
+        return e.value.trim();
+      }
+    }
+    return SourceHttp.defaultUa;
+  }
 
   String get effectiveSourceUrl =>
       source?.bookSourceUrl ?? sourceUrl;
@@ -41,7 +60,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   String _currentUrl = '';
   double _progress = 0;
   bool _ready = false;
-  bool _syncing = false;
+  Future<void>? _syncFuture;
   bool _finishing = false;
   String _seededCookie = '';
 
@@ -95,15 +114,23 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   /// Copy WebView cookies for the current/initial/source hosts into
   /// SourceHttp (persisted, marked as login cookies) and merge the
   /// cookie string into the saved login info.
-  Future<void> _syncCookies() async {
-    if (_syncing) return;
-    _syncing = true;
+  Future<void> _syncCookies() {
+    // A finish/back tap during an in-flight sync must wait for
+    // that sync, not pop with the session half-written.
+    return _syncFuture ??= _syncCookiesNow().whenComplete(() {
+      _syncFuture = null;
+    });
+  }
+
+  Future<void> _syncCookiesNow() async {
     try {
       final manager = CookieManager.instance();
       final urls = <String>{
         if (_currentUrl.isNotEmpty) _currentUrl,
         widget.url,
         if (widget.source != null) widget.source!.bookSourceUrl,
+        if (widget.effectiveSourceUrl.startsWith('http'))
+          widget.effectiveSourceUrl,
       };
       final domains = <String>{};
       for (final u in urls) {
@@ -129,7 +156,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
             .map((c) => '${c.name}=${c.value}')
             .join('; ');
         if (str.isEmpty) continue;
-        widget.http.setCookieString(u, str,
+        widget.http.mergeCookieString(u, str,
             fromLogin: true,
             sourceUrl: widget.effectiveSourceUrl);
         sourceCookie ??= str;
@@ -147,7 +174,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
               .map((c) => '${c.name}=${c.value}')
               .join('; ');
           if (str.isNotEmpty) {
-            widget.http.setCookieString(u, str,
+            widget.http.mergeCookieString(u, str,
             fromLogin: true,
             sourceUrl: widget.effectiveSourceUrl);
           }
@@ -178,8 +205,6 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
       await widget.http.flushCookies();
     } catch (_) {
       // Cookie sync is best-effort; the page itself must stay usable.
-    } finally {
-      _syncing = false;
     }
   }
 
@@ -265,7 +290,7 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
                         thirdPartyCookiesEnabled: true,
                         javaScriptCanOpenWindowsAutomatically: true,
                         supportMultipleWindows: true,
-                        userAgent: SourceHttp.defaultUa,
+                        userAgent: widget.effectiveUserAgent,
                       ),
                       onWebViewCreated: (controller) =>
                           _controller = controller,

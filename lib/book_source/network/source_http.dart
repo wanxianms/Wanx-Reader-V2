@@ -740,7 +740,7 @@ class SourceHttp {
           // A rescued body that is itself a challenge/login page
           // is not a rescue; fall through to the classified error.
           if (html != null &&
-              html.length > body.length &&
+              (target.webView || html.length > body.length) &&
               classifyResponse(200, html, source.bookSourceName) == null) {
             return SourceResponse(
                 200, resp.realUri.toString(), html,
@@ -1036,6 +1036,21 @@ class SourceHttp {
   Map<String, String> _jarLookup(String sourceUrl, String host,
       {required bool includeAll}) {
     final merged = <String, String>{};
+    // Login cookies are often collected under a sibling/sub host
+    // (login redirects to www./author. while chapters live on the
+    // apex). A browser would not send a host-only cookie across,
+    // but the login sync keys jars by the host it queried, so a
+    // login jar for a subdomain of the request host must still
+    // contribute or the session never reaches the content fetch.
+    // Subdomain login jars go first so exact-host cookies win.
+    final prefix = '$sourceUrl\n';
+    for (final e in _cookiesBySourceHost.entries) {
+      if (!e.key.startsWith(prefix)) continue;
+      final jarHost = e.key.substring(prefix.length);
+      if (jarHost == host || !jarHost.endsWith('.$host')) continue;
+      if (!_loginJars.contains(e.key)) continue;
+      merged.addAll(e.value);
+    }
     for (final h in _hostAndParents(host).reversed) {
       final key = _jarKey(sourceUrl, h);
       if (!includeAll && !_loginJars.contains(key)) continue;
@@ -1100,6 +1115,37 @@ class SourceHttp {
       if (fromLogin) _loginJars.add(key);
     }
     _persistCookies();
+  }
+
+  /// Merge a "a=b; c=d" string into [url]'s host jar instead of
+  /// replacing it. Login/headless sync only ever sees the cookies
+  /// for the hosts it queried; replacing the jar with that subset
+  /// wiped session cookies collected from another host/path of
+  /// the same login, so content requests went out anonymous.
+  void mergeCookieString(String url, String cookie,
+      {bool fromLogin = false, String sourceUrl = ''}) {
+    if (sourceUrl.isEmpty) return;
+    final host = _hostOf(url);
+    if (host.isEmpty) return;
+    final key = _jarKey(sourceUrl, host);
+    final jar = _cookiesBySourceHost.putIfAbsent(key, () => {});
+    var changed = false;
+    for (final part in cookie.split(';')) {
+      final pair = part.split('=');
+      if (pair.length >= 2 && pair[0].trim().isNotEmpty) {
+        final value = pair.sublist(1).join('=').trim();
+        if (value.isNotEmpty && jar[pair[0].trim()] != value) {
+          jar[pair[0].trim()] = value;
+          changed = true;
+        }
+      }
+    }
+    if (jar.isEmpty) {
+      _cookiesBySourceHost.remove(key);
+      return;
+    }
+    if (fromLogin) _loginJars.add(key);
+    if (changed || fromLogin) _persistCookies();
   }
 
   void removeCookies(String url, {String sourceUrl = ''}) {

@@ -961,6 +961,42 @@ class SourceService {
       trace?.status = resp.status;
       trace?.responseLength = resp.bodyText.length;
       var body = resp.bodyText;
+      // A chapter page that reports itself locked (SSR lock flag)
+      // despite a saved login session: the plain request was
+      // treated as anonymous (session bound to the browser
+      // context). One retry through the headless WebView, seeded
+      // with this source's login cookies, before accepting the
+      // fragment as content.
+      if (stage == 'content' &&
+          !analyzed.webView &&
+          RegExp(r'"isChapterLock"\s*:\s*(true|"true")').hasMatch(body)) {
+        try {
+          final retry = await http.fetch(
+              source,
+              AnalyzedUrl(
+                url: analyzed.url,
+                method: analyzed.method,
+                headers: analyzed.headers,
+                body: analyzed.body,
+                charset: analyzed.charset,
+                webView: true,
+              ),
+              cancelToken: cancelToken,
+              totalBudget: _remaining(deadline),
+              maxRetries: 0,
+              scene: scene);
+          if (!RegExp(r'"isChapterLock"\s*:\s*(true|"true")')
+                  .hasMatch(retry.bodyText) &&
+              retry.bodyText.length >= body.length ~/ 2) {
+            body = retry.bodyText;
+            trace?.finalUrl = retry.finalUrl;
+            trace?.responseLength = body.length;
+          }
+        } catch (e) {
+          if (_isCancel(e)) rethrow;
+          // Keep the original fragment; the rule still runs.
+        }
+      }
       _checkDeadline(source, stage, deadline);
       // loginCheckJs runs on every response in Legado: it may open a
       // browser for verification and return the (possibly new) body.

@@ -684,6 +684,25 @@ class WebViewJsEngine implements JsEngine {
         extraHosts: [for (final u in updates ?? const []) u.host]);
   }
 
+  /// UA this source's requests carry (static header wins, then
+  /// dynamic header-JS), so a browser login creates its session
+  /// under the same UA the content fetch replays it with.
+  String _sourceUserAgent(JsContext context) {
+    for (final headers in [
+      http.dynamicHeaders[context.source.bookSourceUrl] ??
+          const <String, String>{},
+      context.source.headerMap,
+    ]) {
+      for (final e in headers.entries) {
+        if (e.key.toLowerCase() == 'user-agent' &&
+            e.value.trim().isNotEmpty) {
+          return e.value.trim();
+        }
+      }
+    }
+    return '';
+  }
+
   /// Headers from source.putLoginHeader, persisted in the store.
   static Map<String, String> _loginHeaders(Map<String, dynamic> store) {
     final ns = store['source'];
@@ -1146,7 +1165,8 @@ class WebViewJsEngine implements JsEngine {
   /// Opens the in-app browser; returns the final page HTML (or null
   /// when cancelled) so java.startBrowserAwait can hand the body
   /// back to the script like Legado does.
-  final Future<String?> Function(String url, String title, String sourceUrl)? onStartBrowser;
+  final Future<String?> Function(
+      String url, String title, String sourceUrl, String userAgent)? onStartBrowser;
   /// java.searchBook / refreshExplore / reLoginView / open actions.
   final Future<void> Function(Map<String, dynamic> action)? onAction;
 
@@ -1425,7 +1445,7 @@ class WebViewJsEngine implements JsEngine {
               final url = args.isNotEmpty ? '${args.first}' : '';
               final title = args.length > 1 ? '${args[1]}' : '';
               if (onStartBrowser != null) {
-                return await onStartBrowser!(url, title, sourceUrl) ?? '';
+                return await onStartBrowser!(url, title, sourceUrl, '') ?? '';
               } else if (url.isNotEmpty) {
                 await launchUrl(Uri.parse(url),
                     mode: LaunchMode.externalApplication);
@@ -1957,7 +1977,8 @@ class WebViewJsEngine implements JsEngine {
             if (onStartBrowser != null) {
               // In-app WebView page; it syncs cookies into http
               // and returns the final page HTML for the script.
-              body = await onStartBrowser!(url, title, context.source.bookSourceUrl);
+              body = await onStartBrowser!(url, title,
+                  context.source.bookSourceUrl, _sourceUserAgent(context));
             } else {
               // No UI callback registered: previous external
               // behaviour, no page body available.

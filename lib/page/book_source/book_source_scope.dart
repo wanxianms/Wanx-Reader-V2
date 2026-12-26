@@ -147,7 +147,7 @@ Future<String?> _headlessWebViewFetch(
         // Anti-bot fetch cookies belong to this source only and are
         // not login cookies: they must not leak into other sources
         // or bypass the source's cookie-jar toggle.
-        _bookSourceHttp.setCookieString(
+        _bookSourceHttp.mergeCookieString(
             url,
             cookies
                 .where((c) => c.name.isNotEmpty)
@@ -215,7 +215,7 @@ final bookSourceJsEngine = WebViewJsEngine(
   onToast: (m) => AnxToast.show(m),
   onAction: (action) async => bookSourceActionHandler?.call(action),
   http: _bookSourceHttp,
-  onStartBrowser: (url, title, sourceUrl) async {
+  onStartBrowser: (url, title, sourceUrl, userAgent) async {
     final context = navigatorKey.currentContext;
     if (context == null) return null;
     // Returns the final page HTML for java.startBrowserAwait.
@@ -225,6 +225,7 @@ final bookSourceJsEngine = WebViewJsEngine(
           url: url,
           title: title,
           sourceUrl: sourceUrl,
+          userAgent: userAgent,
           http: _bookSourceHttp,
         ),
       ),
