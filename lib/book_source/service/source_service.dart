@@ -656,6 +656,18 @@ class SourceService {
           })>> _headerInFlight = {};
   static const _headerCacheTtl = Duration(seconds: 30);
 
+  /// Re-read the persisted login session and drop everything
+  /// derived from the previous (possibly anonymous) one: cached
+  /// header-JS results and dynamic headers. The next request then
+  /// runs header scripts and sends cookies as the now-logged-in
+  /// user instead of replaying pre-login state.
+  Future<void> refreshLoginState(BookSource source) async {
+    await http.ensureCookiesLoaded();
+    _invalidateHeaderCache(source);
+    http.dynamicHeaders.remove(source.bookSourceUrl);
+    http.clearReaderFullNegativeCache(source.bookSourceUrl);
+  }
+
   void _invalidateHeaderCache(BookSource source) {
     final prefix = '${source.bookSourceUrl}\n';
     _headerCache.removeWhere((k, _) => k.startsWith(prefix));
@@ -971,12 +983,30 @@ class SourceService {
       trace?.status = resp.status;
       trace?.responseLength = resp.bodyText.length;
       var body = resp.bodyText;
-      // A chapter page that reports itself locked (SSR lock flag)
-      // despite a saved login session: the plain request was
-      // treated as anonymous (session bound to the browser
-      // context). One retry through the headless WebView, seeded
-      // with this source's login cookies, before accepting the
-      // fragment as content.
+      // A chapter page that reports itself locked (SSR lock flag):
+      // the SSR page only ever carries the trial fragment past the
+      // free chapters, even with a valid entitled login session —
+      // the web client fetches the full chapter afterwards via
+      // its signed in-page API. Try that first (inside a WebView
+      // seeded with this source's login cookies, so the page SDK
+      // signs the call), then one plain headless-WebView retry,
+      // before accepting the fragment as content.
+      if (stage == 'content' &&
+          !analyzed.webView &&
+          RegExp(r'"isChapterLock"\s*:\s*(true|"true")').hasMatch(body)) {
+        try {
+          final full = await http.fetchReaderFull(source, analyzed.url,
+              extraHeaders: analyzed.headers, cancelToken: cancelToken);
+          if (full != null &&
+              !RegExp(r'"isChapterLock"\s*:\s*(true|"true")')
+                  .hasMatch(full)) {
+            body = full;
+            trace?.responseLength = body.length;
+          }
+        } catch (e) {
+          if (_isCancel(e)) rethrow;
+        }
+      }
       if (stage == 'content' &&
           !analyzed.webView &&
           RegExp(r'"isChapterLock"\s*:\s*(true|"true")').hasMatch(body)) {

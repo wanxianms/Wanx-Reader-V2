@@ -193,7 +193,7 @@ String classifyDownloadError(Object e) {
   if (s.contains('验证码') || s.contains('captcha')) {
     return 'captcha_required';
   }
-  if (s.contains('未登录片段') || s.contains('ischapterlock')) {
+  if (s.contains('未登录片段') || s.contains('锁定片段') || s.contains('ischapterlock')) {
     return 'login_required';
   }
   if (RegExp(r'\b401\b').hasMatch(s) ||
@@ -257,7 +257,7 @@ String downloadErrorLabelZh(String? errorCode) => switch (errorCode) {
       'network_timeout' => '网络超时，请检查网络后重试',
       'network_unavailable' => '网络不可用，请检查网络后重试',
       'http_forbidden' => '访问被拒绝（HTTP 403），可能触发反爬或需要验证',
-      'login_required' => '需要登录或登录已失效，请先登录该书源后重试',
+      'login_required' => '需要登录或账号无网页阅读权益，请登录该书源并确认权益后重试',
       'captcha_required' => '需要完成验证码验证后重试',
       'http_rate_limited' => '请求过于频繁（HTTP 429），请稍后再试',
       'http_client_error' => '书源拒绝了请求（HTTP 4xx）',

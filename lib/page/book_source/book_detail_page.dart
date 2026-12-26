@@ -33,6 +33,7 @@ class _SourceBookDetailPageState
   List<SourceChapter> _chapters = [];
   String? _error;
   bool _loading = true;
+  bool _refreshing = false;
   bool _introExpanded = false;
   bool _tocReversed = false;
   final _tocSearchController = TextEditingController();
@@ -63,25 +64,29 @@ class _SourceBookDetailPageState
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<bool> _load({bool keepExistingOnError = false}) async {
     try {
       final info =
           await bookSourceService.bookInfo(widget.source, widget.book.bookUrl);
       final chapters =
           await bookSourceService.toc(widget.source, info.tocUrl);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
         _info = info;
         _chapters = chapters;
         _loading = false;
         _error = null;
       });
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
-        _error = '$e';
+        // A refresh that fails keeps the already-shown detail/toc
+        // instead of blanking the page the user is looking at.
+        if (!keepExistingOnError || _info == null) _error = '$e';
         _loading = false;
       });
+      return false;
     }
   }
 
@@ -92,6 +97,39 @@ class _SourceBookDetailPageState
     });
     await _loadLibraryBook();
     await _load();
+  }
+
+  /// Refresh with the current login state: re-read the persisted
+  /// session, drop header/dynamic state derived from the old one,
+  /// invalidate pre-login cached fragments, then refetch detail
+  /// and toc from the network. Without this, logging in and
+  /// coming back could keep serving the anonymous cached content
+  /// (e.g. only the first chapters readable) as if login had not
+  /// happened.
+  Future<void> _refresh() async {
+    if (_refreshing || _loading) return;
+    setState(() => _refreshing = true);
+    var cleared = 0;
+    try {
+      await bookSourceService.refreshLoginState(widget.source);
+      cleared = await bookDownloadManager.invalidateStaleCache(
+          widget.source.bookSourceUrl, widget.book.bookUrl);
+    } catch (_) {
+      // Cache invalidation is best-effort; still refetch below.
+    }
+    await _loadLibraryBook();
+    final ok = await _load(keepExistingOnError: true);
+    if (!mounted) return;
+    setState(() => _refreshing = false);
+    if (!ok) {
+      sourceToast('刷新失败，已保留当前内容，请检查网络后重试');
+    } else if (cleared < 0) {
+      sourceToast('已按最新登录状态刷新详情与目录；下载进行中，未清章节缓存');
+    } else if (cleared > 0) {
+      sourceToast('已按最新登录状态刷新，清除 $cleared 章旧缓存，重新下载/预读将抓取全文');
+    } else {
+      sourceToast('已按最新登录状态刷新详情与目录');
+    }
   }
 
   static String _normalize(String value) =>
@@ -573,6 +611,17 @@ class _SourceBookDetailPageState
                 ),
               ),
               const Spacer(),
+              TextButton.icon(
+                onPressed: (_loading || _refreshing) ? null : _refresh,
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh),
+                label: const Text('刷新登录状态'),
+              ),
               Semantics(
                 button: true,
                 label: _tocReversed ? '当前倒序，切换为正序' : '当前正序，切换为倒序',
@@ -740,9 +789,15 @@ class _SourceBookDetailPageState
             maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: '刷新详情与目录',
-            onPressed: _loading ? null : _retry,
+            icon: _refreshing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh),
+            tooltip: '刷新登录状态并重新加载',
+            onPressed: (_loading || _refreshing) ? null : _refresh,
           ),
         ],
       ),

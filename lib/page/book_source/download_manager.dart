@@ -318,6 +318,58 @@ class BookDownloadManager {
     return _start(source, book, info, chapters, container);
   }
 
+  /// Invalidate pre-login cached content for one book after the
+  /// user logs in: login-locked fragments in the legacy chapter
+  /// cache and in this task's per-chapter cache files are dropped
+  /// (rows reset to pending), and chapters that failed as
+  /// login-required become retryable. Full chapters already
+  /// downloaded are kept, so refreshing never forces a whole-book
+  /// redownload. Returns the number of stale chapters cleared,
+  /// or -1 while the book is downloading (cache is in use).
+  Future<int> invalidateStaleCache(
+      String sourceUrl, String bookUrl) async {
+    final running = taskFor(sourceUrl, bookUrl);
+    if (running != null && running.running) return -1;
+    var cleared = await bookSourceDao.deleteStaleChapters(
+        sourceUrl, isLockedChapterFragment);
+    final record =
+        await _downloadDao.getByKey(downloadTaskKey(sourceUrl, bookUrl));
+    if (record == null) return cleared;
+    var touched = false;
+    for (final chapter in await _downloadDao.listChapters(record.id)) {
+      var stale = chapter.status == DownloadChapterStatus.failed &&
+          chapter.errorCode == 'login_required';
+      if (!stale &&
+          chapter.status == DownloadChapterStatus.succeeded &&
+          chapter.cachePath != null) {
+        try {
+          final cached = await File(chapter.cachePath!).readAsString();
+          stale = isLockedChapterFragment(cached);
+        } catch (_) {
+          // Cache file gone: the row would refetch anyway.
+        }
+      }
+      if (!stale) continue;
+      if (chapter.cachePath != null) {
+        try {
+          await File(chapter.cachePath!).delete();
+        } catch (_) {}
+      }
+      chapter.status = DownloadChapterStatus.pending;
+      chapter.cachePath = null;
+      chapter.contentHash = null;
+      chapter.contentLength = 0;
+      chapter.errorCode = null;
+      chapter.errorMessage = null;
+      if (await _downloadDao.updateChapter(chapter)) {
+        cleared++;
+        touched = true;
+      }
+    }
+    if (touched) await _downloadDao.syncProgressFromChapters(record);
+    return cleared;
+  }
+
   // --- Download center (V2 stage 6) ---
   Future<List<DownloadTaskRecord>> listAllTasks() => _downloadDao.listAll();
 
@@ -1625,7 +1677,7 @@ class BookDownloadManager {
           // Still locked: fail as login_required (no auto-retry,
           // never cached) instead of building a fragment book that
           // keeps serving the fragment after the user logs in.
-          lastError = StateError('正文仍是未登录片段，请重新登录该书源后重试');
+          lastError = StateError('正文仍是锁定片段：请确认已登录该书源且账号有网页阅读权益后重试');
           text = null;
         }
         if (text != null) {

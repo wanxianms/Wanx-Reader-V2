@@ -18,7 +18,22 @@ final bookSourceDao = BookSourceDao();
 Future<void> Function(Map<String, dynamic> action)? bookSourceActionHandler;
 
 final _bookSourceHttp = SourceHttp()
-  ..webViewFetch = _headlessWebViewFetch;
+  ..webViewFetch = _headlessWebViewFetch
+  ..webViewScriptFetch = _headlessWebViewScriptFetch;
+
+/// Headless WebViews share the app-global CookieManager and web
+/// storage, and every fetch clears both before seeding its own
+/// source's cookies. Running them concurrently (a download with
+/// several locked chapters at once) makes them wipe each other's
+/// login cookies mid-load, so every page comes back anonymous.
+/// Serialise all headless fetches through one chain.
+Future<void> _headlessChain = Future<void>.value();
+
+Future<T> _serializedHeadless<T>(Future<T> Function() run) {
+  final result = _headlessChain.then((_) => run());
+  _headlessChain = result.then((_) {}, onError: (_) {});
+  return result;
+}
 
 /// Headers that must not be replayed into a WebView navigation:
 /// hop-by-hop headers (meaningless/illegal on a new connection) and
@@ -117,7 +132,63 @@ Future<void> _waitDomStable(InAppWebViewController controller) async {
 /// load, syncs cookies back into the shared jar, returns outerHTML.
 /// Inherits the source's custom request headers (minus hop-by-hop /
 /// browser-managed ones, see [_webViewHeaders]).
+/// Clear the app-global WebView cookie/storage, then seed only
+/// [sourceUrl]'s saved cookies for [url]'s host.
+Future<void> _seedHeadlessCookies(String url, String sourceUrl) async {
+  await _bookSourceHttp.ensureCookiesLoaded();
+  await CookieManager.instance().deleteAllCookies();
+  await WebStorageManager.instance().deleteAllData();
+  final seed = _bookSourceHttp.cookieString(url, sourceUrl: sourceUrl);
+  if (seed.isEmpty) return;
+  for (final part in seed.split(';')) {
+    final pair = part.split('=');
+    if (pair.length < 2) continue;
+    await CookieManager.instance().setCookie(
+      url: WebUri(url),
+      name: pair[0].trim(),
+      value: pair.sublist(1).join('=').trim(),
+      domain: Uri.tryParse(url)?.host,
+      path: '/',
+    );
+  }
+}
+
+/// Sync cookies the page collected back into [sourceUrl]'s jar
+/// (merge, so a subset never wipes the saved login session).
+Future<void> _syncHeadlessCookies(String url, String sourceUrl) async {
+  try {
+    final cookies =
+        await CookieManager.instance().getCookies(url: WebUri(url));
+    if (cookies.isEmpty) return;
+    // Anti-bot fetch cookies belong to this source only and are
+    // not login cookies: they must not leak into other sources
+    // or bypass the source's cookie-jar toggle.
+    _bookSourceHttp.mergeCookieString(
+        url,
+        cookies
+            .where((c) => c.name.isNotEmpty)
+            .map((c) => '${c.name}=${c.value}')
+            .join('; '),
+        sourceUrl: sourceUrl);
+  } catch (_) {}
+}
+
+String? _decodeJsString(Object? value) {
+  var text = value?.toString() ?? '';
+  if (text.startsWith('"') && text.endsWith('"')) {
+    try {
+      text = jsonDecode(text) as String;
+    } catch (_) {}
+  }
+  return (text.isEmpty || text == 'null') ? null : text;
+}
+
 Future<String?> _headlessWebViewFetch(
+        String url, Map<String, String> headers, String sourceUrl) =>
+    _serializedHeadless(
+        () => _headlessWebViewFetchNow(url, headers, sourceUrl));
+
+Future<String?> _headlessWebViewFetchNow(
     String url, Map<String, String> headers, String sourceUrl) async {
   final done = Completer<String?>();
   HeadlessInAppWebView? webView;
@@ -130,53 +201,15 @@ Future<String?> _headlessWebViewFetch(
     String? html;
     try {
       await _waitDomStable(controller);
-      final value = await controller.evaluateJavascript(
-          source: 'document.documentElement.outerHTML');
-      var text = value?.toString() ?? '';
-      if (text.startsWith('"') && text.endsWith('"')) {
-        try {
-          text = jsonDecode(text) as String;
-        } catch (_) {}
-      }
-      if (text.isNotEmpty && text != 'null') html = text;
+      html = _decodeJsString(await controller.evaluateJavascript(
+          source: 'document.documentElement.outerHTML'));
     } catch (_) {}
-    try {
-      final cookies =
-          await CookieManager.instance().getCookies(url: WebUri(url));
-      if (cookies.isNotEmpty) {
-        // Anti-bot fetch cookies belong to this source only and are
-        // not login cookies: they must not leak into other sources
-        // or bypass the source's cookie-jar toggle.
-        _bookSourceHttp.mergeCookieString(
-            url,
-            cookies
-                .where((c) => c.name.isNotEmpty)
-                .map((c) => '${c.name}=${c.value}')
-                .join('; '),
-            sourceUrl: sourceUrl);
-      }
-    } catch (_) {}
+    await _syncHeadlessCookies(url, sourceUrl);
     if (!done.isCompleted) done.complete(html);
   }
 
   try {
-    await _bookSourceHttp.ensureCookiesLoaded();
-    await CookieManager.instance().deleteAllCookies();
-    await WebStorageManager.instance().deleteAllData();
-    final seed = _bookSourceHttp.cookieString(url, sourceUrl: sourceUrl);
-    if (seed.isNotEmpty) {
-      for (final part in seed.split(';')) {
-        final pair = part.split('=');
-        if (pair.length < 2) continue;
-        await CookieManager.instance().setCookie(
-          url: WebUri(url),
-          name: pair[0].trim(),
-          value: pair.sublist(1).join('=').trim(),
-          domain: Uri.tryParse(url)?.host,
-          path: '/',
-        );
-      }
-    }
+    await _seedHeadlessCookies(url, sourceUrl);
   } catch (_) {}
   webView = HeadlessInAppWebView(
     initialUrlRequest: URLRequest(
@@ -185,6 +218,8 @@ Future<String?> _headlessWebViewFetch(
     ),
     initialSettings: InAppWebViewSettings(
       javaScriptEnabled: true,
+      domStorageEnabled: true,
+      thirdPartyCookiesEnabled: true,
       userAgent: webViewHeaders['User-Agent'],
     ),
     onLoadStop: (controller, _) => finish(controller),
@@ -200,10 +235,73 @@ Future<String?> _headlessWebViewFetch(
     return null;
   } finally {
     try {
-      await webView.dispose();
+      await webView?.dispose();
     } catch (_) {}
   }
 }
+
+/// Load [url] seeded with [sourceUrl]'s login cookies, then poll
+/// [script] in page context until it returns a non-empty string
+/// (the script returns '' while the page's security SDK is not
+/// ready yet). Serialised with every other headless fetch.
+Future<String?> _headlessWebViewScriptFetch(String url,
+        Map<String, String> headers, String sourceUrl, String script) =>
+    _serializedHeadless(() async {
+      final done = Completer<String?>();
+      HeadlessInAppWebView? webView;
+      var finishing = false;
+      final webViewHeaders = _webViewHeaders(headers);
+      Future<void> finish(InAppWebViewController controller) async {
+        if (finishing || done.isCompleted) return;
+        finishing = true;
+        String? result;
+        try {
+          await _waitDomStable(controller);
+          final deadline =
+              DateTime.now().add(const Duration(seconds: 12));
+          while (DateTime.now().isBefore(deadline)) {
+            result = _decodeJsString(
+                await controller.evaluateJavascript(source: script));
+            if (result != null) break;
+            await Future<void>.delayed(
+                const Duration(milliseconds: 500));
+          }
+        } catch (_) {}
+        await _syncHeadlessCookies(url, sourceUrl);
+        if (!done.isCompleted) done.complete(result);
+      }
+
+      try {
+        await _seedHeadlessCookies(url, sourceUrl);
+      } catch (_) {}
+      webView = HeadlessInAppWebView(
+        initialUrlRequest: URLRequest(
+          url: WebUri(url),
+          headers: webViewHeaders,
+        ),
+        initialSettings: InAppWebViewSettings(
+          javaScriptEnabled: true,
+          domStorageEnabled: true,
+          thirdPartyCookiesEnabled: true,
+          userAgent: webViewHeaders['User-Agent'],
+        ),
+        onLoadStop: (controller, _) => finish(controller),
+        onReceivedError: (controller, request, error) {
+          if (request.isForMainFrame == true) finish(controller);
+        },
+      );
+      try {
+        await webView.run();
+        return await done.future
+            .timeout(const Duration(seconds: 25), onTimeout: () => null);
+      } catch (_) {
+        return null;
+      } finally {
+        try {
+          await webView?.dispose();
+        } catch (_) {}
+      }
+    });
 
 /// Shared HTTP client (same cookie jar/throttle), e.g. for cover fetch.
 final bookSourceHttp = _bookSourceHttp;

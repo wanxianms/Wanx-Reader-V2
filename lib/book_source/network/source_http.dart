@@ -85,6 +85,28 @@ class SourceHttp {
           String url, Map<String, String> headers, String sourceUrl)?
       webViewFetch;
 
+  /// Headless-WebView script fetch (wired in book_source_scope):
+  /// loads [url] seeded with this source's cookies, then evaluates
+  /// the script in page context (polling until it returns a
+  /// non-empty string) and returns that string. Used for locked
+  /// chapters whose full text only exists behind the site's own
+  /// signed in-page API call: the page's security SDK signs the
+  /// request, which a plain HTTP client cannot reproduce.
+  Future<String?> Function(String url, Map<String, String> headers,
+      String sourceUrl, String script)? webViewScriptFetch;
+
+  /// Per-source negative cache for the locked-chapter full-text
+  /// probe: when the signed in-page call still returns the locked
+  /// fragment (logged in but no web-reading entitlement) or the
+  /// page SDK never becomes ready, do not repeat the slow WebView
+  /// probe for every remaining chapter of the book. Cleared when
+  /// the user refreshes login state.
+  final Map<String, DateTime> _readerFullNegativeUntil = {};
+
+  void clearReaderFullNegativeCache(String sourceUrl) {
+    _readerFullNegativeUntil.remove(sourceUrl);
+  }
+
   /// Jar keys whose cookies came from an in-app WebView login; those
   /// are sent even when that source's cookie jar toggle is off.
   final Set<String> _loginJars = {};
@@ -1285,6 +1307,163 @@ class SourceHttp {
         !t.startsWith('{') &&
         !t.startsWith('[') &&
         !t.toLowerCase().contains('<a ');
+  }
+
+  /// Chapter id from a `.../reader/<id>` chapter URL, or null.
+  static String? readerFullItemId(String chapterUrl) {
+    final uri = Uri.tryParse(chapterUrl);
+    if (uri == null) return null;
+    final segments = uri.pathSegments;
+    for (var i = 0; i + 1 < segments.length; i++) {
+      if (segments[i] == 'reader' &&
+          RegExp(r'^\d+$').hasMatch(segments[i + 1])) {
+        return segments[i + 1];
+      }
+    }
+    return null;
+  }
+
+  /// Whether a chapterData map is still the locked trial fragment:
+  /// lock flag set and the returned text far shorter than the
+  /// chapter's declared word count.
+  static bool isLockedChapterData(Map<dynamic, dynamic> chapterData) {
+    final lock = chapterData['isChapterLock'];
+    if (lock != true && '$lock' != 'true') return false;
+    final content = '${chapterData['content'] ?? ''}';
+    final textLength = content
+        .replaceAll(RegExp(r'<[^>]+>'), '')
+        .replaceAll(RegExp(r'\s+'), '')
+        .length;
+    final words = (chapterData['chapterWordNumber'] as num?)?.toInt() ?? 0;
+    if (words > 0) return textLength < words * 0.6;
+    return textLength <= 300;
+  }
+
+  /// Turn a `/api/reader/full` JSON response into a page body the
+  /// source's content rule can parse exactly like the SSR page
+  /// (same `__INITIAL_STATE__.reader.chapterData` shape), or null
+  /// when the response carries no usable chapterData.
+  static String? readerFullBodyFromJson(String jsonText) {
+    try {
+      final decoded = jsonDecode(jsonText);
+      if (decoded is! Map) return null;
+      final code = decoded['code'];
+      if (code != null && code != 0 && '$code' != '0') return null;
+      final data = decoded['data'];
+      if (data is! Map) return null;
+      final chapterData = data['chapterData'];
+      if (chapterData is! Map) return null;
+      if ('${chapterData['content'] ?? ''}'.trim().isEmpty) return null;
+      // A full-length chapter may still carry the lock flag; the
+      // content rule appends its not-logged-in notice based on
+      // flag + short text, so clear the flag when the text is
+      // actually complete.
+      final normalized = Map<dynamic, dynamic>.from(chapterData);
+      if (!isLockedChapterData(normalized)) {
+        normalized['isChapterLock'] = false;
+      }
+      final state = jsonEncode({
+        'reader': {'chapterData': normalized}
+      }).replaceAll('</', r'<\/');
+      return '<html><body><script>(function(){'
+          'window.__INITIAL_STATE__ = $state;'
+          '})()</script></body></html>';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Locked-chapter full text via the site's own signed in-page
+  /// API. The SSR chapter page always carries only the trial
+  /// fragment past the free chapters — even for a logged-in
+  /// entitled account — because the web client fetches the full
+  /// chapter afterwards through `/api/reader/full`, signed by the
+  /// page's security SDK (a_bogus/msToken) and authenticated by
+  /// the login cookies. Replaying the SSR request with cookies,
+  /// or re-loading the page in a WebView and reading its HTML,
+  /// therefore still yields the fragment; the call has to happen
+  /// inside the loaded page. Returns a body in SSR shape (see
+  /// [readerFullBodyFromJson]) or null when there is no login
+  /// session, the account is not entitled, or the probe fails.
+  Future<String?> fetchReaderFull(
+    BookSource source,
+    String chapterUrl, {
+    Map<String, String> extraHeaders = const {},
+    CancelToken? cancelToken,
+  }) async {
+    final scriptFetch = webViewScriptFetch;
+    if (scriptFetch == null) return null;
+    final itemId = readerFullItemId(chapterUrl);
+    if (itemId == null) return null;
+    final negativeUntil = _readerFullNegativeUntil[source.bookSourceUrl];
+    if (negativeUntil != null && DateTime.now().isBefore(negativeUntil)) {
+      return null;
+    }
+    await ensureCookiesLoaded();
+    final host = Uri.tryParse(chapterUrl)?.host ?? '';
+    if (host.isEmpty) return null;
+    final jar = _jarLookup(source.bookSourceUrl, host,
+        includeAll: source.enabledCookieJar);
+    final hasSession = jar.keys.any((k) =>
+        k == 'sessionid' || k == 'sessionid_ss' || k == 'sid_tt') ||
+        _hasLoginJar(source.bookSourceUrl, host);
+    if (!hasSession) return null;
+    if (cancelToken?.isCancelled ?? false) {
+      throw cancelException(chapterUrl);
+    }
+    final headers = <String, String>{
+      'User-Agent': defaultUa,
+      'Referer': source.bookSourceUrl.startsWith('http')
+          ? source.bookSourceUrl
+          : 'https://$host/',
+      ...source.headerMap,
+      ...?dynamicHeaders[source.bookSourceUrl],
+      ...extraHeaders,
+      if (jar.isNotEmpty)
+        'Cookie': jar.entries.map((e) => '${e.key}=${e.value}').join('; '),
+    };
+    // Synchronous XHR inside the page: the site's security SDK
+    // hooks XMLHttpRequest and adds its signature automatically.
+    // Returns '' while the SDK is not ready yet (caller polls).
+    final script = '(function(){'
+        'if(window.__wanxFullRes!==undefined)return window.__wanxFullRes;'
+        'if(window.__wanxFullBusy)return "";'
+        'if(!window.bdms&&!window.secsdk)return "";'
+        'window.__wanxFullBusy=true;'
+        'try{var x=new XMLHttpRequest();'
+        "x.open('GET','/api/reader/full?itemId=$itemId',false);x.send();"
+        "window.__wanxFullRes=(x.status===200)?String(x.responseText||''):'';"
+        "}catch(e){window.__wanxFullRes='';}"
+        "return window.__wanxFullRes||'';})()";
+    String? responseText;
+    try {
+      responseText = await scriptFetch(
+              chapterUrl, headers, source.bookSourceUrl, script)
+          .timeout(const Duration(seconds: 30), onTimeout: () => null);
+    } catch (_) {
+      responseText = null;
+    }
+    if (cancelToken?.isCancelled ?? false) {
+      throw cancelException(chapterUrl);
+    }
+    if (responseText == null || responseText.trim().isEmpty) {
+      _readerFullNegativeUntil[source.bookSourceUrl] =
+          DateTime.now().add(const Duration(minutes: 2));
+      return null;
+    }
+    // Still locked (no entitlement): remember briefly so the
+    // remaining chapters fail fast instead of probing each one.
+    try {
+      final decoded = jsonDecode(responseText);
+      final chapterData =
+          decoded is Map ? (decoded['data'] as Map?)?['chapterData'] : null;
+      if (chapterData is Map && isLockedChapterData(chapterData)) {
+        _readerFullNegativeUntil[source.bookSourceUrl] =
+            DateTime.now().add(const Duration(minutes: 5));
+        return null;
+      }
+    } catch (_) {}
+    return readerFullBodyFromJson(responseText);
   }
 
   Future<String?> _webViewBody(

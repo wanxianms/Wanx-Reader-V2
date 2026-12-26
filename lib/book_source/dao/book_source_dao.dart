@@ -381,6 +381,29 @@ ON CONFLICT(source_url, book_url) DO UPDATE SET
         whereArgs: [sourceUrl, chapterUrl]);
   }
 
+  /// Drop cached chapters of [sourceUrl] whose content matches
+  /// [isStale] (login-locked fragments fetched before login), so
+  /// the next fetch goes to the network with the current login
+  /// session instead of serving the anonymous fragment forever.
+  /// Returns how many rows were dropped.
+  Future<int> deleteStaleChapters(
+      String sourceUrl, bool Function(String content) isStale) async {
+    final database = await db;
+    final rows = await database.query('chapter_cache',
+        columns: ['chapter_url', 'content'],
+        where: 'source_url = ?',
+        whereArgs: [sourceUrl]);
+    var dropped = 0;
+    for (final row in rows) {
+      final content = row['content'] as String? ?? '';
+      if (!isStale(content)) continue;
+      dropped += await database.delete('chapter_cache',
+          where: 'source_url = ? AND chapter_url = ?',
+          whereArgs: [sourceUrl, row['chapter_url']]);
+    }
+    return dropped;
+  }
+
   Future<void> clearChapterCache(String sourceUrl) async {
     final database = await db;
     await database.delete('chapter_cache',
