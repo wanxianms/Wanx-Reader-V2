@@ -37,47 +37,8 @@ class DownloadRecoveryWorker(
         if (!prefs.getBoolean(KEY_UNFINISHED, false)) return Result.success()
         val title = prefs.getString(KEY_TITLE, null) ?: "书籍下载"
         val count = prefs.getInt(KEY_COUNT, 1)
-        showRecoveryNotification(title, count)
+        showRecoveryNotification(applicationContext, title, count)
         return Result.success()
-    }
-
-    private fun showRecoveryNotification(title: String, count: Int) {
-        val manager = applicationContext.getSystemService(
-            Context.NOTIFICATION_SERVICE,
-        ) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID, "书籍下载", NotificationManager.IMPORTANCE_LOW,
-                ).apply { description = "整本下载进度与暂停/继续/取消" },
-            )
-        }
-        val open = Intent(applicationContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_RECOVER_DOWNLOADS, true)
-        }
-        val pending = PendingIntent.getActivity(
-            applicationContext, RECOVERY_ID, open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val text = if (count > 1) {
-            "$title 等 $count 本未下载完，点开继续恢复"
-        } else {
-            "$title 未下载完，点开继续恢复"
-        }
-        val notification = Notification.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("下载待恢复")
-            .setContentText(text)
-            .setAutoCancel(true)
-            .setContentIntent(pending)
-            .build()
-        try {
-            manager.notify(RECOVERY_ID, notification)
-        } catch (e: SecurityException) {
-            // Notification permission not granted; recovery still runs
-            // next time the user opens the app.
-        }
     }
 
     companion object {
@@ -90,6 +51,65 @@ class DownloadRecoveryWorker(
         private const val RECOVERY_ID = 9002
         private const val PERIODIC_NAME = "wanx-download-recovery"
         private const val ONETIME_NAME = "wanx-download-recovery-once"
+
+        /**
+         * "下载待恢复" reminder; tapping opens the app, where
+         * startup recovery resumes from chapter cache. Shared by
+         * the WorkManager backstop and the BOOT_COMPLETED receiver.
+         */
+        fun showRecoveryNotification(context: Context, title: String, count: Int) {
+            val manager = context.getSystemService(
+                Context.NOTIFICATION_SERVICE,
+            ) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        CHANNEL_ID, "书籍下载", NotificationManager.IMPORTANCE_LOW,
+                    ).apply { description = "整本下载进度与暂停/继续/取消" },
+                )
+            }
+            val open = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_RECOVER_DOWNLOADS, true)
+            }
+            val pending = PendingIntent.getActivity(
+                context, RECOVERY_ID, open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val text = if (count > 1) {
+                "$title 等 $count 本未下载完，点开继续恢复"
+            } else {
+                "$title 未下载完，点开继续恢复"
+            }
+            val notification = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("下载待恢复")
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build()
+            try {
+                manager.notify(RECOVERY_ID, notification)
+            } catch (e: SecurityException) {
+                // Notification permission not granted; recovery
+                // still runs next time the user opens the app.
+            }
+        }
+
+        /**
+         * BOOT_COMPLETED entry: if Dart left unfinished downloads,
+         * remind immediately and re-arm the WorkManager backstop
+         * (periodic work does not survive every OEM reboot path).
+         * Never downloads by itself.
+         */
+        fun onBootCompleted(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean(KEY_UNFINISHED, false)) return
+            val title = prefs.getString(KEY_TITLE, null) ?: "书籍下载"
+            val count = prefs.getInt(KEY_COUNT, 1)
+            showRecoveryNotification(context, title, count)
+            schedule(context, true, title, count)
+        }
 
         /** Called from Dart whenever the unfinished set changes. */
         fun schedule(context: Context, unfinished: Boolean, title: String?, count: Int) {

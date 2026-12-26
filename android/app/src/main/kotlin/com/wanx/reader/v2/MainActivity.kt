@@ -84,8 +84,23 @@ class MainActivity : AudioServiceActivity() {
                     }
                     result.success(null)
                 }
+                "getPendingDownloadActions" -> {
+                    result.success(PendingDownloadActions.list(this))
+                }
+                "clearPendingDownloadActions" -> {
+                    val args = call.arguments as? Map<*, *>
+                    val ids = (args?.get("ids") as? List<*>)
+                        ?.filterIsInstance<String>() ?: emptyList()
+                    PendingDownloadActions.clear(this, ids)
+                    result.success(null)
+                }
                 "showDownload" -> {
                     val args = call.arguments as? Map<*, *>
+                    // Dart is driving this task again: drop stale
+                    // persisted actions from before this run.
+                    (args?.get("key") as? String)?.let {
+                        PendingDownloadActions.clearForKey(this, it)
+                    }
                     val intent = Intent(this, DownloadForegroundService::class.java).apply {
                         action = DownloadForegroundService.ACTION_SHOW
                         putExtra(DownloadForegroundService.EXTRA_KEY, args?.get("key") as? String)

@@ -81,9 +81,18 @@ class DownloadForegroundService : Service() {
                     }
                 }
                 refresh()
+                // Persist first: if the Flutter process is dead
+                // (this service can be started by the tap alone),
+                // the channel call goes nowhere and Dart consumes
+                // the action from SharedPreferences on next launch.
+                val pendingId = PendingDownloadActions.add(this, action, key)
                 actionChannel?.invokeMethod(
                     "downloadAction",
-                    hashMapOf("action" to action, "key" to key),
+                    hashMapOf(
+                        "action" to action,
+                        "key" to key,
+                        "id" to pendingId,
+                    ),
                 )
             }
             else -> refresh()
