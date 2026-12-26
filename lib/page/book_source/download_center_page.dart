@@ -184,14 +184,14 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
     if (!mounted) return;
     if (report.isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('没有发现孤儿文件')));
+          .showSnackBar(const SnackBar(content: Text('没有发现无用缓存')));
       return;
     }
     final mb = (report.totalBytes / 1024 / 1024).toStringAsFixed(1);
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('清理孤儿文件'),
+        title: const Text('清理无用缓存'),
         content: Text('发现 ${report.count} 项未被引用的文件，共约 $mb MB。'
             '只清理 24 小时以前的文件，书架书籍不受影响。确定清理？'),
         actions: [
@@ -208,7 +208,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
     final removed = await bookDownloadManager.cleanupOrphans(report);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已清理 $removed 项孤儿文件')));
+        SnackBar(content: Text('已清理 $removed 项无用缓存')));
   }
 
   /// Download-directory / temp-space management: sizes, free
@@ -333,7 +333,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                                 _scanOrphans();
                               },
                               icon: const Icon(Icons.search),
-                              label: const Text('扫描孤儿文件'),
+                              label: const Text('扫描无用缓存'),
                             ),
                           ],
                         ),
@@ -428,7 +428,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                 TextButton.icon(
                   onPressed: _scanOrphans,
                   icon: const Icon(Icons.cleaning_services),
-                  label: const Text('扫描孤儿文件'),
+                  label: const Text('扫描无用缓存'),
                 ),
               ],
             ),

@@ -372,6 +372,15 @@ ON CONFLICT(source_url, book_url) DO UPDATE SET
     return rows.isEmpty ? null : rows.first['content'] as String?;
   }
 
+  /// Drop one cached chapter (e.g. a login-locked fragment fetched
+  /// anonymously) so the next download refetches it.
+  Future<void> deleteChapter(String sourceUrl, String chapterUrl) async {
+    final database = await db;
+    await database.delete('chapter_cache',
+        where: 'source_url = ? AND chapter_url = ?',
+        whereArgs: [sourceUrl, chapterUrl]);
+  }
+
   Future<void> clearChapterCache(String sourceUrl) async {
     final database = await db;
     await database.delete('chapter_cache',

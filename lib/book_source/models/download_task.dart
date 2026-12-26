@@ -127,6 +127,17 @@ enum DownloadChapterStatus {
           orElse: () => DownloadChapterStatus.pending);
 }
 
+/// Whether chapter text is a login-locked fragment rather than the
+/// full chapter: the source rule appends its own not-logged-in
+/// notice (or the raw lock flag survives into the text). Such text
+/// must never be cached or counted as a succeeded chapter: it was
+/// fetched anonymously, and serving it from cache after the user
+/// logs in makes the login look like it never took effect.
+bool isLockedChapterFragment(String text) =>
+    text.contains('【未登录') ||
+    text.contains('请在书源「登录」') ||
+    RegExp(r'"isChapterLock"\s*:\s*(true|"true")').hasMatch(text);
+
 /// Coarse error classification for retry decisions / display.
 /// Order matters: a 403 anti-bot message often also mentions 登录/验证,
 /// and a Chinese 存储空间不足 message contains neither "storage" nor
@@ -181,6 +192,9 @@ String classifyDownloadError(Object e) {
   }
   if (s.contains('验证码') || s.contains('captcha')) {
     return 'captcha_required';
+  }
+  if (s.contains('未登录片段') || s.contains('ischapterlock')) {
+    return 'login_required';
   }
   if (RegExp(r'\b401\b').hasMatch(s) ||
       s.contains('登录失效') ||

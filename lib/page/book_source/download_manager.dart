@@ -1549,7 +1549,11 @@ class BookDownloadManager {
         chapterRecord?.cachePath != null) {
       try {
         final cached = await File(chapterRecord!.cachePath!).readAsString();
+        // A login-locked fragment cached before login is not a
+        // succeeded chapter: fall through and refetch it now that
+        // the session may exist.
         if (cached.trim().isNotEmpty &&
+            !isLockedChapterFragment(cached) &&
             (chapterRecord.contentHash == null ||
                 sha256.convert(utf8.encode(cached)).toString() ==
                     chapterRecord.contentHash)) {
@@ -1566,6 +1570,15 @@ class BookDownloadManager {
     var text =
         await bookSourceDao.getChapter(source.bookSourceUrl, chapter.url);
     if (text != null && text.trim().isEmpty) text = null;
+    if (text != null && isLockedChapterFragment(text)) {
+      // Fetched anonymously before login and cached forever: drop
+      // it so this download refetches with the login session.
+      text = null;
+      try {
+        await bookSourceDao.deleteChapter(
+            source.bookSourceUrl, chapter.url);
+      } catch (_) {}
+    }
     if (text == null) {
       // Claim the chapter row as downloading before any network work
       // so persisted counts show what is actually in flight.
@@ -1606,6 +1619,13 @@ class BookDownloadManager {
         if (aborted) break;
         if (text != null && text.trim().isEmpty) {
           lastError = StateError('正文为空');
+          text = null;
+        }
+        if (text != null && isLockedChapterFragment(text)) {
+          // Still locked: fail as login_required (no auto-retry,
+          // never cached) instead of building a fragment book that
+          // keeps serving the fragment after the user logs in.
+          lastError = StateError('正文仍是未登录片段，请重新登录该书源后重试');
           text = null;
         }
         if (text != null) {
