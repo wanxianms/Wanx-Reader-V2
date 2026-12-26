@@ -336,7 +336,7 @@ class SourceHttp {
         _visibleTextLength(lower) < 20) {
       return SourceHttpException(
         SourceHttpErrorKind.challenge,
-        '触发验证码/人机验证$name，请点「手动验证」完成验证后重试',
+        '触发验证码/人机验证$name，请完成人机验证后重试',
         url: url,
       );
     }
@@ -390,7 +390,7 @@ class SourceHttp {
         SourceHttpErrorKind.challenge,
         '触发验证码/人机验证$name'
         '${status >= 400 ? '（HTTP $status）' : ''}，'
-        '请点「手动验证」完成验证后重试',
+        '请完成人机验证后重试',
         statusCode: status >= 400 ? status : null,
         url: url,
       );

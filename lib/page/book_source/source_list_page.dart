@@ -48,6 +48,8 @@ class _SourceListPageState extends State<SourceListPage> {
   bool _loading = true;
   final _filterController = TextEditingController();
   _SourceFilter _filter = _SourceFilter.all;
+  bool _selectionMode = false;
+  final Set<String> _selected = {};
 
   @override
   void dispose() {
@@ -503,6 +505,106 @@ class _SourceListPageState extends State<SourceListPage> {
     }
   }
 
+
+  void _toggleSelected(BookSource s) {
+    setState(() {
+      _selectionMode = true;
+      if (!_selected.remove(s.bookSourceUrl)) _selected.add(s.bookSourceUrl);
+    });
+  }
+
+  void _exitSelection() => setState(() {
+        _selectionMode = false;
+        _selected.clear();
+      });
+
+  List<BookSource> get _selectedSources =>
+      _sources.where((s) => _selected.contains(s.bookSourceUrl)).toList();
+
+  Future<void> _batchSetEnabled(bool enabled) async {
+    final targets = _selectedSources;
+    if (targets.isEmpty) return;
+    for (final s in targets) {
+      s.enabled = enabled;
+      await bookSourceDao.setEnabled(s.bookSourceUrl, enabled);
+    }
+    await bookSourceDao.upsertSources(targets);
+    await _reload();
+    if (!mounted) return;
+    sourceToast('已${enabled ? '开启' : '关闭'} ${targets.length} 个书源');
+    _exitSelection();
+  }
+
+  Future<void> _batchDelete() async {
+    final targets = _selectedSources;
+    if (targets.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除所选书源'),
+        content: Text('确定删除选中的 ${targets.length} 个书源吗？此操作不可恢复。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    for (final s in targets) {
+      await bookSourceDao.deleteSource(s.bookSourceUrl);
+    }
+    await _reload();
+    if (!mounted) return;
+    sourceToast('已删除 ${targets.length} 个书源');
+    _exitSelection();
+  }
+
+  Widget _selectionBar(List<BookSource> visible) {
+    final allVisibleSelected = visible.isNotEmpty &&
+        visible.every((s) => _selected.contains(s.bookSourceUrl));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          WanxSpace.page, 0, WanxSpace.page, WanxSpace.xs),
+      child: Wrap(
+        spacing: WanxSpace.sm,
+        runSpacing: WanxSpace.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('已选 ${_selected.length} 个',
+              style: Theme.of(context).textTheme.titleSmall),
+          OutlinedButton(
+            onPressed: () => setState(() {
+              if (allVisibleSelected) {
+                _selected.removeAll(visible.map((s) => s.bookSourceUrl));
+              } else {
+                _selected.addAll(visible.map((s) => s.bookSourceUrl));
+              }
+            }),
+            child: Text(allVisibleSelected ? '取消全选' : '全选'),
+          ),
+          FilledButton(
+            onPressed: _selected.isEmpty ? null : () => _batchSetEnabled(true),
+            child: const Text('开启'),
+          ),
+          OutlinedButton(
+            onPressed:
+                _selected.isEmpty ? null : () => _batchSetEnabled(false),
+            child: const Text('关闭'),
+          ),
+          OutlinedButton(
+            onPressed: _selected.isEmpty ? null : _batchDelete,
+            child: const Text('删除'),
+          ),
+          TextButton(onPressed: _exitSelection, child: const Text('退出多选')),
+        ],
+      ),
+    );
+  }
+
   Widget _sourceTile(BookSource s) {
     final theme = Theme.of(context);
     final updated = wanxRelativeEpoch(s.lastUpdateTime);
@@ -534,16 +636,24 @@ class _SourceListPageState extends State<SourceListPage> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_selectionMode)
+                Checkbox(
+                  value: _selected.contains(s.bookSourceUrl),
+                  onChanged: (_) => _toggleSelected(s),
+                ),
               Expanded(
                 child: Semantics(
                   button: true,
                   label: '书源 ${s.bookSourceName}，'
                       '${s.enabled ? '已启用' : '已停用'}'
                       '${updated == null ? '' : '，更新于 $updated'}，点按编辑',
-                  onTap: () => _editSource(s),
+                  onTap: () =>
+                      _selectionMode ? _toggleSelected(s) : _editSource(s),
                   child: ExcludeSemantics(
                     child: InkWell(
-                      onTap: () => _editSource(s),
+                      onTap: () =>
+                          _selectionMode ? _toggleSelected(s) : _editSource(s),
+                      onLongPress: () => _toggleSelected(s),
                       borderRadius: BorderRadius.circular(WanxRadius.md),
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(
@@ -622,15 +732,12 @@ class _SourceListPageState extends State<SourceListPage> {
                     icon: const Icon(Icons.more_vert),
                     onSelected: (action) async {
                       switch (action) {
+                        case 'select':
+                          _toggleSelected(s);
                         case 'edit':
                           await _editSource(s);
                         case 'login':
                           await _login(s);
-                        case 'verify':
-                          final saved = await openManualVerify(context, s);
-                          sourceToast(saved
-                              ? '${s.bookSourceName} 验证状态已保存'
-                              : '${s.bookSourceName} 未检测到新的验证状态');
                         case 'settings':
                           await _editLoginUi(s);
                         case 'delete':
@@ -639,6 +746,14 @@ class _SourceListPageState extends State<SourceListPage> {
                       }
                     },
                     itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: 'select',
+                        child: ListTile(
+                          leading: Icon(Icons.checklist),
+                          title: Text('多选书源'),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
                       const PopupMenuItem(
                         value: 'edit',
                         child: ListTile(
@@ -656,14 +771,6 @@ class _SourceListPageState extends State<SourceListPage> {
                             contentPadding: EdgeInsets.zero,
                           ),
                         ),
-                      const PopupMenuItem(
-                        value: 'verify',
-                        child: ListTile(
-                          leading: Icon(Icons.verified_user_outlined),
-                          title: Text('手动验证'),
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
                       if (s.loginUi.trim().isNotEmpty)
                         const PopupMenuItem(
                           value: 'settings',
@@ -736,6 +843,15 @@ class _SourceListPageState extends State<SourceListPage> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: WanxSpace.sm),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() => _selectionMode = true),
+              icon: const Icon(Icons.checklist),
+              label: const Text('多选书源（全选开启 / 关闭 / 删除）'),
+            ),
           ),
         ],
       ),
@@ -818,6 +934,7 @@ class _SourceListPageState extends State<SourceListPage> {
             ),
           ),
         ),
+        if (_selectionMode) _selectionBar(visible),
         Expanded(
           child: visible.isEmpty
               ? WanxStateView(

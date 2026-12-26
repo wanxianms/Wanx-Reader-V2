@@ -370,7 +370,7 @@ Future<bool> openManualVerify(BuildContext context, BookSource source,
     MaterialPageRoute(
       builder: (_) => SourceLoginPage(
         url: target,
-        title: '手动验证 · ${source.bookSourceName}',
+        title: '人机验证 · ${source.bookSourceName}',
         hint: '在页面里完成人机验证（滑动/点选/输入验证码），'
             '看到正常页面后点右上角「完成」，验证状态会保存到该书源。',
         source: source,
@@ -382,31 +382,12 @@ Future<bool> openManualVerify(BuildContext context, BookSource source,
   return saved;
 }
 
-/// Captcha detected: ask first (a dialog, not a surprise WebView),
-/// then open the manual-verification page. Returns true when the
-/// user went through verification, so the caller can retry the
-/// request that hit the wall.
+/// Captcha detected: pop the verification window straight away
+/// (no intermediate ask dialog, no entry in the source list), then
+/// return true so the caller retries the request that hit the wall.
 Future<bool> promptManualVerify(BuildContext context, BookSource source,
     {String? url}) async {
-  final go = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('需要人机验证'),
-      content: Text('「${source.bookSourceName}」触发了验证码/人机验证。'
-          '打开验证页面手动完成验证后，会自动重试刚才的请求。'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('手动验证'),
-        ),
-      ],
-    ),
-  );
-  if (go != true || !context.mounted) return false;
+  if (!context.mounted) return false;
   await openManualVerify(context, source, url: url);
   return true;
 }

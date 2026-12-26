@@ -54,7 +54,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
 
   /// Manual-verification address for the current category/list
   /// error, set only when that error is a captcha/human wall.
-  /// Non-null turns the error banner's action into 「手动验证」
+  /// Non-null turns the error banner's action into 「人机验证」
   /// and pops the verification dialog once per failure.
   String? _categoryVerifyUrl;
   String? _listVerifyUrl;
@@ -719,7 +719,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
             icon: Icons.error_outline,
             tone: WanxTone.danger,
             message: '发现分类加载失败：${_categoryError!}',
-            actionLabel: _categoryVerifyUrl != null ? '手动验证' : '重试',
+            actionLabel: _categoryVerifyUrl != null ? '人机验证' : '重试',
             onAction: _source == null
                 ? null
                 : _categoryVerifyUrl != null
@@ -835,7 +835,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
             actionLabel: _listMode == _ListMode.none
                 ? null
                 : _listVerifyUrl != null
-                    ? '手动验证'
+                    ? '人机验证'
                     : '重试',
             onAction: _listMode == _ListMode.none || _isLoadingBooks
                 ? null
