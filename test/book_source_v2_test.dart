@@ -9,6 +9,7 @@ import 'package:anx_reader/service/orphan_files.dart';
 import 'package:anx_reader/service/reading_progress_backup.dart';
 import 'package:anx_reader/service/book_batch.dart';
 import 'package:anx_reader/models/book.dart';
+import 'package:archive/archive.dart';
 import 'package:charset/charset.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -346,6 +347,159 @@ void main() {
       expect(result.exported, 1);
       expect(result.missingTitles, ['缺失书']);
       expect(await result.file.length(), greaterThan(0));
+    });
+  });
+
+  group('download import decision (P0)', () {
+    test('all chapters failed never imports', () {
+      expect(
+          evaluateDownloadImport(
+              succeededChapters: 0,
+              failedChapters: 10,
+              userConfirmedPartial: true),
+          DownloadImportDecision.allFailed);
+      expect(
+          evaluateDownloadImport(
+              succeededChapters: 0,
+              failedChapters: 0,
+              userConfirmedPartial: false),
+          DownloadImportDecision.allFailed);
+    });
+    test('partial needs user confirmation field', () {
+      expect(
+          evaluateDownloadImport(
+              succeededChapters: 8,
+              failedChapters: 2,
+              userConfirmedPartial: false),
+          DownloadImportDecision.needsPartialConfirmation);
+      expect(
+          evaluateDownloadImport(
+              succeededChapters: 8,
+              failedChapters: 2,
+              userConfirmedPartial: true),
+          DownloadImportDecision.importPartial);
+      expect(
+          evaluateDownloadImport(
+              succeededChapters: 8,
+              failedChapters: 0,
+              userConfirmedPartial: false),
+          DownloadImportDecision.importComplete);
+    });
+    test('building/validating can pause at a safe point', () {
+      expect(
+          DownloadTaskStatus.building
+              .canTransitionTo(DownloadTaskStatus.paused),
+          isTrue);
+      expect(
+          DownloadTaskStatus.importing
+              .canTransitionTo(DownloadTaskStatus.waitingRetry),
+          isTrue);
+    });
+  });
+
+  group('epub P0 metadata/css/language/control chars', () {
+    Uint8List buildBook({String language = 'zh-CN'}) => EpubBuilder.build(
+          name: '书\x00名\x07',
+          author: '作\x1b者',
+          intro: '简介\x0b内容',
+          sourceUrl: 'https://example.com',
+          bookUrl: 'https://example.com/book/9',
+          language: language,
+          modifiedAt: DateTime.utc(2026, 12, 26, 5, 0, 0),
+          chapters: const [
+            DownloadedChapter(
+                title: '第一\x02章', content: '正文\x00内容足够长，用于校验通过。\t保留制表符。'),
+          ],
+        );
+
+    Map<String, String> unzipText(Uint8List bytes) {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      return {
+        for (final f in archive.files)
+          if (f.isFile)
+            f.name: utf8.decode(f.content as List<int>, allowMalformed: true),
+      };
+    }
+
+    test('dcterms:modified, css, language present; controls stripped', () {
+      final bytes = buildBook();
+      final files = unzipText(bytes);
+      final opf = files['OEBPS/content.opf']!;
+      expect(opf, contains('property="dcterms:modified"'));
+      expect(opf, contains('2026-12-26T05:00:00Z'));
+      expect(opf, contains('<dc:language>zh-CN</dc:language>'));
+      expect(opf, contains('href="style.css"'));
+      expect(files['OEBPS/style.css'], contains('line-height'));
+      final chapter = files['OEBPS/chapter_0001.xhtml']!;
+      expect(chapter, contains('href="style.css"'));
+      expect(chapter, contains('xml:lang="zh-CN"'));
+      for (final text in files.values) {
+        expect(stripXmlInvalidChars(text), text);
+      }
+      final result = EpubValidator.validate(bytes, expectedChapters: 1);
+      expect(result.ok, isTrue, reason: result.message);
+    });
+
+    test('invalid language falls back, valid language kept', () {
+      expect(unzipText(buildBook(language: 'en-US'))['OEBPS/content.opf'],
+          contains('<dc:language>en-US</dc:language>'));
+      expect(
+          unzipText(buildBook(language: 'not a lang!'))['OEBPS/content.opf'],
+          contains('<dc:language>zh-CN</dc:language>'));
+    });
+
+    test('stripXmlInvalidChars keeps normal text and emoji', () {
+      expect(stripXmlInvalidChars('中文😀\t\n'), '中文😀\t\n');
+      expect(stripXmlInvalidChars('a\x00b\x7fc\ufffed'), 'ab\x7fcd');
+    });
+
+    test('validator rejects image whose bytes do not match its type', () {
+      final notPng = Uint8List.fromList(
+          [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      final bytes = EpubBuilder.build(
+        name: '图册',
+        sourceUrl: 'https://example.com',
+        bookUrl: 'https://example.com/book/10',
+        chapters: const [
+          DownloadedChapter(
+              title: '第一章',
+              content:
+                  '正文内容足够长用于校验。\n[[wanx-img:https://example.com/1.png]]'),
+        ],
+        images: [
+          EpubImage(
+              sourceUrl: 'https://example.com/1.png',
+              bytes: notPng,
+              ext: 'png'),
+        ],
+      );
+      final result = EpubValidator.validate(bytes, expectedChapters: 1);
+      expect(result.ok, isFalse);
+      expect(result.message, contains('图片内容与声明类型不符'));
+    });
+
+    test('validator rejects broken XML and remote images', () {
+      final good = buildBook();
+      final decoded = ZipDecoder().decodeBytes(good);
+      final archive = Archive();
+      for (final f in decoded.files) {
+        if (!f.isFile) continue;
+        var content = f.content as List<int>;
+        if (f.name == 'OEBPS/chapter_0001.xhtml') {
+          content = utf8.encode('<?xml version="1.0" encoding="utf-8"?>'
+              '<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+              '<title>x</title></head><body><p>正文足够长用于校验通过啊'
+              '<img src="https://evil.example/x.png"/></body></html>');
+        }
+        final file = ArchiveFile(f.name, content.length, content);
+        if (f.name == 'mimetype') file.compress = false;
+        archive.addFile(file);
+      }
+      final bytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+      final result = EpubValidator.validate(bytes, expectedChapters: 1);
+      expect(result.ok, isFalse);
+      expect(result.message, contains('XML 不合法'));
+      expect(result.message, contains('远程资源'));
     });
   });
 }

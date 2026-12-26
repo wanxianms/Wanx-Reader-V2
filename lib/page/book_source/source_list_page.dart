@@ -9,9 +9,31 @@ import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/page/book_source/source_edit_page.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:anx_reader/utils/share_file.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+enum _SourceFilter { all, enabled, disabled, explore, login }
+
+extension on _SourceFilter {
+  String get label => switch (this) {
+        _SourceFilter.all => '全部',
+        _SourceFilter.enabled => '已启用',
+        _SourceFilter.disabled => '已停用',
+        _SourceFilter.explore => '可发现',
+        _SourceFilter.login => '需登录',
+      };
+
+  bool matches(BookSource s) => switch (this) {
+        _SourceFilter.all => true,
+        _SourceFilter.enabled => s.enabled,
+        _SourceFilter.disabled => !s.enabled,
+        _SourceFilter.explore =>
+          s.enabledExplore && s.exploreUrl.trim().isNotEmpty,
+        _SourceFilter.login => s.loginUrl.trim().isNotEmpty,
+      };
+}
 
 class SourceListPage extends StatefulWidget {
   const SourceListPage({super.key, this.embedded = false});
@@ -24,6 +46,14 @@ class SourceListPage extends StatefulWidget {
 class _SourceListPageState extends State<SourceListPage> {
   List<BookSource> _sources = [];
   bool _loading = true;
+  final _filterController = TextEditingController();
+  _SourceFilter _filter = _SourceFilter.all;
+
+  @override
+  void dispose() {
+    _filterController.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -150,12 +180,19 @@ class _SourceListPageState extends State<SourceListPage> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('粘贴书源 JSON'),
-        content: TextField(
-          controller: controller,
-          maxLines: 10,
-          decoration: const InputDecoration(
+        content: Semantics(
+          textField: true,
+          label: '书源 JSON 输入框',
+          child: TextField(
+            controller: controller,
+            maxLines: 10,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: '书源 JSON',
               hintText: '粘贴 Legado 书源 JSON（单个对象或数组）',
-              border: OutlineInputBorder()),
+              helperText: '同地址书源将被覆盖，导入前会再次确认',
+            ),
+          ),
         ),
         actions: [
           TextButton(
@@ -218,8 +255,18 @@ class _SourceListPageState extends State<SourceListPage> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
                       child: DropdownButtonFormField<String>(
-                        value: saved['${item['name']}'] ??
-                            '${item['default'] ?? ''}',
+                        // initialValue (value: is deprecated/removed in
+                        // current Flutter); only seed it when it is one
+                        // of the options, otherwise the dropdown asserts.
+                        initialValue: () {
+                          final chars = <String>[
+                            for (final c in (item['chars'] as List? ?? []))
+                              '$c',
+                          ];
+                          final v = saved['${item['name']}'] ??
+                              '${item['default'] ?? ''}';
+                          return chars.contains(v) ? v : null;
+                        }(),
                         decoration:
                             InputDecoration(labelText: '${item['name']}'),
                         items: [
@@ -332,10 +379,35 @@ class _SourceListPageState extends State<SourceListPage> {
             title: Text(done ? '校验完成' : '校验书源 ${results.length}/${sources.length}'),
             content: SizedBox(
               width: double.maxFinite,
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: results.length,
-                itemBuilder: (_, i) => Text(results[i]),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  WanxProgressBar(
+                    value: sources.isEmpty
+                        ? null
+                        : results.length / sources.length,
+                    semanticLabel: '书源校验进度',
+                  ),
+                  const SizedBox(height: WanxSpace.md),
+                  Flexible(
+                    child: Semantics(
+                      liveRegion: true,
+                      label: results.isEmpty
+                          ? '正在校验书源'
+                          : '已校验 ${results.length}/${sources.length}，'
+                              '最近结果：${results.last}',
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: results.length,
+                        itemBuilder: (_, i) => Padding(
+                          padding:
+                              const EdgeInsets.symmetric(vertical: 2),
+                          child: Text(results[i]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             actions: [
@@ -411,174 +483,344 @@ class _SourceListPageState extends State<SourceListPage> {
     }
   }
 
-  Widget _compactIcon(IconData icon, String tooltip, VoidCallback onPressed) {
-    return IconButton(
-      icon: Icon(icon, size: 20),
-      tooltip: tooltip,
-      onPressed: onPressed,
-      visualDensity: VisualDensity.compact,
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 36, height: 40),
-    );
-  }
-
   Widget _sourceTile(BookSource s) {
-    final subtitle = [
-      s.bookSourceUrl,
-      if (s.bookSourceGroup.isNotEmpty) s.bookSourceGroup,
-      if (s.needsJs) 'JS',
-    ].join(' · ');
-    return InkWell(
-      onTap: () => _editSource(s),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          children: [
-            const Icon(Icons.rss_feed, size: 22),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final theme = Theme.of(context);
+    final updated = wanxRelativeEpoch(s.lastUpdateTime);
+    final chips = <Widget>[
+      WanxStatusChip(
+        label: s.enabled ? '已启用' : '已停用',
+        icon: s.enabled
+            ? Icons.check_circle_outline
+            : Icons.pause_circle_outline,
+        tone: s.enabled ? WanxTone.success : WanxTone.neutral,
+      ),
+      if (s.enabledExplore && s.exploreUrl.trim().isNotEmpty)
+        const WanxStatusChip(
+            label: '可发现', icon: Icons.explore_outlined, tone: WanxTone.info),
+      if (s.needsJs)
+        const WanxStatusChip(label: 'JS', icon: Icons.code),
+      if (s.loginUrl.trim().isNotEmpty)
+        const WanxStatusChip(
+            label: '需登录', icon: Icons.login, tone: WanxTone.warning),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.xs),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+              WanxSpace.md, WanxSpace.sm, WanxSpace.xs, WanxSpace.sm),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  label: '书源 ${s.bookSourceName}，'
+                      '${s.enabled ? '已启用' : '已停用'}'
+                      '${updated == null ? '' : '，更新于 $updated'}，点按编辑',
+                  onTap: () => _editSource(s),
+                  child: ExcludeSemantics(
+                    child: InkWell(
+                      onTap: () => _editSource(s),
+                      borderRadius: BorderRadius.circular(WanxRadius.md),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                            minHeight: kWanxMinTouchTarget),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.rss_feed,
+                                    size: 18,
+                                    color: s.enabled
+                                        ? theme.colorScheme.primary
+                                        : theme.colorScheme.onSurfaceVariant),
+                                const SizedBox(width: WanxSpace.sm),
+                                Expanded(
+                                  child: Text(
+                                    s.bookSourceName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.titleSmall
+                                        ?.copyWith(
+                                            fontWeight: FontWeight.w700,
+                                            color: s.enabled
+                                                ? null
+                                                : theme.colorScheme
+                                                    .onSurfaceVariant),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              s.bookSourceUrl,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: WanxSpace.sm),
+                            Wrap(
+                              spacing: WanxSpace.sm,
+                              runSpacing: WanxSpace.xs,
+                              children: [
+                                ...chips,
+                                if (updated != null)
+                                  WanxStatusChip(
+                                      label: '更新 $updated',
+                                      icon: Icons.update),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    s.bookSourceName,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
+                  Semantics(
+                    label: '${s.bookSourceName} 启用开关',
+                    child: Switch(
+                      value: s.enabled,
+                      onChanged: (v) async {
+                        await bookSourceDao.setEnabled(s.bookSourceUrl, v);
+                        s.enabled = v;
+                        await bookSourceDao.upsertSources([s]);
+                        await _reload();
+                      },
+                    ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
+                  PopupMenuButton<String>(
+                    tooltip: '${s.bookSourceName} 更多操作',
+                    icon: const Icon(Icons.more_vert),
+                    onSelected: (action) async {
+                      switch (action) {
+                        case 'edit':
+                          await _editSource(s);
+                        case 'login':
+                          await _login(s);
+                        case 'settings':
+                          await _editLoginUi(s);
+                        case 'delete':
+                          await bookSourceDao.deleteSource(s.bookSourceUrl);
+                          await _reload();
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: 'edit',
+                        child: ListTile(
+                          leading: Icon(Icons.edit_outlined),
+                          title: Text('编辑书源'),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                      if (s.loginUrl.trim().isNotEmpty)
+                        const PopupMenuItem(
+                          value: 'login',
+                          child: ListTile(
+                            leading: Icon(Icons.login),
+                            title: Text('登录'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      if (s.loginUi.trim().isNotEmpty)
+                        const PopupMenuItem(
+                          value: 'settings',
+                          child: ListTile(
+                            leading: Icon(Icons.tune),
+                            title: Text('筛选设置'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: ListTile(
+                          leading: Icon(Icons.delete_outline),
+                          title: Text('删除书源'),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ),
-            const SizedBox(width: 4),
-            if (s.loginUrl.trim().isNotEmpty)
-              _compactIcon(Icons.login, '登录', () => _login(s)),
-            if (s.loginUi.trim().isNotEmpty)
-              _compactIcon(Icons.tune, '筛选设置', () => _editLoginUi(s)),
-            _compactIcon(
-                Icons.edit_outlined, '编辑', () => _editSource(s)),
-            Switch(
-              value: s.enabled,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              onChanged: (v) async {
-                await bookSourceDao.setEnabled(s.bookSourceUrl, v);
-                s.enabled = v;
-                await bookSourceDao.upsertSources([s]);
-                await _reload();
-              },
-            ),
-            _compactIcon(Icons.delete_outline, '删除', () async {
-              await bookSourceDao.deleteSource(s.bookSourceUrl);
-              await _reload();
-            }),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _topButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback onPressed,
-    bool filled = false,
-  }) {
-    final style = ButtonStyle(
-      padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: 8)),
-      minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      visualDensity: VisualDensity.compact,
+  Widget _importActions() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.xs),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _importFile,
+                  icon: const Icon(Icons.file_open),
+                  label: const Text('文件导入'),
+                ),
+              ),
+              const SizedBox(width: WanxSpace.sm),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _importPaste,
+                  icon: const Icon(Icons.content_paste),
+                  label: const Text('粘贴导入'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: WanxSpace.sm),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _editSource(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('新建书源'),
+                ),
+              ),
+              const SizedBox(width: WanxSpace.sm),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _checkSources,
+                  icon: const Icon(Icons.fact_check),
+                  label: const Text('校验书源'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
-    final text = Text(label, maxLines: 1, softWrap: false);
-    return SizedBox(
-      height: 40,
-      child: filled
-          ? FilledButton.icon(
-              onPressed: onPressed,
-              icon: Icon(icon, size: 18),
-              label: text,
-              style: style,
-            )
-          : OutlinedButton.icon(
-              onPressed: onPressed,
-              icon: Icon(icon, size: 18),
-              label: text,
-              style: style,
+  }
+
+  List<BookSource> get _visibleSources {
+    final query = _filterController.text.trim().toLowerCase();
+    return _sources.where((s) {
+      if (!_filter.matches(s)) return false;
+      if (query.isEmpty) return true;
+      return s.bookSourceName.toLowerCase().contains(query) ||
+          s.bookSourceUrl.toLowerCase().contains(query) ||
+          s.bookSourceGroup.toLowerCase().contains(query);
+    }).toList();
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const WanxStateView(
+        icon: Icons.hourglass_top_outlined,
+        title: '正在加载书源…',
+      );
+    }
+    if (_sources.isEmpty) return EmptySourcesHint(onManage: _importFile);
+    final visible = _visibleSources;
+    // Group by bookSourceGroup (未分组 last) so large source packs
+    // stay scannable; filter/search apply before grouping.
+    final groups = <String, List<BookSource>>{};
+    for (final source in visible) {
+      final group =
+          source.bookSourceGroup.trim().isEmpty ? '未分组' : source.bookSourceGroup.trim();
+      groups.putIfAbsent(group, () => []).add(source);
+    }
+    final groupNames = groups.keys.toList()
+      ..sort((a, b) {
+        if (a == '未分组') return 1;
+        if (b == '未分组') return -1;
+        return a.compareTo(b);
+      });
+    final enabledCount = _sources.where((s) => s.enabled).length;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+              WanxSpace.page, WanxSpace.sm, WanxSpace.page, 0),
+          child: WanxSearchField(
+            controller: _filterController,
+            hintText: '筛选书源名称、地址或分组',
+            semanticLabel: '筛选书源',
+            onChanged: (_) => setState(() {}),
+          ),
+        ),
+        WanxFilterBar<_SourceFilter>(
+          semanticLabel: '按状态筛选书源',
+          selected: _filter,
+          onSelected: (value) => setState(() => _filter = value),
+          options: [
+            for (final filter in _SourceFilter.values)
+              WanxFilterOption(
+                value: filter,
+                label: filter.label,
+                count: _sources.where(filter.matches).length,
+              ),
+          ],
+        ),
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(
+                WanxSpace.page, 0, WanxSpace.page, WanxSpace.xs),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '共 ${_sources.length} 个书源 · 已启用 $enabledCount 个'
+                '${visible.length == _sources.length ? '' : ' · 当前显示 ${visible.length} 个'}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
             ),
+          ),
+        ),
+        Expanded(
+          child: visible.isEmpty
+              ? WanxStateView(
+                  icon: Icons.filter_alt_off,
+                  title: '没有符合条件的书源',
+                  message: '换个筛选条件或清空搜索词再试。',
+                  primaryLabel: '清除筛选',
+                  onPrimary: () => setState(() {
+                    _filter = _SourceFilter.all;
+                    _filterController.clear();
+                  }),
+                )
+              : ListView(
+                  padding: const EdgeInsets.only(bottom: WanxSpace.xl),
+                  children: [
+                    for (final group in groupNames) ...[
+                      if (groupNames.length > 1)
+                        WanxSectionHeader(
+                            title: group, count: groups[group]!.length),
+                      for (final source in groups[group]!)
+                        _sourceTile(source),
+                    ],
+                  ],
+                ),
+        ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final body = _loading
-        ? const Center(child: CircularProgressIndicator())
-        : _sources.isEmpty
-            ? EmptySourcesHint(onManage: _importFile)
-            : ListView.separated(
-                itemCount: _sources.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (context, i) => _sourceTile(_sources[i]),
-              );
     if (widget.embedded) {
       return Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: _topButton(
-                        icon: Icons.file_open_outlined,
-                        label: '文件导入',
-                        onPressed: _importFile,
-                        filled: true,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _topButton(
-                        icon: Icons.content_paste,
-                        label: '粘贴导入',
-                        onPressed: _importPaste,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _topButton(
-                        icon: Icons.add,
-                        label: '新建书源',
-                        onPressed: () => _editSource(),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _topButton(
-                        icon: Icons.fact_check_outlined,
-                        label: '校验书源',
-                        onPressed: _checkSources,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          Expanded(child: body),
+          _importActions(),
+          Expanded(child: _body()),
         ],
       );
     }
@@ -591,7 +833,7 @@ class _SourceListPageState extends State<SourceListPage> {
               tooltip: '新建书源',
               onPressed: () => _editSource()),
           IconButton(
-              icon: const Icon(Icons.fact_check_outlined),
+              icon: const Icon(Icons.fact_check),
               tooltip: '校验书源',
               onPressed: _checkSources),
           IconButton(
@@ -599,12 +841,12 @@ class _SourceListPageState extends State<SourceListPage> {
               tooltip: '粘贴导入',
               onPressed: _importPaste),
           IconButton(
-              icon: const Icon(Icons.file_open_outlined),
+              icon: const Icon(Icons.file_open),
               tooltip: '文件导入',
               onPressed: _importFile),
         ],
       ),
-      body: body,
+      body: _body(),
     );
   }
 }

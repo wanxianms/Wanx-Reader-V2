@@ -32,11 +32,14 @@ class OrphanScanReport {
 class OrphanFileScanner {
   OrphanFileScanner({
     required this.documentsPath,
-    required this.referencedPaths,
+    required Set<String> referencedPaths,
     required this.knownDownloadTaskIds,
     this.minAge = const Duration(hours: 24),
     DateTime? now,
-  }) : _now = now ?? DateTime.now();
+  })  : referencedPaths = referencedPaths.map(_normalize).toSet(),
+        _now = now ?? DateTime.now();
+
+  static String _normalize(String path) => p.normalize(p.absolute(path));
 
   /// App documents root containing file/, cover/, downloads/.
   final String documentsPath;
@@ -50,13 +53,23 @@ class OrphanFileScanner {
   final Duration minAge;
   final DateTime _now;
 
-  String _norm(String path) => p.normalize(p.absolute(path));
+  String _norm(String path) => _normalize(path);
 
   bool _referenced(String path) => referencedPaths.contains(_norm(path));
 
   bool _oldEnough(FileSystemEntity e) {
     try {
-      return _now.difference(e.statSync().modified) >= minAge;
+      var newest = e.statSync().modified;
+      if (e is Directory) {
+        // Writing an existing file inside does not bump the
+        // directory mtime; judge age by the newest entry so a
+        // cache still being written is never considered stale.
+        for (final child in e.listSync(recursive: true)) {
+          final modified = child.statSync().modified;
+          if (modified.isAfter(newest)) newest = modified;
+        }
+      }
+      return _now.difference(newest) >= minAge;
     } catch (_) {
       return false;
     }
@@ -120,6 +133,8 @@ class OrphanFileScanner {
         if (e is! File) continue;
         final name = p.basename(e.path).toLowerCase();
         final stale = name.endsWith('.partial.epub') ||
+            name.endsWith('.epub.partial') ||
+            name.endsWith('.partial') ||
             name.endsWith('.epub.tmp') ||
             name.endsWith('.tmp');
         if (!stale || _referenced(e.path) || !_oldEnough(e)) continue;
@@ -140,8 +155,13 @@ class OrphanFileScanner {
   /// first. Returns how many entries were removed.
   Future<int> cleanup(OrphanScanReport report) async {
     var removed = 0;
+    final root = _norm(documentsPath);
     for (final orphan in report.orphans) {
       if (_referenced(orphan.path)) continue;
+      // Defense in depth: never delete outside the documents root,
+      // whatever a stale/hand-built report contains.
+      final target = _norm(orphan.path);
+      if (target == root || !p.isWithin(root, target)) continue;
       try {
         if (orphan.isDirectory) {
           final dir = Directory(orphan.path);

@@ -33,6 +33,7 @@ import 'package:anx_reader/widgets/reading_page/tts_widget.dart';
 import 'package:anx_reader/widgets/reading_page/style_widget.dart';
 import 'package:anx_reader/widgets/reading_page/toc_widget.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -96,6 +97,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
 
   @override
   void initState() {
+    super.initState();
+    // Initialise late fields before any early return: dispose() and
+    // build() read _book/heroTag unconditionally.
+    _book = widget.book;
+    heroTag = widget.heroTag ?? 'preventHeroWhenStart';
     _readerFocusNode = FocusNode(debugLabel: 'reading_page_focus');
     HardwareKeyboard.instance.addHandler(_globalReaderKeyHandler);
 
@@ -104,8 +110,14 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     _aiChatHeight = Prefs().aiPanelHeight;
 
     if (widget.book.isDeleted) {
-      Navigator.pop(context);
-      AnxToast.show(L10n.of(context).bookDeleted);
+      // Pop after first frame: navigating / showing a toast during
+      // initState is unsafe, and build() must not mount the player.
+      _localFileError = '这本书已删除。';
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        AnxToast.show(L10n.of(context).bookDeleted);
+        Navigator.pop(context);
+      });
       return;
     }
     if (Prefs().hideStatusBar) {
@@ -117,9 +129,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
     _sessionStart = DateTime.now();
     setAwakeTimer(Prefs().awakeTime);
 
-    _book = widget.book;
     _localFileError = _checkLocalFile(_book);
-    heroTag = widget.heroTag ?? 'preventHeroWhenStart';
     // _volumeKeyBoard = VolumeKeyBoard.instance;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -137,7 +147,6 @@ class ReadingPageState extends ConsumerState<ReadingPage>
         }
       });
     }
-    super.initState();
   }
 
   static String? _checkLocalFile(Book book) {
@@ -733,47 +742,63 @@ class ReadingPageState extends ConsumerState<ReadingPage>
   @override
   Widget build(BuildContext context) {
     if (_localFileError != null) {
+      // Reader error state (unified design language): what failed,
+      // that reading is local-only, and the two ways out. Announced
+      // as a live region via WanxStateView.
       return Scaffold(
         appBar: AppBar(
           title: Text(_book.title, overflow: TextOverflow.ellipsis),
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
+            tooltip: '返回书架',
             onPressed: () => Navigator.pop(context),
           ),
         ),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.broken_image_outlined, size: 56),
-                const SizedBox(height: 16),
-                const Text('无法打开这本书',
-                    style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Text(_localFileError!, textAlign: TextAlign.center),
-                const SizedBox(height: 20),
-                Wrap(
-                  spacing: 12,
+        body: Column(
+          children: [
+            Expanded(
+              child: WanxStateView(
+                icon: Icons.broken_image,
+                title: '无法打开这本书',
+                message: '《${_book.title}》'
+                    '${_book.author.isEmpty ? '' : ' · ${_book.author}'}\n'
+                    '$_localFileError\n'
+                    '阅读完全在本地进行，不会从书源在线加载章节。',
+                tone: WanxTone.danger,
+                primaryLabel: '重新检查文件',
+                onPrimary: () {
+                  setState(
+                      () => _localFileError = _checkLocalFile(_book));
+                },
+                secondaryLabel: '返回书架',
+                onSecondary: () => Navigator.pop(context),
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    WanxSpace.page, 0, WanxSpace.page, WanxSpace.lg),
+                child: ExpansionTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('文件详情'),
+                  childrenPadding: const EdgeInsets.fromLTRB(
+                      WanxSpace.lg, 0, WanxSpace.lg, WanxSpace.md),
                   children: [
-                    OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('返回书架'),
-                    ),
-                    FilledButton(
-                      onPressed: () {
-                        setState(
-                            () => _localFileError = _checkLocalFile(_book));
-                      },
-                      child: const Text('重新检查文件'),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: SelectableText(
+                        '本地路径：${_book.fileFullPath}\n'
+                        '已读进度：${(_book.readingPercentage * 100).round()}%\n'
+                        '更新时间：${wanxFormatDateTime(_book.updateTime)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
-          ),
+          ],
         ),
       );
     }

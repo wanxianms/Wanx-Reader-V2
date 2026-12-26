@@ -8,15 +8,15 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'package:crypto/crypto.dart';
 
 class MD5Service {
+  /// Streaming MD5: constant memory regardless of book size (the
+  /// previous readAsBytes loaded the whole file).
   static Future<String?> calculateFileMd5(String filePath) async {
     try {
       final file = File(filePath);
       if (!await file.exists()) {
         return null;
       }
-
-      final bytes = await file.readAsBytes();
-      final digest = md5.convert(bytes);
+      final digest = await md5.bind(file.openRead()).first;
       return digest.toString();
     } catch (e) {
       AnxLog.severe('Error calculating MD5 for $filePath: $e');
@@ -63,10 +63,16 @@ class MD5Service {
       }
 
       final md5 = await calculateFileMd5(book.fileFullPath);
-      if (md5 != null) {
+      if (md5 == null) {
+        failed++;
+        continue;
+      }
+      try {
         await bookDao.updateBookMd5(book.id, md5);
         calculated++;
-      } else {
+      } catch (e) {
+        // One unwritable row must not abort the whole batch.
+        AnxLog.severe('Error updating MD5 for book ${book.id}: $e');
         failed++;
       }
     }
@@ -117,11 +123,14 @@ class MD5Service {
         duplicateBook = await checkDuplicateByMd5(md5);
       }
 
+      final isDeletedCopy = duplicateBook != null && duplicateBook.isDeleted;
       results.add(ImportFileCheck(
         filePath: filePath,
         md5: md5,
         isDuplicate: duplicateBook != null && !duplicateBook.isDeleted,
-        duplicateBook: duplicateBook,
+        duplicateBook: isDeletedCopy ? null : duplicateBook,
+        isRestore: isDeletedCopy,
+        restoreBook: isDeletedCopy ? duplicateBook : null,
       ));
     }
 

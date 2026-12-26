@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:anx_reader/dao/book.dart';
@@ -17,8 +18,8 @@ import 'package:anx_reader/providers/sync.dart';
 import 'package:anx_reader/providers/iap.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/toc_search.dart';
-import 'package:anx_reader/service/convert_to_epub/txt/convert_from_txt.dart';
 import 'package:anx_reader/service/import_format.dart';
+import 'package:anx_reader/service/local_import_service.dart';
 import 'package:anx_reader/service/md5_service.dart';
 import 'package:anx_reader/service/storage_space.dart';
 import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
@@ -469,17 +470,19 @@ void _showImportDialog(
       });
 }
 
-Future<void> importBook(File file, WidgetRef ref) async {
-  String? md5 = await MD5Service.calculateFileMd5(file.path);
-
-  if (file.path.split('.').last == 'txt') {
-    final tempFile = await convertFromTxt(file);
-    file.deleteSync();
-    file = tempFile;
-  }
-
-  await getBookMetadata(file, md5: md5, ref: ref);
+/// Import one local file through the unified pipeline
+/// (LocalImportService: streaming fingerprint, any-case TXT/EPUB,
+/// EPUB validation, source deleted only after success) and return
+/// the bookshelf id.
+Future<int> importBook(File file, WidgetRef ref) async {
+  final result = await LocalImportService.importFile(
+    file,
+    deleteSourceOnSuccess: true,
+    importMetadata: (prepared, md5) =>
+        getBookMetadata(prepared, md5: md5, ref: ref),
+  );
   ref.read(bookListProvider.notifier).refresh();
+  return result.bookId;
 }
 
 Future<void> pushToReadingPage(
@@ -563,10 +566,12 @@ void updateBookRating(Book book, double rating) {
 
 Future<void> resetBookCover(Book book) async {
   File file = File(book.fileFullPath);
-  getBookMetadata(file);
+  unawaited(getBookMetadata(file).then((_) {}, onError: (Object e) {
+    AnxLog.severe('resetBookCover failed: $e');
+  }));
 }
 
-Future<void> saveBook(
+Future<int> saveBook(
   File file,
   String title,
   String author,
@@ -582,51 +587,128 @@ Future<void> saveBook(
   final effectiveTitle =
       (title == 'Unknown' || title.trim().isEmpty) ? fileNameWithoutExt : title;
 
-  final newBookName =
-      '${effectiveTitle.length > 20 ? effectiveTitle.substring(0, 20) : effectiveTitle}-${DateTime.now().millisecondsSinceEpoch}'
+  // Take by runes so a surrogate pair (emoji) is never split into
+  // an invalid filename; fall back when stripping leaves nothing.
+  final titlePrefix = String.fromCharCodes(effectiveTitle.runes.take(20));
+  var newBookName =
+      '$titlePrefix-${DateTime.now().millisecondsSinceEpoch}'
           // Strip characters that some WebDAV servers (e.g. Jianguoyun) reject (#989)
           .replaceAll(RegExp(r'[<>:"/\\|?*#%&@$^+=\[\]{}`~;!]'), '_')
           .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
           .trim();
+  if (newBookName.replaceAll(RegExp(r'[-_\s]'), '').isEmpty) {
+    newBookName = 'book-${DateTime.now().millisecondsSinceEpoch}';
+  }
 
-  final extension = file.path.split('.').last;
+  final extension = LocalImportService.extensionOf(file.path);
 
   final dbFilePath = 'file/$newBookName.$extension';
   final filePath = getBasePath(dbFilePath);
   String? dbCoverPath = 'cover/$newBookName';
-  // final coverPath = getBasePath(dbCoverPath);
 
-  await file.copy(filePath);
-  // remove cached file
-  file.delete();
+  // Rollback contract (V2 plan 1.3.9): the source file is only
+  // deleted after the book row is safely inserted. Any failure
+  // removes the copied book/cover files and rethrows with the
+  // user's original file untouched, so import can be retried.
+  final targetFile = File(filePath);
+  final partialFile = File('$filePath.partial');
+  // A pre-existing file at the target path is not ours to roll
+  // back (name collision must not destroy a valid book).
+  final targetPreExisted = await targetFile.exists();
+  String? savedCoverPath;
+  var savedBookId = -1;
+  try {
+    // Atomic publish: streaming copy to .partial in the same
+    // directory, then rename, so a killed process never leaves a
+    // truncated book file at its final path.
+    await LocalImportService.streamCopyAtomic(file, targetFile);
 
-  dbCoverPath = await saveImageToLocal(cover, dbCoverPath);
-  if (md5 != null) {
-    provideBook ??= await bookDao.getBookByMd5(md5);
+    dbCoverPath = await saveImageToLocal(cover, dbCoverPath);
+    savedCoverPath = dbCoverPath;
+
+    if (md5 != null) {
+      provideBook ??= await bookDao.getBookByMd5(md5);
+    }
+
+    Book book = Book(
+        id: provideBook != null ? provideBook.id : -1,
+        title: provideBook?.title ?? effectiveTitle,
+        coverPath: dbCoverPath,
+        filePath: dbFilePath,
+        lastReadPosition: provideBook?.lastReadPosition ?? '',
+        readingPercentage: provideBook?.readingPercentage ?? 0,
+        author: provideBook?.author ?? author,
+        isDeleted: false,
+        description: provideBook?.description ??
+            (description.trim().isEmpty ? null : description),
+        rating: provideBook?.rating ?? 0.0,
+        groupId: provideBook?.groupId ?? 0,
+        md5: md5,
+        createTime: provideBook?.createTime ?? DateTime.now(),
+        updateTime: DateTime.now());
+
+    book.id = await bookDao.insertBook(book);
+    savedBookId = book.id;
+  } catch (e) {
+    // Roll back copied files; never touch the source file here.
+    for (final f in [partialFile, if (!targetPreExisted) targetFile]) {
+      try {
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+    if (savedCoverPath != null) {
+      try {
+        final coverFile = File(getBasePath(savedCoverPath));
+        if (await coverFile.exists()) await coverFile.delete();
+      } catch (_) {}
+    }
+    await headlessInAppWebView?.dispose();
+    headlessInAppWebView = null;
+    rethrow;
   }
-
-  Book book = Book(
-      id: provideBook != null ? provideBook.id : -1,
-      title: provideBook?.title ?? effectiveTitle,
-      coverPath: dbCoverPath,
-      filePath: dbFilePath,
-      lastReadPosition: provideBook?.lastReadPosition ?? '',
-      readingPercentage: provideBook?.readingPercentage ?? 0,
-      author: provideBook?.author ?? author,
-      isDeleted: false,
-      rating: provideBook?.rating ?? 0.0,
-      md5: md5,
-      createTime: provideBook?.createTime ?? DateTime.now(),
-      updateTime: DateTime.now());
-
-  book.id = await bookDao.insertBook(book);
-  AnxToast.show(L10n.of(navigatorKey.currentContext!).serviceImportSuccess);
+  // Import committed: now the cached/source file can go (unless it
+  // is the very file we just published).
+  try {
+    if (path.absolute(file.path) != path.absolute(filePath) &&
+        await file.exists()) {
+      await file.delete();
+    }
+  } catch (_) {}
+  // After commit: a missing UI context must not turn a successful
+  // import into a reported failure (which would invite a duplicate
+  // retry).
+  final toastContext = navigatorKey.currentContext;
+  if (toastContext != null) {
+    AnxToast.show(L10n.of(toastContext).serviceImportSuccess);
+  }
   await headlessInAppWebView?.dispose();
   headlessInAppWebView = null;
-  return;
+  return savedBookId;
 }
 
-Future<void> getBookMetadata(
+/// Serializes metadata extraction: the headless WebView is a
+/// single global, so concurrent imports (e.g. two download tasks
+/// finishing together) must not interleave on it.
+Future<void> _metadataChain = Future<void>.value();
+
+/// Extract metadata via the headless reader, publish the book to
+/// the library, and return its bookshelf id. Throws (keeping the
+/// source file) when extraction or publishing fails, instead of
+/// the old poll-until-disposed behaviour that could report success
+/// for a book that never landed.
+Future<int> getBookMetadata(
+  File file, {
+  Book? book,
+  String? md5,
+  WidgetRef? ref,
+}) {
+  final run = _metadataChain
+      .then((_) => _getBookMetadata(file, book: book, md5: md5, ref: ref));
+  _metadataChain = run.then((_) {}, onError: (Object _) {});
+  return run;
+}
+
+Future<int> _getBookMetadata(
   File file, {
   Book? book,
   String? md5,
@@ -645,6 +727,14 @@ Future<void> getBookMetadata(
     importing: true,
   );
 
+  final completer = Completer<int>();
+  String? lastConsoleError;
+  var metadataHandled = false;
+  Future<int>? saveInFlight;
+  void completeError(Object e) {
+    if (!completer.isCompleted) completer.completeError(e);
+  }
+
   AnxHeadlessWebView webview = AnxHeadlessWebView(
     webViewEnvironment: webViewEnvironment,
     initialUrl: importUrl,
@@ -652,54 +742,90 @@ Future<void> getBookMetadata(
       controller.addJavaScriptHandler(
           handlerName: 'onMetadata',
           callback: (args) async {
-            Map<String, dynamic> metadata = args[0];
-            String title = metadata['title'] ?? 'Unknown';
-            dynamic authorData = metadata['author'];
-            String author = authorData is String
-                ? authorData
-                : authorData
-                        ?.map((author) =>
-                            author is String ? author : author['name'])
-                        ?.join(', ') ??
-                    'Unknown';
+            // onLoadStop / the JS bridge can fire more than once;
+            // importing twice would duplicate the book.
+            if (metadataHandled) return;
+            metadataHandled = true;
+            try {
+              final rawMetadata =
+                  args.isNotEmpty && args[0] is Map ? args[0] as Map : const {};
+              String textOf(Object? v) => v is String ? v : '';
+              final title = textOf(rawMetadata['title']).isEmpty
+                  ? 'Unknown'
+                  : textOf(rawMetadata['title']);
+              final authorData = rawMetadata['author'];
+              String author;
+              if (authorData is String) {
+                author = authorData;
+              } else if (authorData is Iterable) {
+                author = authorData
+                    .map((a) => a is String
+                        ? a
+                        : (a is Map ? textOf(a['name']) : ''))
+                    .where((a) => a.isNotEmpty)
+                    .join(', ');
+              } else {
+                author = '';
+              }
+              if (author.isEmpty) author = 'Unknown';
 
-            // base64 cover
-            String cover = metadata['cover'] ?? '';
-            String description = metadata['description'] ?? '';
-            saveBook(
-              file,
-              title,
-              author,
-              description,
-              md5,
-              cover,
-              provideBook: book,
-            );
+              // base64 cover
+              final cover = textOf(rawMetadata['cover']);
+              final description = textOf(rawMetadata['description']);
+              final saveFuture = saveBook(
+                file,
+                title,
+                author,
+                description,
+                md5,
+                cover,
+                provideBook: book,
+              );
+              saveInFlight = saveFuture;
+              final bookId = await saveFuture;
+              if (!completer.isCompleted) completer.complete(bookId);
+            } catch (e) {
+              // saveBook already rolled back its copies and kept the
+              // source file; surface the failure to the caller so
+              // the import can be retried instead of vanishing.
+              AnxLog.severe('saveBook failed, source kept: $e');
+              AnxToast.show('导入失败，已保留源文件：$e');
+              completeError(e);
+            }
             ref?.read(bookListProvider.notifier).refresh();
           });
     },
     onConsoleMessage: (controller, message, {required isError}) {
       if (isError) {
-        headlessInAppWebView?.dispose();
-        headlessInAppWebView = null;
-        throw Exception('Webview: $message');
+        // Non-fatal: the reader may log JS errors (e.g. a broken
+        // cover) and still deliver metadata. Only the timeout
+        // below turns a silent failure into an import error.
+        lastConsoleError = '$message';
+        AnxLog.severe('Webview import console error: $message');
+        return;
       }
       AnxLog.info('Webview: $message');
     },
   );
 
-  await webview.run();
   headlessInAppWebView = webview;
-  // max 30s
-  int count = 0;
-  while (count < 300) {
-    if (headlessInAppWebView == null) {
-      return;
-    }
-    await Future.delayed(const Duration(milliseconds: 100));
-    count++;
+  await webview.run();
+  try {
+    return await completer.future.timeout(
+      const Duration(seconds: 30),
+      onTimeout: () {
+        // Metadata arrived and saveBook is already publishing:
+        // timing out here would report failure while the book
+        // lands (and the source file is deleted) behind the
+        // caller's back. Wait for the publish to settle instead.
+        final inFlight = saveInFlight;
+        if (inFlight != null) return inFlight;
+        throw StateError('导入失败：读取书籍信息超时，已保留源文件'
+            '${lastConsoleError == null ? '' : '（$lastConsoleError）'}');
+      },
+    );
+  } finally {
+    await headlessInAppWebView?.dispose();
+    headlessInAppWebView = null;
   }
-  await headlessInAppWebView?.dispose();
-  headlessInAppWebView = null;
-  throw Exception('Import: Get book metadata timeout');
 }

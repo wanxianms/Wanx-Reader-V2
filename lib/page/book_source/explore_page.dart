@@ -8,6 +8,7 @@ import 'package:anx_reader/page/book_source/book_detail_page.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
 import 'package:anx_reader/page/book_source/source_list_page.dart';
 import 'package:anx_reader/utils/share_file.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/cupertino.dart';
@@ -297,6 +298,16 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
     }
   }
 
+  /// Open source management, then reload: this tab is kept alive,
+  /// so sources imported there would otherwise never appear here.
+  Future<void> _manageSources() async {
+    await Navigator.push(context,
+        CupertinoPageRoute(builder: (_) => const SourceListPage()));
+    if (!mounted) return;
+    setState(() => _isLoadingCategories = true);
+    await _init();
+  }
+
   Future<void> _init() async {
     final List<BookSource> sources;
     try {
@@ -527,119 +538,122 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     if (_sources.isEmpty && !_isLoadingCategories) {
       if (_hasUnexplorableSources) {
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.travel_explore, size: 56),
-                const SizedBox(height: 12),
-                const Text(
-                    '已有书源，但均未启用发现（enabledExplore=false）'
-                    '或未配置发现地址（exploreUrl 为空），未发起请求',
-                    textAlign: TextAlign.center),
-                const SizedBox(height: 12),
-                FilledButton(
-                    onPressed: () => Navigator.push(
-                        context,
-                        CupertinoPageRoute(
-                            builder: (_) => const SourceListPage())),
-                    child: const Text('去管理书源')),
-              ],
-            ),
-          ),
+        return WanxStateView(
+          icon: Icons.travel_explore,
+          title: '已有书源，但无法发现',
+          message: '现有书源均未启用发现（enabledExplore=false）'
+              '或未配置发现地址（exploreUrl 为空），未发起请求。'
+              '可到书源管理里检查，或改用找书搜索。',
+          tone: WanxTone.warning,
+          primaryLabel: '去管理书源',
+          onPrimary: _manageSources,
         );
       }
-      return EmptySourcesHint(
-          onManage: () => Navigator.push(context,
-              CupertinoPageRoute(builder: (_) => const SourceListPage())));
+      return EmptySourcesHint(onManage: _manageSources);
     }
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(
-            children: [
-              Expanded(
-                // Keyed by the stable source id (bookSourceUrl),
-                // not object identity or display name: names
-                // collide, and a reloaded source list produces
-                // new objects for the same source.
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  value: _sources.any(
-                          (s) => s.bookSourceUrl == _source?.bookSourceUrl)
-                      ? _source?.bookSourceUrl
-                      : null,
-                  hint: const Text('选择书源'),
-                  items: [
-                    for (final s in _sources)
-                      DropdownMenuItem(
-                          value: s.bookSourceUrl,
-                          child: Text(s.bookSourceName)),
-                  ],
-                  onChanged: (sourceId) {
-                    if (sourceId == null) return;
-                    for (final s in _sources) {
-                      if (s.bookSourceUrl == sourceId) {
-                        _selectSource(s,
-                            restoreCategory:
-                                sourceId == _source?.bookSourceUrl);
-                        break;
-                      }
-                    }
-                  },
-                ),
+          padding: const EdgeInsets.fromLTRB(
+              WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.xs),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: WanxSpace.md, vertical: WanxSpace.xs),
+              child: Row(
+                children: [
+                  Icon(Icons.rss_feed,
+                      size: 20, color: theme.colorScheme.primary),
+                  const SizedBox(width: WanxSpace.sm),
+                  Expanded(
+                    // Keyed by the stable source id (bookSourceUrl),
+                    // not object identity or display name: names
+                    // collide, and a reloaded source list produces
+                    // new objects for the same source.
+                    child: Semantics(
+                      label: '选择发现书源，当前 ${_source?.bookSourceName ?? '未选择'}',
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        underline: const SizedBox.shrink(),
+                        value: _sources.any((s) =>
+                                s.bookSourceUrl == _source?.bookSourceUrl)
+                            ? _source?.bookSourceUrl
+                            : null,
+                        hint: const Text('选择书源'),
+                        items: [
+                          for (final s in _sources)
+                            DropdownMenuItem(
+                                value: s.bookSourceUrl,
+                                child: Text(s.bookSourceName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis)),
+                        ],
+                        onChanged: (sourceId) {
+                          if (sourceId == null) return;
+                          for (final s in _sources) {
+                            if (s.bookSourceUrl == sourceId) {
+                              _selectSource(s,
+                                  restoreCategory:
+                                      sourceId == _source?.bookSourceUrl);
+                              break;
+                            }
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: '刷新分类',
+                    onPressed: _source == null
+                        ? null
+                        : () =>
+                            _selectSource(_source!, restoreCategory: true),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.bug_report_outlined),
+                    tooltip: '导出诊断记录',
+                    onPressed: _exportDiagnostics,
+                  ),
+                ],
               ),
-              IconButton(
-                icon: const Icon(Icons.refresh),
-                tooltip: '刷新分类',
-                onPressed: _source == null
-                    ? null
-                    : () => _selectSource(_source!, restoreCategory: true),
-              ),
-              IconButton(
-                icon: const Icon(Icons.bug_report_outlined),
-                tooltip: '导出诊断记录',
-                onPressed: _exportDiagnostics,
-              ),
-            ],
-          ),
-        ),
-        if (_isLoadingCategories) const LinearProgressIndicator(),
-        if (_categoryError != null)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Text('发现分类加载失败：${_categoryError!}',
-                    textAlign: TextAlign.center),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: _source == null
-                      ? null
-                      : () => _selectSource(_source!),
-                  child: const Text('重试加载分类'),
-                ),
-              ],
             ),
           ),
-        if (_categoryEmptyMessage != null)
+        ),
+        if (_isLoadingCategories)
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(_categoryEmptyMessage!, textAlign: TextAlign.center),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.page),
+            child: WanxProgressBar(
+                value: null, semanticLabel: '正在加载发现分类'),
+          ),
+        if (_categoryError != null)
+          WanxBanner(
+            icon: Icons.error_outline,
+            tone: WanxTone.danger,
+            message: '发现分类加载失败：${_categoryError!}',
+            actionLabel: '重试',
+            onAction:
+                _source == null ? null : () => _selectSource(_source!),
+          ),
+        if (_categoryEmptyMessage != null)
+          WanxBanner(
+            icon: Icons.info_outline,
+            tone: WanxTone.warning,
+            message: _categoryEmptyMessage!,
           ),
         if (_categories.isNotEmpty)
           SizedBox(
             height: 56,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: WanxSpace.page, vertical: WanxSpace.sm),
               itemCount: _categories.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, __) =>
+                  const SizedBox(width: WanxSpace.sm),
               itemBuilder: (context, i) {
                 final c = _categories[i];
                 if (c.type == 'text') {
@@ -662,108 +676,152 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                 } else if (c.type == 'select' && c.chars.isNotEmpty) {
                   final selected = _infoMap[c.name] as String? ??
                       (c.defaultValue.isEmpty ? null : c.defaultValue);
-                  return DropdownButton<String>(
-                    hint: Text(c.name),
-                    value: c.chars.contains(selected) ? selected : null,
-                    items: [
-                      for (final ch in c.chars)
-                        DropdownMenuItem(value: ch, child: Text(ch)),
-                    ],
-                    onChanged: (v) async {
-                      setState(() => _infoMap[c.name] = v);
-                      await _applyFilterChange(c);
-                    },
+                  return Semantics(
+                    label: '筛选 ${c.name}',
+                    child: DropdownButton<String>(
+                      hint: Text(c.name),
+                      value: c.chars.contains(selected) ? selected : null,
+                      items: [
+                        for (final ch in c.chars)
+                          DropdownMenuItem(value: ch, child: Text(ch)),
+                      ],
+                      onChanged: (v) async {
+                        setState(() => _infoMap[c.name] = v);
+                        await _applyFilterChange(c);
+                      },
+                    ),
                   );
                 } else if (c.type == 'button' || c.action.isNotEmpty) {
-                  return ActionChip(
-                    label: Text(c.name),
-                    onPressed: () => _runCategoryAction(c),
+                  return Semantics(
+                    button: true,
+                    label: c.name,
+                    child: ActionChip(
+                      avatar: const Icon(Icons.bolt, size: 16),
+                      label: Text(c.name),
+                      onPressed: () => _runCategoryAction(c),
+                    ),
                   );
                 } else if (c.url.isEmpty) {
-                  return Center(
-                    child: Text(c.name,
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
+                  return Semantics(
+                    header: true,
+                    child: Center(
+                      child: Text(c.name,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: theme.colorScheme.onSurfaceVariant)),
+                    ),
                   );
                 } else {
-                  return ChoiceChip(
-                    label: Text(c.name),
-                    selected: _listMode == _ListMode.explore &&
-                        _category?.url == c.url &&
-                        _category?.name == c.name,
-                    onSelected: (_) => _selectCategory(c),
+                  final selected = _listMode == _ListMode.explore &&
+                      _category?.url == c.url &&
+                      _category?.name == c.name;
+                  return Semantics(
+                    button: true,
+                    selected: selected,
+                    label: '分类 ${c.name}',
+                    child: ExcludeSemantics(
+                      child: ChoiceChip(
+                        label: Text(c.name),
+                        selected: selected,
+                        showCheckmark: false,
+                        onSelected: (_) => _selectCategory(c),
+                      ),
+                    ),
                   );
                 }
               },
             ),
           ),
-        if (!_isLoadingCategories &&
-            !_isLoadingBooks &&
-            _categoryError == null &&
-            _listError == null &&
-            _categoryEmptyMessage == null &&
-            _listMode == _ListMode.none &&
-            _books.isEmpty &&
-            _categories.any((c) => c.url.isNotEmpty && c.action.isEmpty))
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('请选择分类查看书籍', textAlign: TextAlign.center),
-          ),
-        if (_isLoadingBooks) const LinearProgressIndicator(),
-        if (_listError != null)
+        if (_isLoadingBooks)
           Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                Text(_listError!, textAlign: TextAlign.center),
-                if (_listMode != _ListMode.none) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: _isLoadingBooks ? null : _retryList,
-                    child: const Text('重试'),
-                  ),
-                ],
-              ],
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.page),
+            child:
+                WanxProgressBar(value: null, semanticLabel: '正在加载书籍'),
+          ),
+        if (_listError != null)
+          WanxBanner(
+            icon: Icons.error_outline,
+            tone: WanxTone.danger,
+            message: _listError!,
+            actionLabel: _listMode == _ListMode.none ? null : '重试',
+            onAction: _listMode == _ListMode.none || _isLoadingBooks
+                ? null
+                : _retryList,
           ),
         if (_listNotice != null && _listError == null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Text(_listNotice!,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall),
+          WanxBanner(
+            icon: Icons.info_outline,
+            tone: WanxTone.info,
+            message: _listNotice!,
           ),
-        if (_listEmptyMessage != null && _listError == null)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(_listEmptyMessage!, textAlign: TextAlign.center),
-          ),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _books.length + (_books.isEmpty ? 0 : 1),
-            itemBuilder: (context, i) {
-              if (i == _books.length) {
-                return Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: OutlinedButton(
-                    onPressed: _isLoadingBooks ? null : _loadNextPage,
-                    child: const Text('加载下一页'),
-                  ),
-                );
-              }
-              final book = _books[i];
-              return SearchBookTile(
-                book: book,
-                onTap: () => Navigator.push(
-                  context,
-                  CupertinoPageRoute(
-                      builder: (_) => SourceBookDetailPage(
-                          source: _source!, book: book)),
-                ),
-              );
-            },
-          ),
-        ),
+        Expanded(child: _buildBookArea(context)),
       ],
     );
+  }
+
+  Widget _buildBookArea(BuildContext context) {
+    if (_books.isNotEmpty) {
+      return ListView.builder(
+        padding:
+            const EdgeInsets.only(top: WanxSpace.sm, bottom: WanxSpace.xl),
+        itemCount: _books.length + 1,
+        itemBuilder: (context, i) {
+          if (i == _books.length) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  WanxSpace.page, WanxSpace.md, WanxSpace.page, 0),
+              child: OutlinedButton.icon(
+                onPressed: _isLoadingBooks ? null : _loadNextPage,
+                icon: _isLoadingBooks
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.expand_more),
+                label: Text(_isLoadingBooks ? '加载中…' : '加载下一页'),
+              ),
+            );
+          }
+          final book = _books[i];
+          return SearchBookTile(
+            book: book,
+            onTap: () => Navigator.push(
+              context,
+              CupertinoPageRoute(
+                  builder: (_) =>
+                      SourceBookDetailPage(source: _source!, book: book)),
+            ),
+          );
+        },
+      );
+    }
+    if (_isLoadingBooks || _isLoadingCategories) {
+      return const WanxStateView(
+        icon: Icons.hourglass_top_outlined,
+        title: '加载中…',
+        message: '正在向书源请求，慢源可能需要几秒。',
+      );
+    }
+    if (_listEmptyMessage != null && _listError == null) {
+      return WanxStateView(
+        icon: Icons.menu_book_outlined,
+        title: '这里没有书籍',
+        message: _listEmptyMessage!,
+        primaryLabel: _listMode == _ListMode.none ? null : '重新加载',
+        onPrimary: _listMode == _ListMode.none ? null : _retryList,
+      );
+    }
+    if (_categoryError == null &&
+        _listError == null &&
+        _categoryEmptyMessage == null &&
+        _listMode == _ListMode.none &&
+        _categories.any((c) => c.url.isNotEmpty && c.action.isEmpty)) {
+      return const WanxStateView(
+        icon: Icons.touch_app,
+        title: '请选择分类查看书籍',
+        message: '点上方任意分类加载该榜单；切换书源可看其他来源的发现页。',
+      );
+    }
+    return const SizedBox.shrink();
   }
 }

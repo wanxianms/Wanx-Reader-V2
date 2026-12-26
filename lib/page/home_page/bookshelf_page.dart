@@ -23,6 +23,8 @@ import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_bottom_sheet.dart';
 import 'package:anx_reader/widgets/bookshelf/book_folder.dart';
+import 'package:anx_reader/widgets/bookshelf/import_sheet.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/tag_chip.dart';
@@ -50,6 +52,7 @@ class BookshelfPage extends ConsumerStatefulWidget {
 class BookshelfPageState extends ConsumerState<BookshelfPage>
     with AutomaticKeepAliveClientMixin {
   late final _scrollController = widget.controller ?? ScrollController();
+  bool get _ownsScrollController => widget.controller == null;
   final _gridViewKey = GlobalKey();
   bool _dragging = false;
   bool _selecting = false;
@@ -63,6 +66,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
   @override
   void dispose() {
     _editTagController.dispose();
+    if (_ownsScrollController) _scrollController.dispose();
     super.dispose();
   }
 
@@ -111,6 +115,23 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
     }
 
     importBookList(fileList, context, ref);
+  }
+
+  void _showImportSheet() {
+    WanxImportSheet.show(
+      context,
+      onImportLocal: _importBook,
+      onFindBooks: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const BookSourceHomePage(initialTab: 0),
+        ),
+      ),
+      onManageSources: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const BookSourceHomePage(initialTab: 2),
+        ),
+      ),
+    );
   }
 
   void _exitSelection() {
@@ -187,6 +208,14 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
 
     Widget buildFilterBar() {
       final statusChips = [
+        _StatusChip(
+          label: '全部',
+          selected: statusFilter == ReadingStatusFilter.none,
+          onTap: () {
+            ref.read(readingStatusFilterNotifierProvider.notifier).clear();
+            ref.read(bookListProvider.notifier).refresh();
+          },
+        ),
         _StatusChip(
           label: L10n.of(context).bookshelfFilterFinished,
           selected: statusFilter == ReadingStatusFilter.finished,
@@ -309,7 +338,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                             if (tags.isNotEmpty)
                               TagChip(
                                 label: L10n.of(context).noTagFilter,
-                                color: Colors.grey,
+                                color: Theme.of(context).colorScheme.onSurfaceVariant,
                                 selected: liveSelected.contains(kNoTagFilterId),
                                 onTap: () {
                                   setStateMenu(() {
@@ -378,7 +407,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
               padding: const EdgeInsets.only(left: 8),
               child: TagChip(
                 label: L10n.of(context).noTagFilter,
-                color: Colors.grey,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
                 selected: true,
                 onTap: () {
                   ref
@@ -417,7 +446,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
       );
 
       return Container(
-        height: 40,
+        height: kWanxMinTouchTarget,
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 5),
         child: Row(
           children: [
@@ -467,7 +496,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                       onImport: _importBook,
                       onGoSource: () => Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => const BookSourceHomePage(),
+                          builder: (_) =>
+                              const BookSourceHomePage(initialTab: 0),
                         ),
                       ),
                     ),
@@ -524,7 +554,20 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                             children: [
                               child,
                               Positioned.fill(
-                                child: GestureDetector(
+                                child: Semantics(
+                                  checked: selected,
+                                  label: book.length == 1
+                                      ? '选择《${book.first.title}》'
+                                      : '选择文件夹（${book.length} 本书）',
+                                  onTap: () => setState(() {
+                                    if (selected) {
+                                      _selectedBookIds.removeAll(ids);
+                                    } else {
+                                      _selectedBookIds.addAll(ids);
+                                    }
+                                  }),
+                                  child: ExcludeSemantics(
+                                    child: GestureDetector(
                                   behavior: HitTestBehavior.opaque,
                                   onTap: () => setState(() {
                                     if (selected) {
@@ -548,6 +591,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                                       color: Theme.of(context)
                                           .colorScheme
                                           .primary,
+                                    ),
+                                  ),
                                     ),
                                   ),
                                 ),
@@ -575,9 +620,13 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                                     const EdgeInsets.fromLTRB(20, 12, 20, 80),
                                 gridDelegate:
                                     SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: constraints.maxWidth ~/
-                                      Prefs().bookCoverWidth,
-                                  childAspectRatio: 1 / 2.1,
+                                  // Guard: a narrow window / large cover
+                                  // width must not yield 0 columns.
+                                  crossAxisCount: max(
+                                      1,
+                                      constraints.maxWidth ~/
+                                          Prefs().bookCoverWidth),
+                                  childAspectRatio: 1 / 2.35,
                                   mainAxisSpacing: 30,
                                   crossAxisSpacing: 20,
                                 ),
@@ -589,8 +638,18 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                       });
                     });
           },
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, stack) => Center(child: Text(error.toString())),
+          loading: () => const WanxStateView(
+            icon: Icons.hourglass_top_outlined,
+            title: '正在加载书架…',
+          ),
+          error: (error, stack) => WanxStateView(
+            icon: Icons.error_outline,
+            title: '书架加载失败',
+            message: '$error',
+            tone: WanxTone.danger,
+            primaryLabel: '重试',
+            onPrimary: () => ref.read(bookListProvider.notifier).refresh(),
+          ),
         );
 
     Widget body = Column(
@@ -657,7 +716,18 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
       title: Container(
           height: 34,
           constraints: const BoxConstraints(maxWidth: 400),
-          child: InkWell(
+          child: Semantics(
+            button: true,
+            label: L10n.of(context).searchBooksOrNotes,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const SearchPage(),
+                ),
+              );
+            },
+            child: ExcludeSemantics(
+              child: InkWell(
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
@@ -670,7 +740,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
               color: Theme.of(context).colorScheme.surface.withAlpha(80),
               child: Row(
                 children: [
-                  const Icon(Icons.search, color: Colors.grey),
+                  Icon(Icons.search, color: Theme.of(context).colorScheme.onSurfaceVariant),
                   SizedBox(width: 8),
                   Expanded(
                     child: Text(L10n.of(context).searchBooksOrNotes,
@@ -681,6 +751,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                         overflow: TextOverflow.ellipsis),
                   )
                 ],
+              ),
+            ),
               ),
             ),
           )),
@@ -695,10 +767,12 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
         const SyncButton(),
         IconButton(
           icon: const Icon(Icons.add),
-          onPressed: _importBook,
+          tooltip: '添加书籍：导入本地书籍或去书源找书',
+          onPressed: _showImportSheet,
         ),
         IconButton(
             icon: const Icon(Icons.sort),
+            tooltip: '书架排序',
             onPressed: () {
               showMenu(
                 context: context,
@@ -777,10 +851,17 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
           body: body,
           bottomNavigationBar: _selecting
               ? SafeArea(
-                  child: Row(
+                  child: Container(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: WanxSpace.page, vertical: WanxSpace.xs),
+                    child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
-                      Text('已选 ${_selectedBookIds.length} 本'),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text('已选 ${_selectedBookIds.length} 本'),
+                      ),
                       TextButton.icon(
                         icon: const Icon(Icons.ios_share),
                         label: const Text('导出'),
@@ -794,6 +875,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                             _selectedBookIds.isEmpty ? null : _deleteSelected,
                       ),
                     ],
+                    ),
                   ),
                 )
               : null,
@@ -815,15 +897,20 @@ class _StatusChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: FilterChip(
-        labelPadding: const EdgeInsets.all(0),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        label: Text(label),
+      padding: const EdgeInsets.only(right: WanxSpace.sm),
+      child: Semantics(
+        button: true,
         selected: selected,
-        onSelected: (_) => onTap(),
-        backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-        checkmarkColor: Theme.of(context).colorScheme.primary,
+        label: '阅读状态筛选：$label',
+        onTap: onTap,
+        child: ExcludeSemantics(
+          child: FilterChip(
+            label: Text(label),
+            selected: selected,
+            showCheckmark: false,
+            onSelected: (_) => onTap(),
+          ),
+        ),
       ),
     );
   }

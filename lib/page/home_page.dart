@@ -149,12 +149,14 @@ class _HomePageState extends ConsumerState<HomePage> {
   Widget build(BuildContext context) {
     List<Map<String, dynamic>> navBarItems = [
       {
-        'icon': EvaIcons.book_open,
+        'icon': EvaIcons.book_open_outline,
+        'activeIcon': EvaIcons.book_open,
         'label': L10n.of(context).navBarBookshelf,
         'identifier': 'bookshelf'
       },
       {
         'icon': Icons.travel_explore,
+        'activeIcon': Icons.travel_explore,
         'label': '书源',
         'identifier': 'book_source'
       },
@@ -177,7 +179,8 @@ class _HomePageState extends ConsumerState<HomePage> {
           'identifier': 'notes'
         },
       {
-        'icon': EvaIcons.settings_2,
+        'icon': EvaIcons.settings_2_outline,
+        'activeIcon': EvaIcons.settings_2,
         'label': L10n.of(context).navBarSettings,
         'identifier': 'settings'
       },
@@ -223,6 +226,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     List<NavigationRailDestination> railBarItems = navBarItems.map((item) {
       return NavigationRailDestination(
         icon: Icon(item['icon'] as IconData),
+        selectedIcon:
+            Icon((item['activeIcon'] ?? item['icon']) as IconData),
         label: Text(item['label'] as String),
       );
     }).toList();
@@ -230,6 +235,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     List<BottomNavigationBarItem> bottomBarItems = navBarItems.map((item) {
       return BottomNavigationBarItem(
         icon: Icon(item['icon'] as IconData),
+        activeIcon:
+            Icon((item['activeIcon'] ?? item['icon']) as IconData),
         label: item['label'] as String,
       );
     }).toList();
@@ -290,7 +297,11 @@ class _HomePageState extends ConsumerState<HomePage> {
           return Scaffold(
             extendBody: true,
             body: BottomBar(
-              width: 330,
+              // Up to 6 destinations now (书源 added); a fixed 330
+              // cramps labels. ~68dp per item, capped to the screen.
+              width: navBarItems.length * 68.0 > constraints.maxWidth - 24
+                  ? constraints.maxWidth - 24
+                  : navBarItems.length * 68.0,
               body: (_, controller) =>
                   pages(currentIndex, constraints, controller),
               hideOnScroll: Prefs().autoHideBottomBar,

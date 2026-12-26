@@ -1,8 +1,14 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:chinese_font_library/chinese_font_library.dart';
 import 'package:flex_color_scheme/flex_color_scheme.dart';
 import 'package:flutter/material.dart';
 
+/// App theme. V2 UI refactor: one component language everywhere —
+/// tonal grouped surfaces, 16dp cards, pill chips, filled search
+/// fields, 48dp minimum touch targets — derived from the seed
+/// colour so light / dark / true-black stay in sync. E-ink keeps
+/// flat white surfaces and no motion.
 ThemeData colorSchema(
   Prefs prefsNotifier,
   BuildContext context,
@@ -18,15 +24,16 @@ ThemeData colorSchema(
   Color seedColor = prefsNotifier.themeColor;
   final isDark = brightness == Brightness.dark;
   final isEinkMode = prefsNotifier.eInkMode;
+  final trueDark = isDark && prefsNotifier.trueDarkMode;
 
-  final lightGropedBackground = const Color(0xFFF2F2F7);
-  final darkGropedBackground =
-      prefsNotifier.trueDarkMode ? Color(0xFF000000) : Color(0xFF1C1C1E);
-  final gropedBackgroundColor = isEinkMode
+  final lightGroupedBackground = const Color(0xFFF2F2F7);
+  final darkGroupedBackground =
+      trueDark ? const Color(0xFF000000) : const Color(0xFF1C1C1E);
+  final groupedBackgroundColor = isEinkMode
       ? Colors.white
       : isDark
-          ? darkGropedBackground
-          : lightGropedBackground;
+          ? darkGroupedBackground
+          : lightGroupedBackground;
 
   final colorScheme = isEinkMode
       ? const ColorScheme.light(
@@ -40,19 +47,41 @@ ThemeData colorSchema(
           onSecondaryContainer: Colors.black,
           surface: Colors.white,
           onSurface: Colors.black,
+          surfaceContainerLowest: Colors.white,
+          surfaceContainerLow: Colors.white,
+          surfaceContainer: Colors.white,
+          surfaceContainerHigh: Color(0xFFF2F2F2),
+          surfaceContainerHighest: Color(0xFFE5E5E5),
+          outline: Colors.black54,
+          outlineVariant: Colors.black26,
         )
       : switch (brightness) {
           Brightness.light => ColorScheme.fromSeed(
               seedColor: seedColor,
               brightness: Brightness.light,
-              surfaceContainer: Color(0xFFFFFFFF),
-              surface: lightGropedBackground,
+              surface: lightGroupedBackground,
+              surfaceContainerLowest: const Color(0xFFFFFFFF),
+              surfaceContainerLow: const Color(0xFFFAFAFC),
+              surfaceContainer: const Color(0xFFFFFFFF),
+              surfaceContainerHigh: const Color(0xFFEDEDF2),
+              surfaceContainerHighest: const Color(0xFFE4E4EA),
             ),
+          // Layered greys (not pure black unless true-dark is on) so
+          // cards, chips and placeholders stay distinguishable.
           Brightness.dark => ColorScheme.fromSeed(
               seedColor: seedColor,
               brightness: Brightness.dark,
-              surfaceContainer: Color(0xFF2C2C2E),
-              surface: darkGropedBackground,
+              surface: darkGroupedBackground,
+              surfaceContainerLowest:
+                  trueDark ? const Color(0xFF000000) : const Color(0xFF141416),
+              surfaceContainerLow:
+                  trueDark ? const Color(0xFF0A0A0A) : const Color(0xFF242426),
+              surfaceContainer:
+                  trueDark ? const Color(0xFF121212) : const Color(0xFF2C2C2E),
+              surfaceContainerHigh:
+                  trueDark ? const Color(0xFF1C1C1E) : const Color(0xFF3A3A3C),
+              surfaceContainerHighest:
+                  trueDark ? const Color(0xFF2C2C2E) : const Color(0xFF48484A),
             ),
         };
 
@@ -75,18 +104,216 @@ ThemeData colorSchema(
             )
         };
 
+  final scheme = colorScheme;
+  const buttonPadding =
+      EdgeInsets.symmetric(horizontal: 20, vertical: 12);
+  final buttonShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(WanxRadius.pill),
+  );
+
   return themeData
       .copyWith(
           sliderTheme: const SliderThemeData(year2023: false),
-          progressIndicatorTheme:
-              const ProgressIndicatorThemeData(year2023: false),
-          scaffoldBackgroundColor: gropedBackgroundColor,
-          bottomSheetTheme: BottomSheetThemeData()
-              .copyWith(backgroundColor: gropedBackgroundColor),
-          drawerTheme: DrawerThemeData()
-              .copyWith(backgroundColor: gropedBackgroundColor),
-          dialogTheme: DialogThemeData()
-              .copyWith(backgroundColor: gropedBackgroundColor),
+          progressIndicatorTheme: ProgressIndicatorThemeData(
+            year2023: false,
+            color: scheme.primary,
+            linearTrackColor: scheme.surfaceContainerHighest,
+          ),
+          scaffoldBackgroundColor: groupedBackgroundColor,
+          appBarTheme: AppBarTheme(
+            backgroundColor: groupedBackgroundColor,
+            foregroundColor: scheme.onSurface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            centerTitle: false,
+            titleTextStyle: themeData.textTheme.titleLarge?.copyWith(
+              color: scheme.onSurface,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          cardTheme: CardThemeData(
+            color: scheme.surfaceContainer,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            margin: EdgeInsets.zero,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.lg),
+              side: BorderSide(color: scheme.outlineVariant, width: 0.5),
+            ),
+          ),
+          chipTheme: ChipThemeData(
+            backgroundColor: scheme.surfaceContainer,
+            selectedColor: scheme.primaryContainer,
+            disabledColor: scheme.surfaceContainerHighest,
+            labelStyle: TextStyle(color: scheme.onSurface),
+            secondaryLabelStyle:
+                TextStyle(color: scheme.onPrimaryContainer),
+            side: BorderSide(color: scheme.outlineVariant),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.pill),
+            ),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          ),
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: scheme.surfaceContainer,
+            hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+            prefixIconColor: scheme.onSurfaceVariant,
+            suffixIconColor: scheme.onSurfaceVariant,
+            contentPadding: const EdgeInsets.symmetric(
+                horizontal: WanxSpace.lg, vertical: 14),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.md),
+              borderSide: BorderSide(color: scheme.outlineVariant),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.md),
+              borderSide: BorderSide(color: scheme.outlineVariant),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.md),
+              borderSide: BorderSide(color: scheme.primary, width: 1.5),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.md),
+              borderSide: BorderSide(color: scheme.error),
+            ),
+          ),
+          listTileTheme: ListTileThemeData(
+            minTileHeight: 56,
+            iconColor: scheme.onSurfaceVariant,
+            titleTextStyle: themeData.textTheme.bodyLarge
+                ?.copyWith(color: scheme.onSurface),
+            subtitleTextStyle: themeData.textTheme.bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.md),
+            ),
+          ),
+          tabBarTheme: TabBarThemeData(
+            labelColor: scheme.primary,
+            unselectedLabelColor: scheme.onSurfaceVariant,
+            indicatorColor: scheme.primary,
+            indicatorSize: TabBarIndicatorSize.label,
+            dividerColor: scheme.outlineVariant,
+            labelStyle: const TextStyle(
+                fontSize: 14, fontWeight: FontWeight.w600),
+            unselectedLabelStyle: const TextStyle(fontSize: 14),
+          ),
+          filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, kWanxMinTouchTarget),
+              padding: buttonPadding,
+              shape: buttonShape,
+              textStyle: const TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+          ),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, kWanxMinTouchTarget),
+              padding: buttonPadding,
+              shape: buttonShape,
+              side: BorderSide(color: scheme.outline),
+              textStyle: const TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+          ),
+          textButtonTheme: TextButtonThemeData(
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, kWanxMinTouchTarget),
+              padding: buttonPadding,
+              shape: buttonShape,
+            ),
+          ),
+          iconButtonTheme: IconButtonThemeData(
+            style: IconButton.styleFrom(
+              minimumSize:
+                  const Size(kWanxMinTouchTarget, kWanxMinTouchTarget),
+              foregroundColor: scheme.onSurfaceVariant,
+            ),
+          ),
+          switchTheme: SwitchThemeData(
+            thumbColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.selected)
+                  ? scheme.onPrimary
+                  : scheme.outline,
+            ),
+            trackColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.selected)
+                  ? scheme.primary
+                  : scheme.surfaceContainerHighest,
+            ),
+          ),
+          dividerTheme: DividerThemeData(
+            color: scheme.outlineVariant,
+            thickness: 0.5,
+            space: 0,
+          ),
+          bottomSheetTheme: BottomSheetThemeData(
+            backgroundColor: scheme.surfaceContainerLow,
+            surfaceTintColor: Colors.transparent,
+            showDragHandle: true,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(
+                  top: Radius.circular(WanxRadius.sheet)),
+            ),
+          ),
+          drawerTheme:
+              DrawerThemeData(backgroundColor: groupedBackgroundColor),
+          dialogTheme: DialogThemeData(
+            backgroundColor: scheme.surfaceContainerLow,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.xl),
+            ),
+          ),
+          snackBarTheme: SnackBarThemeData(
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: scheme.inverseSurface,
+            contentTextStyle: TextStyle(color: scheme.onInverseSurface),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.md),
+            ),
+          ),
+          popupMenuTheme: PopupMenuThemeData(
+            color: scheme.surfaceContainer,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.md),
+            ),
+          ),
+          navigationBarTheme: NavigationBarThemeData(
+            backgroundColor: scheme.surfaceContainer,
+            indicatorColor: scheme.primaryContainer,
+            labelTextStyle: WidgetStateProperty.resolveWith(
+              (states) => TextStyle(
+                fontSize: 12,
+                fontWeight: states.contains(WidgetState.selected)
+                    ? FontWeight.w600
+                    : FontWeight.w400,
+                color: states.contains(WidgetState.selected)
+                    ? scheme.onSurface
+                    : scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          bottomNavigationBarTheme: BottomNavigationBarThemeData(
+            selectedItemColor: scheme.primary,
+            unselectedItemColor: scheme.onSurfaceVariant,
+            selectedLabelStyle:
+                const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            unselectedLabelStyle: const TextStyle(fontSize: 12),
+            showUnselectedLabels: true,
+          ),
+          navigationRailTheme: NavigationRailThemeData(
+            indicatorColor: scheme.primaryContainer,
+            selectedIconTheme: IconThemeData(color: scheme.primary),
+            unselectedIconTheme:
+                IconThemeData(color: scheme.onSurfaceVariant),
+          ),
           // #986: strip Material motion on e-ink to avoid ghosting / extra refreshes
           splashFactory: isEinkMode ? NoSplash.splashFactory : null,
           highlightColor: isEinkMode ? Colors.transparent : null,

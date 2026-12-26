@@ -169,26 +169,54 @@ class _BookFolderState extends ConsumerState<BookFolder> {
         }
 
         return scaleTransition(
-          Column(
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: () => openFolder(groupName),
-                  child: folderPreview,
-                ),
-              ),
-              SizedBox(
-                height: 50,
-                child: Text(
-                  groupName,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
+          Semantics(
+            button: true,
+            label: '文件夹 $groupName，共 ${widget.books.length} 本书，点按打开',
+            onTap: () => openFolder(groupName),
+            child: ExcludeSemantics(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => openFolder(groupName),
+                      child: folderPreview,
+                    ),
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    // Match BookItem's 84 so folder/single cells align.
+                    height: 84,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          groupName,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${widget.books.length} 本书',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                                  fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
       },

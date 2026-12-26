@@ -285,7 +285,10 @@ class _SourceEditPageState extends State<SourceEditPage> {
                 children: [
                   if (entry.key == '基本') ...[
                     DropdownButtonFormField<int>(
-                      value: _type,
+                      // initialValue: value: is deprecated/removed in
+                      // current Flutter. Guard against imported sources
+                      // with a type outside 0..4 (dropdown asserts).
+                      initialValue: _type >= 0 && _type <= 4 ? _type : 0,
                       decoration: const InputDecoration(
                         labelText: '类型 (bookSourceType)',
                         border: OutlineInputBorder(),

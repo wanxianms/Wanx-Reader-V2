@@ -19,12 +19,6 @@ class BookCover extends StatelessWidget {
   final double? width;
   final double? radius;
 
-  // Calculate text color based on background brightness
-  Color _getContrastColor(Color backgroundColor) {
-    final brightness = ThemeData.estimateBrightnessForColor(backgroundColor);
-    return brightness == Brightness.dark ? Colors.white : Colors.black;
-  }
-
   @override
   Widget build(BuildContext context) {
     final double effectiveRadius = radius ?? 8;
@@ -54,10 +48,20 @@ class BookCover extends StatelessWidget {
           final iconSize = coverWidth * 0.8;
           final padding = coverWidth * 0.08;
 
-          final backgroundColor = Colors
-              .primaries[book.title.hashCode % Colors.primaries.length]
-              .shade200;
-          final textColor = _getContrastColor(backgroundColor);
+          // Tonal placeholder derived from the title hash: stays
+          // distinguishable per book without glaring in dark mode
+          // (the old fixed light shade200 did).
+          final scheme = Theme.of(context).colorScheme;
+          final tones = <(Color, Color)>[
+            (scheme.primaryContainer, scheme.onPrimaryContainer),
+            (scheme.secondaryContainer, scheme.onSecondaryContainer),
+            (scheme.tertiaryContainer, scheme.onTertiaryContainer),
+            (scheme.surfaceContainerHighest, scheme.onSurfaceVariant),
+          ];
+          final tone =
+              tones[book.title.hashCode.abs() % tones.length];
+          final backgroundColor = tone.$1;
+          final textColor = tone.$2;
 
           final showTitle = Prefs().showBookTitleOnDefaultCover;
           final showAuthor = Prefs().showAuthorOnDefaultCover;
@@ -124,13 +128,14 @@ class BookCover extends StatelessWidget {
 
     final RoundedSuperellipseBorder borderShape = RoundedSuperellipseBorder(
       borderRadius: borderRadius,
-      side: const BorderSide(
-        width: 0.3,
-        color: Colors.grey,
+      side: BorderSide(
+        width: 0.5,
+        color: Theme.of(context).colorScheme.outlineVariant,
       ),
     );
 
-    return SizedBox(
+    return ExcludeSemantics(
+      child: SizedBox(
       height: height,
       width: width,
       child: DecoratedBox(
@@ -142,6 +147,7 @@ class BookCover extends StatelessWidget {
           borderRadius: borderRadius,
           child: child,
         ),
+      ),
       ),
     );
   }
