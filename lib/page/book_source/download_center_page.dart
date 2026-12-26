@@ -601,10 +601,12 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
         ? DateTime.fromMillisecondsSinceEpoch(r.updatedAt)
         : null;
     return Padding(
+      // Key on the direct ListView child so each task keeps one
+      // stable element across the 2-second progress reloads.
+      key: ValueKey('download-${r.id}'),
       padding: const EdgeInsets.fromLTRB(
           WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.xs),
       child: Card(
-        key: ValueKey('download-${r.id}'),
         clipBehavior: Clip.antiAlias,
         child: Padding(
           padding: const EdgeInsets.all(WanxSpace.md),
@@ -765,6 +767,36 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
     );
   }
 
+  /// One card per task, exactly once.
+  ///
+  /// Built with plain statements on purpose: the previous
+  /// collection-literal version nested `if (all) for (...) if (...)
+  /// ... else for (...)`, and Dart binds that `else` to the inner
+  /// `if` — so every non-matching group (全部/已暂停/已完成/失败)
+  /// re-rendered the whole visible list, and one task showed up
+  /// five times while the filter counts correctly said 1.
+  List<Widget> _taskListChildren(
+      List<DownloadTaskRecord> visible, Map<DownloadGroup, int> counts) {
+    if (_group != DownloadGroup.all) {
+      return [for (final record in visible) _taskCard(record)];
+    }
+    final sections = groupDownloadTasks(visible, _effectiveStatus);
+    final children = <Widget>[];
+    for (final group in DownloadGroup.values) {
+      if (group == DownloadGroup.all) continue;
+      final inGroup = sections[group] ?? const [];
+      if (inGroup.isEmpty) continue;
+      children.add(WanxSectionHeader(
+        title: group.label,
+        count: counts[group],
+      ));
+      // Exactly one group per task, so a card can never repeat
+      // across sections.
+      children.addAll(inGroup.map(_taskCard));
+    }
+    return children;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -834,30 +866,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                       child: ListView(
                         padding: const EdgeInsets.only(
                             top: WanxSpace.xs, bottom: WanxSpace.xl),
-                        children: [
-                          if (_group == DownloadGroup.all)
-                            for (final group in DownloadGroup.values)
-                              if (group != DownloadGroup.all &&
-                                  visible.any((r) =>
-                                      downloadGroupOf(
-                                          _effectiveStatus(r)) ==
-                                      group)) ...[
-                                WanxSectionHeader(
-                                  title: group.label,
-                                  count: counts[group],
-                                ),
-                                // Exactly one group per task, so a
-                                // card can never repeat across sections.
-                                for (final record in visible.where((r) =>
-                                    downloadGroupOf(
-                                        _effectiveStatus(r)) ==
-                                    group))
-                                  _taskCard(record),
-                              ]
-                          else
-                            for (final record in visible)
-                              _taskCard(record),
-                        ],
+                        children: _taskListChildren(visible, counts),
                       ),
                     ),
         ),

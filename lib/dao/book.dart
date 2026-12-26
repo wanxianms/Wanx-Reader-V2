@@ -26,6 +26,17 @@ class BookDao extends BaseDao {
     );
   }
 
+  /// Update only the cover path (cover heal must not bump
+  /// update_time and reshuffle last-read sorting).
+  Future<void> updateCoverPath(int id, String coverPath) async {
+    await update(
+      table,
+      {'cover_path': coverPath},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   Future<List<Book>> selectBooks({bool includeDeleted = true}) {
     return queryList(
       table,

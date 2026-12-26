@@ -99,6 +99,25 @@ DownloadGroup downloadGroupOf(DownloadTaskStatus status) {
   return DownloadGroup.failed;
 }
 
+/// Records bucketed into their filter sections for the 全部 view.
+/// Every record lands in exactly one section (never
+/// [DownloadGroup.all]), so rendering each section once can never
+/// show the same task twice — the download page once rendered one
+/// task five times while its counts said 1.
+Map<DownloadGroup, List<DownloadTaskRecord>> groupDownloadTasks(
+  List<DownloadTaskRecord> records,
+  DownloadTaskStatus Function(DownloadTaskRecord) statusOf,
+) {
+  final sections = <DownloadGroup, List<DownloadTaskRecord>>{
+    for (final group in DownloadGroup.values)
+      if (group != DownloadGroup.all) group: [],
+  };
+  for (final record in records) {
+    sections[downloadGroupOf(statusOf(record))]!.add(record);
+  }
+  return sections;
+}
+
 String chapterStatusLabel(DownloadChapterStatus status) => switch (status) {
       DownloadChapterStatus.pending => '待下载',
       DownloadChapterStatus.downloading => '下载中',

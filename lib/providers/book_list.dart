@@ -8,6 +8,7 @@ import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/providers/book_filters.dart';
 import 'package:anx_reader/providers/tags.dart'
     show kNoTagFilterId, tagSelectionProvider;
+import 'package:anx_reader/utils/import_book.dart' show healMissingCovers;
 import 'package:lpinyin/lpinyin.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -100,6 +101,12 @@ class BookList extends _$BookList {
     final selectedTags = ref.watch(tagSelectionProvider);
 
     final books = await bookDao.selectNotDeleteBooks();
+    // Books imported before their cover reached local storage get
+    // it pulled out of the EPUB in the background, then the shelf
+    // refreshes once. Each book is attempted once per app run.
+    healMissingCovers(books).then((healed) {
+      if (healed > 0) refresh();
+    });
     final filteredByQuery = query == null || query.isEmpty
         ? books
         : books

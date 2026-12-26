@@ -26,6 +26,7 @@ import 'package:anx_reader/utils/webView/anx_headless_webview.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/page/reading_page.dart';
+import 'package:anx_reader/utils/book_metadata/epub_metadata.dart';
 import 'package:anx_reader/utils/import_book.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/toast/common.dart';
@@ -565,8 +566,11 @@ void updateBookRating(Book book, double rating) {
 }
 
 Future<void> resetBookCover(Book book) async {
-  File file = File(book.fileFullPath);
-  unawaited(getBookMetadata(file).then((_) {}, onError: (Object e) {
+  // Pull the cover straight out of the local EPUB and save it to
+  // the cover directory. The old version re-ran the whole import
+  // metadata flow on the library file, which could duplicate the
+  // book (and delete its file) instead of just fixing the cover.
+  unawaited(extractLocalCover(book).then((_) {}, onError: (Object e) {
     AnxLog.severe('resetBookCover failed: $e');
   }));
 }
@@ -624,10 +628,29 @@ Future<int> saveBook(
     await LocalImportService.streamCopyAtomic(file, targetFile);
 
     dbCoverPath = await saveImageToLocal(cover, dbCoverPath);
-    savedCoverPath = dbCoverPath;
+    if (dbCoverPath.isEmpty && extension == 'epub') {
+      // The reader-JS metadata path can return no cover even when
+      // the EPUB embeds one (downloaded books especially). Extract
+      // the embedded cover directly so it lands in local storage
+      // and the bookshelf can display it offline.
+      final metadata = await readEpubMetadata(targetFile);
+      if (metadata.cover.isNotEmpty) {
+        dbCoverPath =
+            await saveImageToLocal(metadata.cover, 'cover/$newBookName');
+      }
+    }
+    savedCoverPath = dbCoverPath.isEmpty ? null : dbCoverPath;
 
     if (md5 != null) {
       provideBook ??= await bookDao.getBookByMd5(md5);
+    }
+    if (dbCoverPath.isEmpty &&
+        provideBook != null &&
+        provideBook.coverPath.trim().isNotEmpty &&
+        File(provideBook.coverFullPath).existsSync()) {
+      // Re-download/re-import without a cover must not wipe the
+      // cover already saved locally for this book.
+      dbCoverPath = provideBook.coverPath;
     }
 
     Book book = Book(

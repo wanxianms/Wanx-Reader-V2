@@ -1466,21 +1466,41 @@ class BookDownloadManager {
     };
     for (var url in candidates) {
       try {
-        // Legado cover URLs may carry ,{...} request options; drop them.
-        final optIndex = url.indexOf(',{');
-        if (optIndex > 0) url = url.substring(0, optIndex);
         Uint8List bytes;
         if (url.startsWith('data:')) {
           final comma = url.indexOf(',');
           if (comma < 0) continue;
           bytes = base64Decode(url.substring(comma + 1));
         } else {
-          if (!url.startsWith('http://') && !url.startsWith('https://')) {
+          // Parse ,{...} request options (headers etc.) instead of
+          // dropping them, and resolve relative / protocol-relative
+          // cover URLs against the book page — the old code skipped
+          // anything not starting with http(s)://, so those books
+          // were downloaded with no cover at all.
+          final analyzed = AnalyzeUrl.parse(url, baseUrl: book.bookUrl);
+          var resolved = analyzed.url.trim();
+          if (resolved.startsWith('//')) {
+            final scheme = Uri.tryParse(book.bookUrl)?.scheme;
+            resolved = '${scheme == 'http' ? 'http' : 'https'}:$resolved';
+          } else if (!resolved.startsWith('http://') &&
+              !resolved.startsWith('https://')) {
+            resolved = AnalyzeUrl.resolve(
+                book.bookUrl.isNotEmpty
+                    ? book.bookUrl
+                    : source.bookSourceUrl,
+                resolved);
+          }
+          if (!resolved.startsWith('http://') &&
+              !resolved.startsWith('https://')) {
             continue;
           }
           final resp = await bookSourceHttp.fetch(
             source,
-            AnalyzedUrl(url: url, headers: {'Referer': book.bookUrl}),
+            AnalyzedUrl(
+              url: resolved,
+              headers: {'Referer': book.bookUrl, ...analyzed.headers},
+              charset: analyzed.charset,
+            ),
             retries: 1,
             cancelToken: cancelToken,
           );
