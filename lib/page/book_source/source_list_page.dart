@@ -333,7 +333,7 @@ class _SourceListPageState extends State<SourceListPage> {
     final loginUrl = source.loginUrl.trim();
     if (loginUrl.startsWith('http://') || loginUrl.startsWith('https://')) {
       await openSourceLogin(context, source);
-      sourceToast('登录状态已同步');
+      sourceToast('${source.bookSourceName} 登录已保存');
       return;
     }
     final action = loginUrl.contains('webLogin')
@@ -348,7 +348,7 @@ class _SourceListPageState extends State<SourceListPage> {
     try {
       await bookSourceJsEngine.eval(
           '$loginUrl\n$action', JsContext(source: source));
-      sourceToast('登录状态已同步');
+      sourceToast('${source.bookSourceName} 登录已保存');
     } catch (e) {
       sourceToast('$e');
     }

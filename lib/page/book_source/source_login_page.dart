@@ -48,6 +48,13 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
   /// previous login session is reused.
   Future<void> _prepare() async {
     try {
+      // Per-source isolation: WebView cookie/storage is app-global.
+      // Clear it, then seed only this source's saved cookies, so
+      // logging into one site never appears logged into another.
+      await CookieManager.instance().deleteAllCookies();
+      await WebStorageManager.instance().deleteAllData();
+    } catch (_) {}
+    try {
       final existing = widget.http.cookieString(widget.url,
           sourceUrl: widget.source?.bookSourceUrl ?? '');
       if (existing.isNotEmpty) {

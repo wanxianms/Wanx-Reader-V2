@@ -31,7 +31,7 @@ class BookSourceDao {
     }
     _db = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: (db, _) async {
         await db.execute('''
 CREATE TABLE book_sources(
@@ -57,8 +57,9 @@ CREATE TABLE chapter_cache(
         await _createV2(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) await _createV2(db);
+        if (oldVersion < 3) await _createV2(db);
       },
+      onOpen: (db) async => _createV2(db),
     );
     return _db!;
   }

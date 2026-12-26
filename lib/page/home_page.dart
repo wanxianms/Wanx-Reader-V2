@@ -314,21 +314,46 @@ class _HomePageState extends ConsumerState<HomePage> {
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(500),
               ),
-              child: ClipRRect(
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(32),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withAlpha(46),
+                      blurRadius: 24,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
                 borderRadius: BorderRadius.circular(32),
                 child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
+                  filter: ImageFilter.blur(sigmaX: 24.0, sigmaY: 24.0),
                   child: Container(
                     height: 64,
                     decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainer
-                          .withAlpha(123),
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Colors.white.withAlpha(
+                              Theme.of(context).brightness == Brightness.dark
+                                  ? 38
+                                  : 120),
+                          Theme.of(context)
+                              .colorScheme
+                              .surfaceContainer
+                              .withAlpha(90),
+                          Colors.white.withAlpha(18),
+                        ],
+                      ),
                       borderRadius: BorderRadius.circular(32),
                       border: Border.all(
-                        color: Theme.of(context).colorScheme.outline,
-                        width: 0.5,
+                        color: Colors.white.withAlpha(
+                            Theme.of(context).brightness == Brightness.dark
+                                ? 70
+                                : 160),
+                        width: 1,
                       ),
                     ),
                     child: BottomNavigationBar(
@@ -345,6 +370,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       // height: 64,
                     ),
                   ),
+                ),
                 ),
               ),
             ),
