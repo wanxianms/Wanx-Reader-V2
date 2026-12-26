@@ -1242,4 +1242,61 @@ class SourceHttp {
         options: Options(headers: {'User-Agent': defaultUa, ...?headers}));
     return Uint8List.fromList(resp.data ?? []);
   }
+
+  /// Binary image fetch for covers / chapter images.
+  ///
+  /// Deliberately NOT [fetch]: that path sends document-navigation
+  /// headers (Accept: text/html, Sec-Fetch-Dest: document, ...)
+  /// and runs anti-bot body classification on the decoded text.
+  /// Image CDNs routinely 403 that shape (or the garbage-decoded
+  /// binary trips classification), the failure was swallowed by
+  /// the caller, and books landed with no cover at all even
+  /// though the same URL displayed fine in the UI. Here: image
+  /// Accept, no Sec-Fetch, and referer variants (book page ->
+  /// none -> source origin) because CDNs differ on which they
+  /// accept. Returns null only when every variant fails.
+  Future<Uint8List?> fetchImageBytes(
+    String url, {
+    Map<String, String> headers = const {},
+    String? referer,
+    String? sourceOrigin,
+    CancelToken? cancelToken,
+  }) async {
+    final referers = <String?>{
+      if (referer != null && referer.isNotEmpty) referer,
+      null,
+      if (sourceOrigin != null && sourceOrigin.isNotEmpty) sourceOrigin,
+    };
+    for (final ref in referers) {
+      if (cancelToken?.isCancelled ?? false) return null;
+      try {
+        await _throttle(url, null, cancelToken);
+        final resp = await _dio.get<List<int>>(
+          url,
+          cancelToken: cancelToken,
+          options: Options(
+            responseType: ResponseType.bytes,
+            receiveTimeout: const Duration(seconds: 20),
+            validateStatus: (s) => s != null && s < 500,
+            headers: {
+              'User-Agent': defaultUa,
+              'Accept': 'image/avif,image/webp,image/png,image/jpeg,'
+                  'image/*,*/*;q=0.8',
+              if (ref != null) 'Referer': ref,
+              ...headers,
+            },
+          ),
+        );
+        final status = resp.statusCode ?? 0;
+        final bytes = Uint8List.fromList(resp.data ?? []);
+        if (status >= 200 && status < 300 && bytes.length > 100) {
+          return bytes;
+        }
+      } catch (_) {
+        if (cancelToken?.isCancelled ?? false) return null;
+        // Try the next referer variant.
+      }
+    }
+    return null;
+  }
 }

@@ -3,7 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:anx_reader/book_source/dao/book_source_dao.dart';
+import 'package:anx_reader/book_source/engine/analyze_url.dart';
 import 'package:anx_reader/dao/book.dart';
+import 'package:dio/dio.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/utils/book_metadata/epub_metadata.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
@@ -134,10 +137,83 @@ Future<int> healMissingCovers(List<Book> books) async {
   try {
     for (final book in missing) {
       _coverHealAttempted.add(book.id);
-      if (await extractLocalCover(book)) healed++;
+      if (await extractLocalCover(book)) {
+        healed++;
+      } else if (await _fetchSourceCover(book)) {
+        // EPUB has no embedded cover (the cover fetch failed
+        // during download): re-fetch from the recorded source
+        // cover URL so already-downloaded books heal too,
+        // without re-downloading the whole book.
+        healed++;
+      }
     }
   } finally {
     _coverHealRunning = false;
   }
   return healed;
+}
+
+/// Re-fetch a missing cover from the source cover URL recorded
+/// at download time and save it locally. Image-shaped request
+/// (image Accept, referer variants) — the document-navigation
+/// shape gets 403 from image CDNs, which is how the cover was
+/// lost in the first place.
+Future<bool> _fetchSourceCover(Book book) async {
+  try {
+    final info = await BookSourceDao().coverInfoForLibraryBook(book.id);
+    if (info == null) return false;
+    final analyzed = AnalyzeUrl.parse(info.coverUrl, baseUrl: info.bookUrl);
+    var url = analyzed.url.trim();
+    if (url.startsWith('//')) url = 'https:$url';
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      url = AnalyzeUrl.resolve(
+          info.bookUrl.isNotEmpty ? info.bookUrl : info.sourceUrl, url);
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      return false;
+    }
+    final dio = Dio(BaseOptions(
+      connectTimeout: const Duration(seconds: 8),
+      receiveTimeout: const Duration(seconds: 20),
+      responseType: ResponseType.bytes,
+      validateStatus: (s) => s != null && s < 500,
+    ));
+    final referers = <String?>{
+      if (info.bookUrl.isNotEmpty) info.bookUrl,
+      null,
+      if (info.sourceUrl.isNotEmpty) info.sourceUrl,
+    };
+    for (final ref in referers) {
+      try {
+        final resp = await dio.get<List<int>>(url,
+            options: Options(headers: {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+                      '(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36',
+              'Accept': 'image/avif,image/webp,image/png,image/jpeg,'
+                  'image/*,*/*;q=0.8',
+              if (ref != null) 'Referer': ref,
+              ...analyzed.headers,
+            }));
+        final status = resp.statusCode ?? 0;
+        final bytes = resp.data ?? const <int>[];
+        if (status < 200 || status >= 300 || bytes.length <= 100) {
+          continue;
+        }
+        final base = path.basenameWithoutExtension(book.filePath);
+        final dbCoverPath = await saveImageToLocal(
+            'data:;base64,${base64Encode(bytes)}', 'cover/$base');
+        if (dbCoverPath.isEmpty) continue;
+        book.coverPath = dbCoverPath;
+        await bookDao.updateCoverPath(book.id, dbCoverPath);
+        return true;
+      } catch (_) {
+        // Next referer variant.
+      }
+    }
+    return false;
+  } catch (e) {
+    AnxLog.warning('source cover heal failed for ${book.title}: $e');
+    return false;
+  }
 }

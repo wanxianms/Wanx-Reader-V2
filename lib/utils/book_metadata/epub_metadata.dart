@@ -94,9 +94,10 @@ String? _findEpubCoverDataUri(
   String opfPath,
 ) {
   final manifestItems = opfDoc.querySelectorAll('manifest item');
-  final coverId = opfDoc
-      .querySelector('metadata meta[name="cover"]')
-      ?.attributes['content'];
+  // HTML parsing relocates <meta> into <head>, so do not scope
+  // the selector to <metadata> — it never matches there.
+  final coverId =
+      opfDoc.querySelector('meta[name="cover"]')?.attributes['content'];
 
   dom.Element? coverItem;
   if (coverId != null && coverId.isNotEmpty) {
@@ -123,8 +124,9 @@ String? _findEpubCoverDataUri(
   }
 
   final opfDir = path.posix.dirname(opfPath);
-  final coverPath = path.posix
-      .normalize(opfDir == '.' ? href : path.posix.join(opfDir, href));
+  final decodedHref = Uri.decodeFull(href);
+  final coverPath = path.posix.normalize(
+      opfDir == '.' ? decodedHref : path.posix.join(opfDir, decodedHref));
   final coverFile = archive.findFile(coverPath);
   if (coverFile == null) {
     return null;

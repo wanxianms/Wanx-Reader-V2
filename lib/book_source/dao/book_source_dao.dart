@@ -148,6 +148,28 @@ CREATE TABLE IF NOT EXISTS download_chapters(
     return (id == null || id.isEmpty) ? null : id;
   }
 
+  /// Cover URL recorded for a library book downloaded from a
+  /// source, if any. Lets the bookshelf heal a missing cover by
+  /// re-fetching it even when the EPUB itself has none embedded
+  /// (cover fetch failed during that download).
+  Future<({String coverUrl, String bookUrl, String sourceUrl})?>
+      coverInfoForLibraryBook(int libraryBookId) async {
+    final database = await db;
+    final rows = await database.query('source_books',
+        columns: ['cover_url', 'book_url', 'source_url'],
+        where: 'library_book_id = ?',
+        whereArgs: ['$libraryBookId'],
+        limit: 1);
+    if (rows.isEmpty) return null;
+    final coverUrl = rows.first['cover_url'] as String? ?? '';
+    if (coverUrl.trim().isEmpty) return null;
+    return (
+      coverUrl: coverUrl.trim(),
+      bookUrl: rows.first['book_url'] as String? ?? '',
+      sourceUrl: rows.first['source_url'] as String? ?? '',
+    );
+  }
+
   /// Link a downloaded source book to its library record (V2).
   Future<void> linkSourceBookToLibrary({
     required String sourceUrl,

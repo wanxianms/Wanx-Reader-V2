@@ -26,6 +26,7 @@ import 'package:anx_reader/service/download_notification.dart';
 import 'package:anx_reader/service/orphan_files.dart';
 import 'package:anx_reader/service/storage_space.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
+import 'package:anx_reader/utils/log/common.dart';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart' show CancelToken, DioException;
 import 'package:flutter/foundation.dart';
@@ -1420,27 +1421,24 @@ class BookDownloadManager {
         if (i >= urls.length) return;
         final url = urls[i];
         try {
-          final resp = await bookSourceHttp.fetch(
-            source,
-            AnalyzedUrl(url: url, headers: {'Referer': book.bookUrl}),
-            retries: 1,
+          final bytes = await bookSourceHttp.fetchImageBytes(
+            url,
+            referer: book.bookUrl,
+            sourceOrigin: source.bookSourceUrl,
             cancelToken: cancelToken,
           );
-          if (resp.status < 200 || resp.status >= 300) {
+          if (bytes == null ||
+              bytes.length < 100 ||
+              bytes.length > 10 * 1024 * 1024) {
             failed++;
             continue;
           }
-          if (resp.bytes.length < 100 ||
-              resp.bytes.length > 10 * 1024 * 1024) {
-            failed++;
-            continue;
-          }
-          final ext = _imageExt(resp.bytes);
+          final ext = _imageExt(bytes);
           if (ext == null) {
             failed++;
             continue;
           }
-          images.add(EpubImage(sourceUrl: url, bytes: resp.bytes, ext: ext));
+          images.add(EpubImage(sourceUrl: url, bytes: bytes, ext: ext));
         } catch (_) {
           // Counted, not silent: the builder leaves a visible
           // placeholder and the task reports the failure count.
@@ -1494,18 +1492,15 @@ class BookDownloadManager {
               !resolved.startsWith('https://')) {
             continue;
           }
-          final resp = await bookSourceHttp.fetch(
-            source,
-            AnalyzedUrl(
-              url: resolved,
-              headers: {'Referer': book.bookUrl, ...analyzed.headers},
-              charset: analyzed.charset,
-            ),
-            retries: 1,
+          final fetched = await bookSourceHttp.fetchImageBytes(
+            resolved,
+            headers: analyzed.headers,
+            referer: book.bookUrl,
+            sourceOrigin: source.bookSourceUrl,
             cancelToken: cancelToken,
           );
-          if (resp.status < 200 || resp.status >= 300) continue;
-          bytes = resp.bytes;
+          if (fetched == null) continue;
+          bytes = fetched;
         }
         final ext = _imageExt(bytes);
         if (ext != null &&
@@ -1513,9 +1508,15 @@ class BookDownloadManager {
             bytes.length <= 10 * 1024 * 1024) {
           return (bytes, ext);
         }
-      } catch (_) {
-        // Try the next candidate / give up silently.
+      } catch (e) {
+        // Try the next candidate; log so a coverless download is
+        // diagnosable instead of silent.
+        AnxLog.warning('cover fetch failed for ${book.name}: $e');
       }
+    }
+    if (candidates.isNotEmpty) {
+      AnxLog.warning(
+          'cover fetch gave up for ${book.name}: ${candidates.length} candidate(s)');
     }
     return null;
   }
