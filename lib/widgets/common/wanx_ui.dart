@@ -1,4 +1,4 @@
-// Wanx unified design language (V2 UI refactor).
+// Wanx unified design language (V2 UI refactor, HIG-calibrated).
 //
 // One token set + a small component kit shared by the bookshelf, the
 // four book-source tabs, book detail, the download center / task
@@ -6,29 +6,182 @@
 // derives from the ambient [ColorScheme] so light, dark, true-black
 // and e-ink themes stay consistent, and status is never conveyed by
 // colour alone (icon + text label everywhere).
+//
+// Values follow Apple's Human Interface Guidelines via the
+// apple-design skill references: type scale from
+// typography.md (Dynamic Type, Large default), contrast floors from
+// accessibility.md (4.5:1 up to 17pt), 44pt hit regions from
+// buttons.md (kept at 48dp here, the Material floor), semantic
+// colours from color.md / dark-mode.md, Liquid Glass only on the
+// floating functional layer (materials.md). Spacing / radii scales
+// are the skill's suggestions (Apple publishes no spacing scale).
 import 'package:flutter/material.dart';
 
-/// Spacing scale (4pt grid).
+/// Spacing scale (4pt grid; skill suggestion).
 abstract final class WanxSpace {
   static const double xs = 4;
   static const double sm = 8;
   static const double md = 12;
   static const double lg = 16;
+  static const double xl20 = 20;
   static const double xl = 24;
   static const double xxl = 32;
 
-  /// Page gutter used by every refactored screen.
+  /// Page gutter used by every refactored screen (16-20pt range).
   static const double page = 16;
 }
 
-/// Corner radii scale.
+/// Corner radii scale (skill suggestion: 10 / 14 / 22 + pill;
+/// existing card radius kept at 16 for concentric nesting with the
+/// 16pt page gutter).
 abstract final class WanxRadius {
   static const double sm = 8;
+
+  /// Controls: search fields, segmented tracks, small buttons.
+  static const double control = 10;
   static const double md = 12;
   static const double lg = 16;
   static const double xl = 20;
+
+  /// Floating functional layer (tab bar glass capsule).
+  static const double glass = 32;
   static const double sheet = 28;
   static const double pill = 999;
+}
+
+/// HIG type scale (typography.md, Dynamic Type Large default).
+/// Sizes in pt = logical px at default text scaling; layouts must
+/// still survive large textScaler values, so never pair these with
+/// fixed-height text containers.
+abstract final class WanxType {
+  static const double largeTitle = 34;
+  static const double title1 = 28;
+  static const double title2 = 22;
+  static const double title3 = 20;
+  static const double headline = 17;
+  static const double body = 17;
+  static const double callout = 16;
+  static const double subhead = 15;
+  static const double footnote = 13;
+  static const double caption1 = 12;
+
+  /// Smallest permitted text size on mobile (accessibility.md).
+  static const double caption2 = 11;
+
+  /// Line-height multipliers (leading / size) from the same table.
+  static const double leadingLargeTitle = 41 / 34;
+  static const double leadingTitle1 = 34 / 28;
+  static const double leadingTitle2 = 28 / 22;
+  static const double leadingTitle3 = 25 / 20;
+  static const double leadingBody = 22 / 17;
+  static const double leadingCallout = 21 / 16;
+  static const double leadingSubhead = 20 / 15;
+  static const double leadingFootnote = 18 / 13;
+  static const double leadingCaption = 16 / 12;
+}
+
+/// Semantic colours with light/dark variants (color.md: never
+/// hard-code a single-appearance value). Secondary-label and
+/// placeholder values are solid equivalents of the skill's computed
+/// alpha tokens, verified >= 4.5:1 on grouped and cell backgrounds
+/// in both appearances (see test/widgets/wanx_ui_test.dart).
+abstract final class WanxSemantic {
+  // Labels
+  static const Color labelLight = Color(0xFF000000);
+  static const Color labelDark = Color(0xFFFFFFFF);
+
+  /// Secondary text: 6.23:1 on #F2F2F7, 6.96:1 on white (light);
+  /// 7.69:1 on #1C1C1E, 6.30:1 on #2C2C2E (dark).
+  static const Color secondaryLabelLight = Color(0xFF59595F);
+  static const Color secondaryLabelDark = Color(0xFFAEAEB2);
+
+  /// Accent as text (links, selected tab label): 5.17:1 on grouped
+  /// light background, 6.11:1 on dark grouped background.
+  static const Color accentTextLight = Color(0xFF0062CE);
+  static const Color accentTextDark = Color(0xFF3F9EFF);
+
+  /// Accent as a filled prominent-button background; white text on
+  /// it is 4.59:1 (the plain system blue only reaches ~4.0:1).
+  static const Color accentFillLight = Color(0xFF0071EC);
+  static const Color accentFillDark = Color(0xFF0974DF);
+
+  /// Destructive fill; white text on it is 4.55:1.
+  static const Color destructiveFillLight = Color(0xFFDE332A);
+  static const Color destructiveFillDark = Color(0xFFD83B31);
+
+  // Grouped backgrounds (systemGroupedBackground equivalents).
+  static const Color groupedBackgroundLight = Color(0xFFF2F2F7);
+  static const Color groupedBackgroundDark = Color(0xFF1C1C1E);
+  static const Color cellBackgroundLight = Color(0xFFFFFFFF);
+  static const Color cellBackgroundDark = Color(0xFF2C2C2E);
+
+  /// Liquid Glass functional-layer fill (skill suggestion):
+  /// translucent so content peeks through, opaque enough that
+  /// monochrome labels stay legible over scrolling covers.
+  static const Color glassFillLight = Color(0x8CFFFFFF); // white 55%
+  static const Color glassFillDark = Color(0x8C1E1E20); // #1E1E20 55%
+  static const Color glassBorderLight = Color(0x99FFFFFF); // white 60%
+  static const Color glassBorderDark = Color(0x1FFFFFFF); // white 12%
+  static const Color glassHighlightLight = Color(0xB3FFFFFF); // white 70%
+  static const Color glassHighlightDark = Color(0x1FFFFFFF); // white 12%
+
+  static Color secondaryLabel(Brightness b) =>
+      b == Brightness.dark ? secondaryLabelDark : secondaryLabelLight;
+  static Color accentText(Brightness b) =>
+      b == Brightness.dark ? accentTextDark : accentTextLight;
+  static Color glassFill(Brightness b) =>
+      b == Brightness.dark ? glassFillDark : glassFillLight;
+  static Color glassBorder(Brightness b) =>
+      b == Brightness.dark ? glassBorderDark : glassBorderLight;
+  static Color glassHighlight(Brightness b) =>
+      b == Brightness.dark ? glassHighlightDark : glassHighlightLight;
+}
+
+/// Builds the app [TextTheme] on the HIG scale, mapping Material
+/// slots to Dynamic Type styles: display = Large Title / Title 1 /
+/// Title 2, headline = Title 2 / Title 3 / Headline, title = Title 3
+/// / Headline / Subhead, body = Body / Callout / Footnote,
+/// label = Subhead / Caption 1 / Caption 2.
+TextTheme wanxTextTheme(Color label, Color secondaryLabel) {
+  TextStyle style(double size, double leading, FontWeight weight,
+          [Color? color]) =>
+      TextStyle(
+        fontSize: size,
+        height: leading,
+        fontWeight: weight,
+        color: color ?? label,
+      );
+  return TextTheme(
+    displayLarge:
+        style(WanxType.largeTitle, WanxType.leadingLargeTitle, FontWeight.w400),
+    displayMedium:
+        style(WanxType.title1, WanxType.leadingTitle1, FontWeight.w400),
+    displaySmall:
+        style(WanxType.title2, WanxType.leadingTitle2, FontWeight.w400),
+    headlineLarge:
+        style(WanxType.title2, WanxType.leadingTitle2, FontWeight.w700),
+    headlineMedium:
+        style(WanxType.title3, WanxType.leadingTitle3, FontWeight.w600),
+    headlineSmall:
+        style(WanxType.headline, WanxType.leadingBody, FontWeight.w600),
+    titleLarge:
+        style(WanxType.title3, WanxType.leadingTitle3, FontWeight.w600),
+    titleMedium:
+        style(WanxType.headline, WanxType.leadingBody, FontWeight.w600),
+    titleSmall:
+        style(WanxType.subhead, WanxType.leadingSubhead, FontWeight.w600),
+    bodyLarge: style(WanxType.body, WanxType.leadingBody, FontWeight.w400),
+    bodyMedium:
+        style(WanxType.callout, WanxType.leadingCallout, FontWeight.w400),
+    bodySmall: style(WanxType.footnote, WanxType.leadingFootnote,
+        FontWeight.w400, secondaryLabel),
+    labelLarge:
+        style(WanxType.subhead, WanxType.leadingSubhead, FontWeight.w600),
+    labelMedium: style(WanxType.caption1, WanxType.leadingCaption,
+        FontWeight.w500, secondaryLabel),
+    labelSmall: style(WanxType.caption2, 13 / 11, FontWeight.w500,
+        secondaryLabel),
+  );
 }
 
 /// Minimum touch target (Material / WCAG). Icon-only actions in the

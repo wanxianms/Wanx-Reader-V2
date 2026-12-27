@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 abstract class AbstractSettingsTile extends StatelessWidget {
@@ -176,7 +177,7 @@ class AndroidSettingsTile extends StatelessWidget {
                           color: enabled
                               ? Theme.of(context).textTheme.bodyLarge!.color!
                               : Theme.of(context).disabledColor,
-                          fontSize: 18,
+                          fontSize: WanxType.body,
                           fontWeight: FontWeight.w400,
                         ),
                         child: title ?? Container(),

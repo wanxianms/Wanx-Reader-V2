@@ -237,7 +237,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                         ),
                         child: Text(
                           L10n.of(context).readingPageStyleDayMode,
-                          style: TextStyle(fontSize: 10, color: Colors.black87),
+                          style: TextStyle(fontSize: 11, color: Colors.black87),
                         ),
                       ),
                       // Night label
@@ -251,7 +251,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                         ),
                         child: Text(
                           L10n.of(context).readingPageStyleNightMode,
-                          style: TextStyle(fontSize: 10, color: Colors.white),
+                          style: TextStyle(fontSize: 11, color: Colors.white),
                         ),
                       ),
                     ],

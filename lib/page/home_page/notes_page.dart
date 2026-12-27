@@ -8,6 +8,7 @@ import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/tips/notes_tips.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -72,7 +73,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
       fontWeight: FontWeight.bold,
     );
     TextStyle textStyle =
-        const TextStyle(fontSize: 18, fontFamily: 'SourceHanSerif');
+        const TextStyle(fontSize: WanxType.headline, fontFamily: 'SourceHanSerif');
 
     return notesStats.when(
       data: (data) {
@@ -137,7 +138,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
     required int readingTime,
   }) {
     TextStyle digitStyle = const TextStyle(
-      fontSize: 28,
+      fontSize: WanxType.title1,
       fontWeight: FontWeight.bold,
     );
     TextStyle textStyle = const TextStyle(
@@ -145,12 +146,12 @@ class _NotesPageState extends ConsumerState<NotesPage> {
     );
     TextStyle titleStyle = const TextStyle(
       overflow: TextOverflow.ellipsis,
-      fontSize: 18,
+      fontSize: WanxType.headline,
       fontFamily: 'SourceHanSerif',
       fontWeight: FontWeight.bold,
     );
     TextStyle readingTimeStyle = const TextStyle(
-      fontSize: 14,
+      fontSize: WanxType.subhead,
       color: Colors.grey,
     );
     return GestureDetector(

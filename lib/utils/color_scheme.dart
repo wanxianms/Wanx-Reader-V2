@@ -65,6 +65,10 @@ ThemeData colorSchema(
               surfaceContainer: const Color(0xFFFFFFFF),
               surfaceContainerHigh: const Color(0xFFEDEDF2),
               surfaceContainerHighest: const Color(0xFFE4E4EA),
+              // HIG semantic labels (color.md): seed-derived greys
+              // can drop under 4.5:1 for secondary text.
+              onSurface: WanxSemantic.labelLight,
+              onSurfaceVariant: WanxSemantic.secondaryLabelLight,
             ),
           // Layered greys (not pure black unless true-dark is on) so
           // cards, chips and placeholders stay distinguishable.
@@ -82,6 +86,8 @@ ThemeData colorSchema(
                   trueDark ? const Color(0xFF1C1C1E) : const Color(0xFF3A3A3C),
               surfaceContainerHighest:
                   trueDark ? const Color(0xFF2C2C2E) : const Color(0xFF48484A),
+              onSurface: WanxSemantic.labelDark,
+              onSurfaceVariant: WanxSemantic.secondaryLabelDark,
             ),
         };
 
@@ -113,6 +119,12 @@ ThemeData colorSchema(
 
   return themeData
       .copyWith(
+          // HIG Dynamic Type scale (typography.md) mapped onto
+          // Material slots; see wanxTextTheme.
+          textTheme: wanxTextTheme(
+            scheme.onSurface,
+            scheme.onSurfaceVariant,
+          ),
           sliderTheme: const SliderThemeData(year2023: false),
           progressIndicatorTheme: ProgressIndicatorThemeData(
             year2023: false,
@@ -158,31 +170,37 @@ ThemeData colorSchema(
           ),
           inputDecorationTheme: InputDecorationTheme(
             filled: true,
-            fillColor: scheme.surfaceContainer,
-            hintStyle: TextStyle(color: scheme.onSurfaceVariant),
+            // Content-layer fill (materials.md): a quiet tonal
+            // field, never glass. Hint uses the secondary label,
+            // verified >= 4.5:1 on this fill in both appearances.
+            fillColor: scheme.surfaceContainerHighest,
+            hintStyle: TextStyle(
+              color: scheme.onSurfaceVariant,
+              fontSize: WanxType.callout,
+            ),
             prefixIconColor: scheme.onSurfaceVariant,
             suffixIconColor: scheme.onSurfaceVariant,
             contentPadding: const EdgeInsets.symmetric(
                 horizontal: WanxSpace.lg, vertical: 14),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(WanxRadius.md),
-              borderSide: BorderSide(color: scheme.outlineVariant),
+              borderRadius: BorderRadius.circular(WanxRadius.control),
+              borderSide: BorderSide.none,
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(WanxRadius.md),
-              borderSide: BorderSide(color: scheme.outlineVariant),
+              borderRadius: BorderRadius.circular(WanxRadius.control),
+              borderSide: BorderSide.none,
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(WanxRadius.md),
+              borderRadius: BorderRadius.circular(WanxRadius.control),
               borderSide: BorderSide(color: scheme.primary, width: 1.5),
             ),
             errorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(WanxRadius.md),
+              borderRadius: BorderRadius.circular(WanxRadius.control),
               borderSide: BorderSide(color: scheme.error),
             ),
           ),
           listTileTheme: ListTileThemeData(
-            minTileHeight: 56,
+            minTileHeight: 52,
             iconColor: scheme.onSurfaceVariant,
             titleTextStyle: themeData.textTheme.bodyLarge
                 ?.copyWith(color: scheme.onSurface),
@@ -199,8 +217,9 @@ ThemeData colorSchema(
             indicatorSize: TabBarIndicatorSize.label,
             dividerColor: scheme.outlineVariant,
             labelStyle: const TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w600),
-            unselectedLabelStyle: const TextStyle(fontSize: 14),
+                fontSize: WanxType.subhead, fontWeight: FontWeight.w600),
+            unselectedLabelStyle:
+                const TextStyle(fontSize: WanxType.subhead),
           ),
           filledButtonTheme: FilledButtonThemeData(
             style: FilledButton.styleFrom(
@@ -208,7 +227,7 @@ ThemeData colorSchema(
               padding: buttonPadding,
               shape: buttonShape,
               textStyle: const TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.w600),
+                  fontSize: WanxType.subhead, fontWeight: FontWeight.w600),
             ),
           ),
           outlinedButtonTheme: OutlinedButtonThemeData(
@@ -218,7 +237,7 @@ ThemeData colorSchema(
               shape: buttonShape,
               side: BorderSide(color: scheme.outline),
               textStyle: const TextStyle(
-                  fontSize: 15, fontWeight: FontWeight.w600),
+                  fontSize: WanxType.subhead, fontWeight: FontWeight.w600),
             ),
           ),
           textButtonTheme: TextButtonThemeData(
@@ -245,6 +264,23 @@ ThemeData colorSchema(
               (states) => states.contains(WidgetState.selected)
                   ? scheme.primary
                   : scheme.surfaceContainerHighest,
+            ),
+          ),
+          segmentedButtonTheme: SegmentedButtonThemeData(
+            style: SegmentedButton.styleFrom(
+              minimumSize: const Size(0, kWanxMinTouchTarget),
+              backgroundColor: scheme.surfaceContainerHighest,
+              foregroundColor: scheme.onSurfaceVariant,
+              selectedBackgroundColor: scheme.surfaceContainer,
+              selectedForegroundColor: scheme.onSurface,
+              side: BorderSide.none,
+              textStyle: const TextStyle(
+                fontSize: WanxType.subhead,
+                fontWeight: FontWeight.w600,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(WanxRadius.control),
+              ),
             ),
           ),
           dividerTheme: DividerThemeData(
@@ -290,7 +326,7 @@ ThemeData colorSchema(
             indicatorColor: scheme.primaryContainer,
             labelTextStyle: WidgetStateProperty.resolveWith(
               (states) => TextStyle(
-                fontSize: 12,
+                fontSize: WanxType.caption2,
                 fontWeight: states.contains(WidgetState.selected)
                     ? FontWeight.w600
                     : FontWeight.w400,
@@ -303,9 +339,10 @@ ThemeData colorSchema(
           bottomNavigationBarTheme: BottomNavigationBarThemeData(
             selectedItemColor: scheme.primary,
             unselectedItemColor: scheme.onSurfaceVariant,
-            selectedLabelStyle:
-                const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-            unselectedLabelStyle: const TextStyle(fontSize: 12),
+            selectedLabelStyle: const TextStyle(
+                fontSize: WanxType.caption2, fontWeight: FontWeight.w600),
+            unselectedLabelStyle:
+                const TextStyle(fontSize: WanxType.caption2),
             showUnselectedLabels: true,
           ),
           navigationRailTheme: NavigationRailThemeData(

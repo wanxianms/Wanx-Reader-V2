@@ -1,6 +1,8 @@
 import 'package:anx_reader/book_source/models/download_task.dart';
 import 'package:anx_reader/page/book_source/book_source_ui.dart';
 import 'package:anx_reader/widgets/common/wanx_ui.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -115,5 +117,91 @@ void main() {
     );
     expect(find.byType(Image), findsNothing);
     expect(find.text('三'), findsOneWidget);
+  });
+
+  group('HIG tokens', () {
+    double luminance(Color c) {
+      double channel(double v) =>
+          v <= 0.03928 ? v / 12.92 : math.pow((v + 0.055) / 1.055, 2.4);
+      return 0.2126 * channel(c.r) +
+          0.7152 * channel(c.g) +
+          0.0722 * channel(c.b);
+    }
+
+    double contrast(Color fg, Color bg) {
+      final a = luminance(fg);
+      final b = luminance(bg);
+      final hi = math.max(a, b);
+      final lo = math.min(a, b);
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    test('type scale follows Dynamic Type Large, minimum 11', () {
+      expect(WanxType.largeTitle, 34);
+      expect(WanxType.body, 17);
+      expect(WanxType.caption2, 11);
+      final theme = wanxTextTheme(Colors.black, Colors.grey);
+      expect(theme.bodyLarge!.fontSize, 17);
+      expect(theme.bodyMedium!.fontSize, 16);
+      expect(theme.bodySmall!.fontSize, 13);
+      expect(theme.labelSmall!.fontSize, greaterThanOrEqualTo(11));
+      expect(theme.titleLarge!.fontSize, 20);
+    });
+
+    test('semantic text colours meet 4.5:1 in both appearances', () {
+      // accessibility.md: text up to 17pt needs 4.5:1.
+      expect(
+          contrast(WanxSemantic.labelLight,
+              WanxSemantic.groupedBackgroundLight),
+          greaterThanOrEqualTo(4.5));
+      expect(
+          contrast(WanxSemantic.secondaryLabelLight,
+              WanxSemantic.groupedBackgroundLight),
+          greaterThanOrEqualTo(4.5));
+      expect(
+          contrast(WanxSemantic.secondaryLabelLight,
+              WanxSemantic.cellBackgroundLight),
+          greaterThanOrEqualTo(4.5));
+      expect(
+          contrast(WanxSemantic.labelDark,
+              WanxSemantic.groupedBackgroundDark),
+          greaterThanOrEqualTo(4.5));
+      expect(
+          contrast(WanxSemantic.secondaryLabelDark,
+              WanxSemantic.groupedBackgroundDark),
+          greaterThanOrEqualTo(4.5));
+      expect(
+          contrast(WanxSemantic.secondaryLabelDark,
+              WanxSemantic.cellBackgroundDark),
+          greaterThanOrEqualTo(4.5));
+      expect(contrast(Colors.white, WanxSemantic.accentFillLight),
+          greaterThanOrEqualTo(4.5));
+      expect(contrast(Colors.white, WanxSemantic.destructiveFillLight),
+          greaterThanOrEqualTo(4.5));
+    });
+
+    testWidgets('state view survives large text scaling', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            useMaterial3: true,
+            textTheme: wanxTextTheme(Colors.black, Colors.grey),
+          ),
+          home: const MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Scaffold(
+              body: WanxStateView(
+                icon: Icons.cloud_off,
+                title: '详情加载失败',
+                message: '本地书籍可以离线打开，稍后再试一次',
+                primaryLabel: '重试',
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('详情加载失败'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

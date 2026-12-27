@@ -1,5 +1,6 @@
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 abstract class AbstractSettingsSection extends StatelessWidget {
@@ -38,18 +39,22 @@ class SettingsSection extends AbstractSettingsSection {
           padding: const EdgeInsetsDirectional.only(
             top: 24 * scaleFactor,
             bottom: 10 * scaleFactor,
-            start: 24,
-            end: 24,
+            start: WanxSpace.page,
+            end: WanxSpace.page,
           ),
           child: DefaultTextStyle(
+            // Grouped-list section header (lists-and-tables.md):
+            // footnote-size secondary label, not accent-coloured.
             style: TextStyle(
-              color: Theme.of(context).primaryColor,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: WanxType.footnote,
+              fontWeight: FontWeight.w600,
             ),
             child: title!,
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: WanxSpace.page),
           child: FilledContainer(
             padding: EdgeInsetsGeometry.zero,
             child: tileList,

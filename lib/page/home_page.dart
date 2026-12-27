@@ -27,6 +27,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/ai/ai_chat_stream.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/about.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter_floating_bottom_bar/flutter_floating_bottom_bar.dart';
@@ -346,13 +347,20 @@ class _HomePageState extends ConsumerState<HomePage> {
               ),
               child: AnimatedSlide(
                 offset: Offset(0, _bottomBarShrunk ? 0.72 : 0),
-                duration: const Duration(milliseconds: 350),
+                // Respect reduce-motion (accessibility.md).
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 350),
                 curve: Curves.easeOutCubic,
+                child: ExcludeSemantics(
+                // Shrunk bar is invisible: keep it out of the
+                // screen-reader order too, not just pointer events.
+                excluding: _bottomBarShrunk,
                 child: IgnorePointer(
                 ignoring: _bottomBarShrunk,
                 child: Container(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(32),
+                  borderRadius: BorderRadius.circular(WanxRadius.glass),
                   boxShadow: [
                     BoxShadow(
                       color: Colors.black.withAlpha(46),
@@ -362,38 +370,43 @@ class _HomePageState extends ConsumerState<HomePage> {
                   ],
                 ),
                 child: ClipRRect(
-                borderRadius: BorderRadius.circular(32),
+                borderRadius: BorderRadius.circular(WanxRadius.glass),
                 child: BackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 24.0, sigmaY: 24.0),
                   child: Container(
                     height: 64,
+                    // Liquid Glass, regular variant (materials.md):
+                    // glass only on this floating navigation layer,
+                    // never stacked and never in content. Fill and
+                    // border are the semantic glass tokens; labels
+                    // stay monochrome with the accent reserved for
+                    // the selected tab (liquid-glass.md).
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
                         colors: [
-                          Colors.white.withAlpha(
-                              Theme.of(context).brightness == Brightness.dark
-                                  ? 38
-                                  : 120),
-                          Theme.of(context)
-                              .colorScheme
-                              .surfaceContainer
-                              .withAlpha(90),
-                          Colors.white.withAlpha(18),
+                          WanxSemantic.glassHighlight(
+                              Theme.of(context).brightness),
+                          WanxSemantic.glassFill(
+                              Theme.of(context).brightness),
                         ],
                       ),
-                      borderRadius: BorderRadius.circular(32),
+                      borderRadius:
+                          BorderRadius.circular(WanxRadius.glass),
                       border: Border.all(
-                        color: Colors.white.withAlpha(
-                            Theme.of(context).brightness == Brightness.dark
-                                ? 70
-                                : 160),
+                        color: WanxSemantic.glassBorder(
+                            Theme.of(context).brightness),
                         width: 1,
                       ),
                     ),
                     child: BottomNavigationBar(
-                      selectedFontSize: 12,
+                      selectedFontSize: WanxType.caption2,
+                      unselectedFontSize: WanxType.caption2,
+                      selectedItemColor:
+                          Theme.of(context).colorScheme.primary,
+                      unselectedItemColor:
+                          Theme.of(context).colorScheme.onSurfaceVariant,
                       enableFeedback: true,
                       type: BottomNavigationBarType.fixed,
                       landscapeLayout:
@@ -409,6 +422,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                 ),
                 ),
               ),
+                ),
                 ),
               ),
             ),

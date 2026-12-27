@@ -27,6 +27,7 @@ import 'package:anx_reader/widgets/common/tag_chip.dart';
 import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -112,7 +113,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
         color: Theme.of(context).textTheme.bodyLarge!.color,
       );
       TextStyle bookAuthorStyle = TextStyle(
-        fontSize: 15,
+        fontSize: WanxType.subhead,
         fontFamily: 'SourceHanSerif',
         color: Theme.of(context).textTheme.bodyLarge!.color,
       );
@@ -154,7 +155,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                                 child: Text(
                                   "${(widget.book.readingPercentage * 100).toStringAsFixed(0)}%",
                                   style: const TextStyle(
-                                    fontSize: 15,
+                                    fontSize: WanxType.subhead,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
@@ -330,7 +331,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: WanxType.footnote,
                             height: 1.4,
                             color: Theme.of(context)
                                 .textTheme
@@ -400,7 +401,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
     Widget buildBookStatistics() {
       Widget buildNthBooksItem() {
         TextStyle textStyle = const TextStyle(
-          fontSize: 15,
+          fontSize: WanxType.subhead,
           color: Colors.grey,
         );
         TextStyle digitStyle = const TextStyle(
@@ -435,7 +436,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                 const TextSpan(
                   text: ' / 5',
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: WanxType.subhead,
                     color: Colors.grey,
                   ),
                 ),
@@ -452,7 +453,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
           color: Theme.of(context).textTheme.bodyLarge!.color,
         );
         TextStyle textStyle = const TextStyle(
-          fontSize: 15,
+          fontSize: WanxType.subhead,
           color: Colors.grey,
         );
         return FutureBuilder<int>(
@@ -758,14 +759,14 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                             readingTimes[index].date ??
                             '',
                         style: const TextStyle(
-                          fontSize: 15,
+                          fontSize: WanxType.subhead,
                         ),
                       ),
                       const Spacer(),
                       Text(
                         convertSeconds(totalReadingTime),
                         style: const TextStyle(
-                          fontSize: 15,
+                          fontSize: WanxType.subhead,
                         ),
                       ),
                     ],
@@ -780,7 +781,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
       }
 
       TextStyle textStyle = const TextStyle(
-        fontSize: 15,
+        fontSize: WanxType.subhead,
         fontWeight: FontWeight.bold,
       );
       return SingleChildScrollView(
@@ -845,7 +846,7 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                       fit: BoxFit.scaleDown,
                       child: Text(
                         widget.book.title,
-                        style: const TextStyle(fontSize: 16),
+                        style: const TextStyle(fontSize: WanxType.callout),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),

@@ -478,7 +478,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
                         L10n.of(context).settingsAiUserPromptsHint,
                         style: TextStyle(
                           fontSize: 12,
-                          color: Colors.grey[600],
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -495,7 +495,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
               child: Center(
                 child: Text(
                   L10n.of(context).settingsAiUserPromptsEmpty,
-                  style: TextStyle(color: Colors.grey[600]),
+                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
               ),
             )
@@ -798,7 +798,7 @@ class _AiRpmTileState extends State<_AiRpmTile> {
       title: Text(l10n.settingsAiRpm),
       subtitle: Text(
         l10n.settingsAiRpmTip,
-        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
       trailing: SizedBox(
         width: 80,

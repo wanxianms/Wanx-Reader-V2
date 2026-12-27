@@ -1,5 +1,6 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/widgets/markdown/styled_markdown.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:anx_reader/utils/log/common.dart';
@@ -152,7 +153,7 @@ class _ChangelogScreenState extends State<ChangelogScreen> {
                           Text(
                             L10n.of(context).updateFromVersion(lastVersion),
                             style: TextStyle(
-                              fontSize: 16,
+                              fontSize: WanxType.callout,
                               fontWeight: FontWeight.w500,
                               color: Theme.of(context).colorScheme.onSurface,
                             ),

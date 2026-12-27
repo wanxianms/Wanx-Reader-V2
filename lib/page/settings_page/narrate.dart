@@ -596,7 +596,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                             _getCurrentModelLanguageName(),
                             style: TextStyle(
                               fontSize: 14,
-                              color: Colors.grey[600],
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
                             ),
                           ),
                         ],

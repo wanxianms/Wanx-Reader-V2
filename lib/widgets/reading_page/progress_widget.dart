@@ -143,7 +143,7 @@ class ProgressDisplay extends StatelessWidget {
             subText,
             textAlign: TextAlign.center,
             style: const TextStyle(
-              fontSize: 10,
+              fontSize: 11,
               fontFamily: 'SourceHanSerif',
               fontWeight: FontWeight.w300,
             ),
