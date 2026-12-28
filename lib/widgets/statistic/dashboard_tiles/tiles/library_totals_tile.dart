@@ -1,6 +1,7 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/statictics_summary_value.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
@@ -50,14 +51,14 @@ class LibraryTotalsTile extends StatisticsDashboardTileBase {
                   label: l10n.statisticBooksRead(booksRead),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: WanxSpace.sm),
               Expanded(
                 child: _NumberTile(
                   icon: Icons.calendar_today,
                   label: l10n.statisticDaysOfReading(daysOfReading),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: WanxSpace.sm),
               Expanded(
                 child: _NumberTile(
                   icon: Icons.note_alt_outlined,
@@ -79,19 +80,22 @@ class _NumberTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(WanxSpace.md),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(WanxRadius.md),
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(icon, size: 30),
-          const SizedBox(height: 2),
+          Icon(icon, size: WanxIconSize.xl),
+          const SizedBox(height: WanxSpace.xs),
           Text(
             label,
             style: Theme.of(context).textTheme.bodyMedium,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),

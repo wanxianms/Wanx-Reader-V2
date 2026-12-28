@@ -7,6 +7,7 @@ import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class BookmarkWidget extends ConsumerStatefulWidget {
   const BookmarkWidget({
@@ -40,7 +41,7 @@ class _BookmarkWidgetState extends ConsumerState<BookmarkWidget> {
                         fontWeight: FontWeight.bold,
                       ),
                 ),
-                SizedBox(height: 16.0),
+                SizedBox(height: WanxSpace.lg),
                 Text(L10n.of(context).noBookmarksTip),
               ],
             ),
@@ -51,7 +52,7 @@ class _BookmarkWidgetState extends ConsumerState<BookmarkWidget> {
           itemBuilder: (context, index) {
             final bookmark = bookmarks[index];
             return Padding(
-              padding: const EdgeInsets.only(bottom: 8.0),
+              padding: const EdgeInsets.only(bottom: WanxSpace.sm),
               child: BookmarkItem(
                 bookmark: bookmark,
                 onTap: (cfi) {
@@ -93,20 +94,25 @@ class BookmarkItem extends StatelessWidget {
   final Function(int) onDelete;
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: '${bookmark.chapter} '
+          '${(bookmark.percentage * 100).toStringAsFixed(2)}%',
+      onTap: () => onTap(bookmark.cfi),
+      child: GestureDetector(
       onTap: () => onTap(bookmark.cfi),
       child: FilledContainer(
-        padding: const EdgeInsets.all(12.0),
+        padding: const EdgeInsets.all(WanxSpace.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               bookmark.content,
               style: TextStyle(
-                fontSize: 16,
+                fontSize: WanxType.callout,
               ),
             ),
-            const Divider(height: 2),
+            const Divider(height: WanxSpace.xs / 2),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -138,6 +144,7 @@ class BookmarkItem extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/reading_streak_provider.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
@@ -47,8 +48,9 @@ class _ReadingStreakContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final hasReadToday = _isSameDay(data.lastReadingDay, DateTime.now());
-    final fireColor =
-        hasReadToday ? theme.colorScheme.primary : theme.colorScheme.outline;
+    final fireColor = hasReadToday
+        ? WanxSemantic.accentText(theme.brightness)
+        : theme.colorScheme.onSurfaceVariant;
     final l10n = L10n.of(context);
     final encouragement = hasReadToday
         ? l10n.tileReadingStreakEncouragementActive
@@ -64,7 +66,7 @@ class _ReadingStreakContent extends StatelessWidget {
         Row(
           children: [
             Icon(Icons.local_fire_department, color: fireColor),
-            const SizedBox(width: 8),
+            const SizedBox(width: WanxSpace.sm),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -85,7 +87,7 @@ class _ReadingStreakContent extends StatelessWidget {
             )
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: WanxSpace.sm),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -99,6 +101,8 @@ class _ReadingStreakContent extends StatelessWidget {
         Text(
           encouragement,
           style: theme.textTheme.bodyMedium,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
         ),
       ],
     );
@@ -122,10 +126,10 @@ class _StatPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: WanxSpace.md, vertical: WanxSpace.sm),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(WanxRadius.xl),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -3,6 +3,7 @@ import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/providers/random_highlight_provider.dart';
 import 'package:anx_reader/utils/date/relative_time_formatter.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
@@ -89,7 +90,7 @@ class _HighlightCard extends StatelessWidget {
             ),
           ),
         ),
-        const Divider(height: 2),
+        const Divider(height: WanxSpace.sm),
         Text(
           data.book?.title ?? L10n.of(context).randomHighlightUnknownBook,
           style: theme.textTheme.labelLarge,
@@ -113,7 +114,10 @@ class _HighlightCard extends StatelessWidget {
               tooltip: L10n.of(context).commonRefresh,
               onPressed: onRefresh,
               icon: const Icon(Icons.refresh),
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(
+                minWidth: kWanxMinTouchTarget,
+                minHeight: kWanxMinTouchTarget,
+              ),
             ),
           ],
         ),
@@ -133,11 +137,12 @@ class _EmptyHighlight extends StatelessWidget {
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        const Icon(Icons.sticky_note_2_outlined, size: 32),
-        const SizedBox(height: 8),
+        const Icon(Icons.sticky_note_2_outlined, size: WanxIconSize.xl),
+        const SizedBox(height: WanxSpace.sm),
         Text(
           L10n.of(context).randomHighlightEmptyState,
           style: theme.textTheme.bodyMedium,
+          textAlign: TextAlign.center,
         ),
         TextButton.icon(
           onPressed: onRefresh,

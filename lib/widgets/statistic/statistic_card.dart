@@ -4,6 +4,7 @@ import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:anx_reader/utils/date/week_of_year.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/heatmap_chart.dart';
 import 'package:anx_reader/widgets/statistic/statistic_chart.dart';
 import 'package:flutter/material.dart';
@@ -94,10 +95,13 @@ class StatisticCard extends ConsumerWidget {
                   IconButton(
                     onPressed: () =>
                         _changeDate(ref, false, data.mode, data.date),
+                    tooltip: '上一周期',
                     icon: const Icon(EvaIcons.arrow_ios_back_outline),
                   ),
                   const Spacer(),
-                  TextButton(
+                  Tooltip(
+                    message: '选择日期',
+                    child: TextButton(
                     onPressed: () async {
                       final newDate = await showDatePicker(
                         context: context,
@@ -119,27 +123,35 @@ class StatisticCard extends ConsumerWidget {
                               ? '${data.date.year}.${data.date.month}'
                               : data.date.year.toString(),
                     ),
+                    ),
                   ),
                   const Spacer(),
                   IconButton(
                     onPressed: () =>
                         _changeDate(ref, true, data.mode, data.date),
+                    tooltip: '下一周期',
                     icon: const Icon(EvaIcons.arrow_ios_forward_outline),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: WanxSpace.md),
               Expanded(
                 child: statisticData.when(
                   data: (data) => StatisticChart(
                     readingTime: data.readingTime,
                     xLabels: data.xLabels,
                   ),
-                  loading: () => const Center(
-                    child: CircularProgressIndicator(),
+                  loading: () => const WanxStateView(
+                    icon: Icons.hourglass_top_outlined,
+                    title: '正在加载统计…',
+                    compact: true,
                   ),
-                  error: (error, stack) => Center(
-                    child: Text('Error: $error'),
+                  error: (error, stack) => WanxStateView(
+                    icon: Icons.error_outline,
+                    title: '统计加载失败',
+                    message: '$error',
+                    tone: WanxTone.danger,
+                    compact: true,
                   ),
                 ),
               )
@@ -147,26 +159,36 @@ class StatisticCard extends ConsumerWidget {
           ),
         );
     return AnimatedSize(
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOutBack,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
       alignment: Alignment.topCenter,
       child: FilledContainer(
-        padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
+        padding: const EdgeInsets.only(left: WanxSpace.md, right: WanxSpace.md, bottom: WanxSpace.xs),
         child: statisticData.when(
             data: (data) => Column(
                   children: [
-                    const SizedBox(height: 10),
+                    const SizedBox(height: WanxSpace.md),
                     segmentButton(data),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: WanxSpace.md),
                     if (data.mode == ChartMode.heatmap) const HeatmapChart(),
                     if (data.mode != ChartMode.heatmap) barChart(data),
                     // HeatmapChart(),
                   ],
                 ),
-            loading: () => const Center(
-                  child: CircularProgressIndicator(),
+            loading: () => const WanxStateView(
+                  icon: Icons.hourglass_top_outlined,
+                  title: '正在加载统计…',
+                  compact: true,
                 ),
-            error: (error, stack) => throw error),
+            error: (error, stack) => WanxStateView(
+                  icon: Icons.error_outline,
+                  title: '统计加载失败',
+                  message: '$error',
+                  tone: WanxTone.danger,
+                  compact: true,
+                )),
       ),
     );
   }

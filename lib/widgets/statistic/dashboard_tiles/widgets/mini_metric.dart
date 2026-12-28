@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class DashboardMiniMetric extends StatelessWidget {
@@ -21,19 +22,27 @@ class DashboardMiniMetric extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 20, color: theme.colorScheme.primary),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: theme.textTheme.bodySmall,
+            Icon(icon, size: WanxIconSize.md, color: theme.colorScheme.primary),
+            const SizedBox(width: WanxSpace.sm),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.bodySmall,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),
-        const SizedBox(height: 6),
-        Text(
-          value.toString(),
-          style: theme.textTheme.displaySmall?.copyWith(
-            fontWeight: FontWeight.bold,
+        const SizedBox(height: WanxSpace.sm),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value.toString(),
+            style: theme.textTheme.displaySmall?.copyWith(
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ),
       ],

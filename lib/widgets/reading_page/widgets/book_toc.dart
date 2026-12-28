@@ -1,3 +1,4 @@
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/models/search_result_model.dart';
 import 'package:anx_reader/models/toc_item.dart';
@@ -8,6 +9,7 @@ import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class BookToc extends ConsumerStatefulWidget {
   const BookToc({
@@ -289,7 +291,8 @@ class _BookTocState extends ConsumerState<BookToc> {
           children: [
             Expanded(child: tocList),
             SizedBox(
-              width: 36,
+              // 44pt wide rail so the quick-scroll thumb is tappable.
+              width: WanxSpace.xxl + WanxSpace.md,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   return ValueListenableBuilder<Iterable<ItemPosition>>(
@@ -314,6 +317,11 @@ class _BookTocState extends ConsumerState<BookToc> {
                                     overlayRadius: 18),
                               ),
                               child: Slider(
+                                label:
+                                    '${(value.clamp(0.0, 1.0) * 100).round()}%',
+                                semanticFormatterCallback: (fraction) =>
+                                    '${L10n.of(context).readingContents} '
+                                    '${(fraction * 100).round()}%',
                                 value: value.clamp(0.0, 1.0),
                                 onChangeStart: (fraction) =>
                                     _onSliderChanged(fraction, count),
@@ -338,17 +346,17 @@ class _BookTocState extends ConsumerState<BookToc> {
         ),
         if (_sliderDragging && _sliderIndex < count)
           Positioned(
-            right: 44,
+            right: WanxSpace.xxl + WanxSpace.md,
             top: 0,
             bottom: 0,
             child: Center(
               child: Container(
                 constraints: const BoxConstraints(maxWidth: 200),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    const EdgeInsets.symmetric(horizontal: WanxSpace.md, vertical: WanxSpace.sm),
                 decoration: BoxDecoration(
                   color: colorScheme.inverseSurface,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(WanxRadius.control),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -359,7 +367,7 @@ class _BookTocState extends ConsumerState<BookToc> {
                       style: TextStyle(
                         color: colorScheme.onInverseSurface,
                         fontWeight: FontWeight.bold,
-                        fontSize: 16,
+                        fontSize: WanxType.callout,
                       ),
                     ),
                     Text(
@@ -368,7 +376,7 @@ class _BookTocState extends ConsumerState<BookToc> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: colorScheme.onInverseSurface,
-                        fontSize: 13,
+                        fontSize: WanxType.footnote,
                       ),
                     ),
                   ],
@@ -450,23 +458,28 @@ class _BookTocState extends ConsumerState<BookToc> {
 
     var locatingButton = IconButton(
       icon: const Icon(Icons.my_location),
+      tooltip: L10n.of(context).readingContents,
       onPressed: () {
         _scrollToCurrent(animated: true);
       },
     );
 
     var searchBox = SizedBox(
-      height: 35,
+      height: kWanxMinTouchTarget,
       child: SearchBar(
         controller: searchBarController,
-        shadowColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
+        hintText: L10n.of(context).contextMenuSearch,
+        shadowColor: WidgetStatePropertyAll<Color>(
+            Theme.of(context).colorScheme.surface.withAlpha(0)),
         padding: const WidgetStatePropertyAll<EdgeInsets>(
-            EdgeInsets.symmetric(horizontal: 16.0)),
+            EdgeInsets.symmetric(horizontal: WanxSpace.lg)),
         leading: const Icon(Icons.search),
         trailing: [
           isSearchActive
               ? IconButton(
                   icon: const Icon(Icons.close),
+                  tooltip:
+                      MaterialLocalizations.of(context).closeButtonTooltip,
                   onPressed: () {
                     searchBarController.clear();
                     widget.epubPlayerKey.currentState?.clearSearch();
@@ -488,10 +501,16 @@ class _BookTocState extends ConsumerState<BookToc> {
     var searchResult = Expanded(
         child: Column(
       children: [
-        const SizedBox(height: 6.0),
+        const SizedBox(height: WanxSpace.sm),
         if (showSearchProgress)
-          LinearProgressIndicator(
-            value: progressValue,
+          Semantics(
+            label: L10n.of(context).contextMenuSearch,
+            value: progressValue == null
+                ? null
+                : '${(progressValue * 100).round()}%',
+            child: ExcludeSemantics(
+              child: LinearProgressIndicator(value: progressValue),
+            ),
           ),
         Expanded(
           child: searchResults.isEmpty
@@ -575,8 +594,9 @@ Widget searchResultWidget({
     color: Theme.of(navigatorKey.currentContext!).colorScheme.primary,
     fontWeight: FontWeight.bold,
   );
-  TextStyle prePostStyle = const TextStyle(
-    color: Colors.grey,
+  TextStyle prePostStyle = TextStyle(
+    color:
+        Theme.of(navigatorKey.currentContext!).colorScheme.onSurfaceVariant,
   );
   return StatefulBuilder(
     builder: (context, setState) {
@@ -598,7 +618,8 @@ Widget searchResultWidget({
                 // const Spacer(),
                 Text(
                   searchResult.subitems.length.toString(),
-                  style: const TextStyle(color: Colors.grey),
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -606,10 +627,10 @@ Widget searchResultWidget({
           if (isExpanded)
             for (var subItem in searchResult.subitems)
               FilledContainer(
-                margin: EdgeInsets.only(bottom: 5),
+                margin: EdgeInsets.only(bottom: WanxSpace.xs),
                 width: double.infinity,
-                padding: EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-                radius: 10,
+                padding: EdgeInsets.symmetric(vertical: WanxSpace.sm, horizontal: WanxSpace.md),
+                radius: WanxRadius.control,
                 child: InkWell(
                   onTap: () {
                     hideAppBarAndBottomBar(false);
@@ -656,12 +677,12 @@ class TocItemWidget extends StatelessWidget {
   final VoidCallback onTap;
 
   TextStyle _baseStyle(BuildContext context) => TextStyle(
-        fontSize: 15,
+        fontSize: WanxType.subhead,
         color: Theme.of(context).colorScheme.onSurface,
       );
 
   TextStyle _selectedStyle(BuildContext context) => TextStyle(
-        fontSize: 16,
+        fontSize: WanxType.callout,
         color: Theme.of(context).colorScheme.primary,
         fontWeight: FontWeight.bold,
       );
@@ -672,24 +693,38 @@ class TocItemWidget extends StatelessWidget {
         isSelected ? _selectedStyle(context) : _baseStyle(context);
     final percentageStyle =
         (isSelected ? _selectedStyle(context) : _baseStyle(context))
-            .copyWith(fontSize: 14, fontWeight: FontWeight.w300);
+            .copyWith(fontSize: WanxType.subhead, fontWeight: FontWeight.w500);
 
     return Column(
       children: [
         ConstrainedBox(
-          constraints: BoxConstraints(minHeight: showProgress ? 60 : 40),
+          constraints: BoxConstraints(
+              minHeight: showProgress
+                  ? WanxSpace.xxl * 2 - WanxSpace.xs
+                  : WanxSpace.xxl + WanxSpace.md),
           child: Padding(
-            padding: EdgeInsets.only(left: depth == 0 ? 0 : depth * 40.0),
+            padding: EdgeInsets.only(
+                left: depth == 0
+                    ? 0
+                    : depth * (WanxSpace.xxl + WanxSpace.sm)),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 if (tocItem.subitems.isNotEmpty)
                   IconButton(
-                    padding: const EdgeInsets.all(0),
+                    tooltip: isExpanded
+                        ? MaterialLocalizations.of(context)
+                            .expandedIconTapHint
+                        : MaterialLocalizations.of(context).expandIconTapHint,
+                    constraints: const BoxConstraints(
+                      minWidth: WanxSpace.xxl + WanxSpace.md,
+                      minHeight: WanxSpace.xxl + WanxSpace.md,
+                    ),
+                    padding: EdgeInsets.zero,
                     icon: Icon(
                       isExpanded ? Icons.expand_less : Icons.expand_more,
-                      size: 32,
+                      size: WanxSpace.xxl,
                     ),
                     onPressed: onToggle,
                   ),
@@ -715,12 +750,12 @@ class TocItemWidget extends StatelessWidget {
                               if (showProgress)
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 10.0),
+                                      horizontal: WanxSpace.md),
                                   child: Row(
                                     children: [
                                       const Icon(
                                           Icons.keyboard_arrow_right_rounded),
-                                      const SizedBox(width: 10),
+                                      const SizedBox(width: WanxSpace.md),
                                       Text(progressText),
                                     ],
                                   ),
@@ -741,10 +776,10 @@ class TocItemWidget extends StatelessWidget {
           ),
         ),
         Divider(
-          indent: 10,
-          endIndent: 20,
+          indent: WanxSpace.md,
+          endIndent: WanxSpace.xl20,
           thickness: 1,
-          color: Colors.grey.withAlpha(110),
+          color: Theme.of(context).colorScheme.outlineVariant,
         ),
       ],
     );

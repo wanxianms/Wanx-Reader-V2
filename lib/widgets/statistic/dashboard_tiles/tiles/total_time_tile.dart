@@ -84,6 +84,8 @@ class _TotalTimeContent extends StatelessWidget {
           '${Prefs().beginDate?.toString().substring(0, 10) ?? ''} '
           '${L10n.of(context).statisticToPresent}',
           style: Theme.of(context).textTheme.bodySmall,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
         ),
       ],
     );

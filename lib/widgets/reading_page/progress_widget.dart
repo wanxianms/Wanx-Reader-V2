@@ -4,6 +4,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ProgressWidget extends StatefulWidget {
   final GlobalKey<EpubPlayerState> epubPlayerKey;
@@ -32,15 +33,17 @@ class _ProgressWidgetState extends State<ProgressWidget> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+      padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
       child: Column(
         children: [
-          const SizedBox(height: 10),
+          const SizedBox(height: WanxSpace.md),
           Text(
             widget.epubPlayerKey.currentState!.chapterTitle,
             textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 20,
+              fontSize: WanxType.title3,
               fontFamily: 'SourceHanSerif',
               fontWeight: FontWeight.bold,
             ),
@@ -51,6 +54,8 @@ class _ProgressWidgetState extends State<ProgressWidget> {
             children: [
               IconButton(
                 icon: const Icon(Icons.arrow_back),
+                tooltip:
+                    MaterialLocalizations.of(context).previousPageTooltip,
                 onPressed: () {
                   setState(() {
                     widget.epubPlayerKey.currentState!.prevChapter();
@@ -59,7 +64,12 @@ class _ProgressWidgetState extends State<ProgressWidget> {
               ),
               Expanded(
                 child: Slider(
-                  inactiveColor: Colors.grey.shade300,
+                  inactiveColor:
+                      Theme.of(context).colorScheme.surfaceContainerHighest,
+                  label: '${(_readProgress * 100).round()}%',
+                  semanticFormatterCallback: (value) =>
+                      '${L10n.of(context).bookshelfProgress} '
+                      '${(value * 100).round()}%',
                   value: _readProgress,
                   onChanged: (value) {
                     setState(() {
@@ -81,6 +91,7 @@ class _ProgressWidgetState extends State<ProgressWidget> {
               ),
               IconButton(
                 icon: const Icon(Icons.arrow_forward),
+                tooltip: MaterialLocalizations.of(context).nextPageTooltip,
                 onPressed: () {
                   setState(() {
                     widget.epubPlayerKey.currentState!.nextChapter();
@@ -108,7 +119,7 @@ class _ProgressWidgetState extends State<ProgressWidget> {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: WanxSpace.md),
         ],
       ),
     );
@@ -134,7 +145,7 @@ class ProgressDisplay extends StatelessWidget {
             mainText,
             textAlign: TextAlign.center,
             style: const TextStyle(
-              fontSize: 20,
+              fontSize: WanxType.title3,
               fontFamily: 'SourceHanSerif',
               fontWeight: FontWeight.bold,
             ),
@@ -143,9 +154,10 @@ class ProgressDisplay extends StatelessWidget {
             subText,
             textAlign: TextAlign.center,
             style: const TextStyle(
-              fontSize: 11,
+              fontSize: WanxType.caption2,
               fontFamily: 'SourceHanSerif',
-              fontWeight: FontWeight.w300,
+              // 11pt is the floor; light weights fail legibility there.
+              fontWeight: FontWeight.w500,
             ),
           )
         ],

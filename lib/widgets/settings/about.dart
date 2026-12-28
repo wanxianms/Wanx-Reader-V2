@@ -6,6 +6,7 @@ import 'package:anx_reader/main.dart';
 import 'package:anx_reader/page/settings_page/developer/developer_options_page.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/link_icon.dart';
 import 'package:anx_reader/utils/check_update.dart';
 import 'package:anx_reader/widgets/settings/show_donate_dialog.dart';
@@ -112,12 +113,12 @@ Future<void> openAboutDialog() async {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(0, 0, 0, 5),
+                  padding: const EdgeInsets.only(bottom: WanxSpace.xs),
                   child: Center(
                     child: Text(
                       'Wanx',
                       style: TextStyle(
-                        fontSize: 50,
+                        fontSize: WanxType.largeTitle + WanxSpace.lg,
                         fontWeight: FontWeight.bold,
                         color: Theme.of(context).colorScheme.primary,
                       ),
@@ -194,8 +195,8 @@ Future<void> openAboutDialog() async {
                 ),
                 const Divider(),
                 if (EnvVar.showBeian) ...[
-                  GestureDetector(
-                    onTap: () {
+                  TextButton(
+                    onPressed: () {
                       launchUrl(Uri.parse('https://beian.miit.gov.cn/'),
                           mode: LaunchMode.externalApplication);
                     },
@@ -214,7 +215,8 @@ Future<void> openAboutDialog() async {
                             color: Theme.of(context).colorScheme.secondary,
                           ),
                           url: 'https://github.com/wanxianms/Wanx-Reader-V2',
-                          mode: LaunchMode.externalApplication),
+                          mode: LaunchMode.externalApplication,
+                          tooltip: '在 GitHub 查看 Wanx Reader'),
                                                                                       ],
                   ),
                 ),

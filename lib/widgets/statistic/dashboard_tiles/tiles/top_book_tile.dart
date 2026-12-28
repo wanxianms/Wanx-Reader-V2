@@ -4,6 +4,7 @@ import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:anx_reader/utils/date/convert_seconds.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/book_reading_chart.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
@@ -47,18 +48,18 @@ class TopBookTile extends StatisticsDashboardTileBase {
         final seconds = entry.values.first;
 
         final TextStyle bookTitleStyle = const TextStyle(
-          fontSize: 20,
+          fontSize: WanxType.title3,
           fontFamily: 'SourceHanSerif',
           fontWeight: FontWeight.bold,
           overflow: TextOverflow.ellipsis,
         );
-        final TextStyle bookAuthorStyle = const TextStyle(
-          fontSize: 12,
-          color: Colors.grey,
+        final TextStyle bookAuthorStyle = TextStyle(
+          fontSize: WanxType.caption1,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
           overflow: TextOverflow.ellipsis,
         );
         final TextStyle bookReadingTimeStyle = const TextStyle(
-          fontSize: 18,
+          fontSize: WanxType.headline,
           fontWeight: FontWeight.bold,
         );
 
@@ -67,29 +68,36 @@ class TopBookTile extends StatisticsDashboardTileBase {
             BookCover(
               book: book,
               width: 120,
-              radius: 10,
+              radius: WanxRadius.control,
             ),
-            const SizedBox(width: 15),
+            const SizedBox(width: WanxSpace.lg),
             Flexible(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(book.title, style: bookTitleStyle),
-                    const SizedBox(height: 5),
+                    Text(book.title,
+                        style: bookTitleStyle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: WanxSpace.xs),
                     Row(
                       children: [
                         Expanded(
                           flex: 3,
                           child: Text(book.author, style: bookAuthorStyle),
                         ),
-                        Text(
-                            // getReadingTime(context),
-                            convertSeconds(seconds),
-                            textAlign: TextAlign.end,
-                            style: bookReadingTimeStyle),
+                        Flexible(
+                          child: Text(
+                              // getReadingTime(context),
+                              convertSeconds(seconds),
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: bookReadingTimeStyle),
+                        ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: WanxSpace.md),
                     AsyncSkeletonWrapper(
                         asyncValue: ref.watch(
                           bookDailyReadingProvider(bookId: book.id),
@@ -99,7 +107,7 @@ class TopBookTile extends StatisticsDashboardTileBase {
                           return ready
                               ? Expanded(
                                   child: Padding(
-                                    padding: const EdgeInsets.all(16.0),
+                                    padding: const EdgeInsets.all(WanxSpace.lg),
                                     child: BookReadingChart(
                                       cumulativeValues:
                                           bookReadingData.readingTimes,

@@ -1,4 +1,5 @@
 import 'package:anx_reader/utils/date/convert_seconds.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -38,12 +39,21 @@ class _BookReadingChartState extends State<BookReadingChart> {
             ? 1
             : widget.cumulativeValues.reduce((a, b) => a > b ? a : b) * 1.2);
 
-    return LineChart(
+    final totalDaily =
+        widget.dailySeconds.fold<int>(0, (sum, value) => sum + value);
+    final maxDaily = widget.dailySeconds.isEmpty
+        ? 0
+        : widget.dailySeconds.reduce((a, b) => a > b ? a : b);
+    return Semantics(
+      label:
+          '阅读趋势图，共 ${widget.dailySeconds.length} 天，合计 ${convertSeconds(totalDaily)}，单日最高 ${convertSeconds(maxDaily)}',
+      child: LineChart(
       LineChartData(
         lineTouchData: LineTouchData(
           enabled: true,
           touchTooltipData: LineTouchTooltipData(
-            getTooltipColor: (_) => Colors.transparent,
+            getTooltipColor: (_) =>
+                Theme.of(context).colorScheme.surfaceContainerHighest,
             getTooltipItems: (List<LineBarSpot> touchedSpots) {
               return touchedSpots.map((spot) {
                 final index = spot.x.toInt();
@@ -53,9 +63,9 @@ class _BookReadingChartState extends State<BookReadingChart> {
                   return LineTooltipItem(
                     '$label · ${convertSeconds(daily)}',
                     TextStyle(
-                      color: primaryColor,
+                      color: Theme.of(context).colorScheme.onSurface,
                       fontWeight: FontWeight.bold,
-                      fontSize: 12,
+                      fontSize: WanxType.caption1,
                     ),
                   );
                 }
@@ -98,6 +108,7 @@ class _BookReadingChartState extends State<BookReadingChart> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

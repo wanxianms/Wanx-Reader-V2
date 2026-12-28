@@ -1,6 +1,6 @@
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
-import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:anx_reader/widgets/common/wanx_ui.dart';
+import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:flutter/material.dart';
 
 abstract class AbstractSettingsSection extends StatelessWidget {
@@ -25,7 +25,6 @@ class SettingsSection extends AbstractSettingsSection {
   }
 
   Widget buildSectionBody(BuildContext context) {
-    const scaleFactor = 0.5;
     final tileList = buildTileList();
 
     if (title == null) {
@@ -37,8 +36,8 @@ class SettingsSection extends AbstractSettingsSection {
       children: [
         Padding(
           padding: const EdgeInsetsDirectional.only(
-            top: 24 * scaleFactor,
-            bottom: 10 * scaleFactor,
+            top: WanxSpace.md,
+            bottom: WanxSpace.xs,
             start: WanxSpace.page,
             end: WanxSpace.page,
           ),

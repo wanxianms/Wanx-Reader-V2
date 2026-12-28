@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/providers/dashboard_tiles_provider.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
 import 'package:flutter/material.dart';
@@ -24,7 +25,7 @@ class StatisticsDashboard extends ConsumerWidget {
         HintBanner(
             icon: const Icon(Icons.drag_handle),
             hintKey: HintKey.statisticsDashboardRearrange,
-            margin: const EdgeInsets.only(bottom: 10),
+            margin: const EdgeInsets.only(bottom: WanxSpace.md),
             child: Text(
               L10n.of(context).statisticsDashboardHint,
             )),
@@ -36,7 +37,7 @@ class StatisticsDashboard extends ConsumerWidget {
                       _calculateColumnUnits(constraints.maxWidth);
                   return StaggeredReorderableView.customer(
                     columnNum: crossAxisUnits,
-                    spacing: 10,
+                    spacing: WanxSpace.md,
                     canDrag: true,
                     children: _buildReorderableItems(
                       context,
@@ -44,7 +45,11 @@ class StatisticsDashboard extends ConsumerWidget {
                       crossAxisUnits,
                     ),
                     onReorder: notifier.reorder,
-                    fixedCellHeight: 90,
+                    fixedCellHeight: (90 *
+                            MediaQuery.textScalerOf(context)
+                                .scale(1)
+                                .clamp(1.0, 1.6))
+                        .toDouble(),
                   );
                 },
               ),
@@ -71,19 +76,11 @@ class StatisticsDashboard extends ConsumerWidget {
   }
 
   Widget _buildEmptyState(BuildContext context, VoidCallback? onAddPressed) {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Text(
-          L10n.of(context).statisticsDashboardEmpty,
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: onAddPressed,
-          icon: const Icon(Icons.add),
-          label: Text(L10n.of(context).statisticsDashboardAddCard),
-        ),
-      ],
+    return WanxStateView(
+      icon: Icons.dashboard_customize_outlined,
+      title: L10n.of(context).statisticsDashboardEmpty,
+      primaryLabel: L10n.of(context).statisticsDashboardAddCard,
+      onPrimary: onAddPressed,
     );
   }
 }

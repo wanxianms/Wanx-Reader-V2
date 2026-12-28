@@ -1,5 +1,6 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/config/config_item.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -61,7 +62,7 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: widget.configItems.map((item) {
         return Padding(
-          padding: const EdgeInsets.only(bottom: 12.0),
+          padding: const EdgeInsets.only(bottom: WanxSpace.md),
           child: _buildConfigItem(item),
         );
       }).toList(),
@@ -95,6 +96,7 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
             helperText: item.description,
             border: const OutlineInputBorder(),
             suffixIcon: IconButton(
+              tooltip: isVisible ? '隐藏密码' : '显示密码',
               icon: Icon(
                 isVisible ? Icons.visibility_off : Icons.visibility,
               ),
@@ -140,18 +142,20 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16.0),
+              padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    item.label,
-                    style: const TextStyle(fontSize: 16),
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      style: const TextStyle(fontSize: WanxType.callout),
+                    ),
                   ),
                   Text(
                     '${currentValue.round()}$unit',
                     style: TextStyle(
-                      fontSize: 16,
+                      fontSize: WanxType.callout,
                       fontWeight: FontWeight.bold,
                       color: Theme.of(context).colorScheme.primary,
                     ),
@@ -161,12 +165,12 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
             ),
             if (item.description != null)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
                 child: Text(
                   item.description!,
                   style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey[600],
+                    fontSize: WanxType.caption1,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -193,7 +197,11 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
 
       case ConfigItemType.select:
         if (item.options == null || item.options!.isEmpty) {
-          return const Text('No options');
+          return const WanxStateView(
+          icon: Icons.list_alt_outlined,
+          title: '暂无可选项',
+          compact: true,
+        );
         }
 
         final String currentValue = _currentConfig[item.key]?.toString() ??
@@ -208,10 +216,12 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
             border: const OutlineInputBorder(),
           ),
           value: currentValue,
+          isExpanded: true,
           items: item.options!.map((option) {
             return DropdownMenuItem<String>(
               value: option['value'].toString(),
-              child: Text(option['label'].toString()),
+              child: Text(option['label'].toString(),
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
             );
           }).toList(),
           onChanged: (value) {
@@ -223,7 +233,11 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
 
       case ConfigItemType.radio:
         if (item.options == null || item.options!.isEmpty) {
-          return const Text('No options');
+          return const WanxStateView(
+          icon: Icons.list_alt_outlined,
+          title: '暂无可选项',
+          compact: true,
+        );
         }
 
         final currentValue = _currentConfig[item.key] ?? item.defaultValue;
@@ -232,7 +246,7 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.only(bottom: 8.0),
+              padding: const EdgeInsets.only(bottom: WanxSpace.sm),
               child: Text(
                 item.label,
                 style: const TextStyle(fontWeight: FontWeight.bold),
@@ -240,7 +254,7 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
             ),
             if (item.description != null)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8.0),
+                padding: const EdgeInsets.only(bottom: WanxSpace.sm),
                 child: Text(item.description!),
               ),
             ...item.options!.map((option) {
@@ -268,37 +282,38 @@ class _ServiceConfigFormState extends State<ServiceConfigForm> {
 
       case ConfigItemType.tip:
         return Padding(
-          padding: const EdgeInsets.only(bottom: 8.0),
+          padding: const EdgeInsets.only(bottom: WanxSpace.sm),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.info_outline, size: 20),
-                  const SizedBox(width: 8),
+                  const Icon(Icons.info_outline, size: WanxIconSize.md),
+                  const SizedBox(width: WanxSpace.sm),
                   Expanded(
                     child: Text(
                       item.defaultValue?.toString() ?? '',
-                      style: const TextStyle(fontSize: 14),
+                      style: const TextStyle(fontSize: WanxType.subhead),
                     ),
                   ),
                 ],
               ),
               if (item.link != null)
                 Padding(
-                  padding: const EdgeInsets.only(left: 28.0, top: 4.0),
-                  child: GestureDetector(
-                    onTap: () => launchUrl(
+                  padding: const EdgeInsets.only(left: WanxSpace.xl + WanxSpace.xs, top: WanxSpace.xs),
+                  child: TextButton(
+                    onPressed: () => launchUrl(
                       Uri.parse(item.link!),
                       mode: LaunchMode.externalApplication,
                     ),
                     child: Text(
                       L10n.of(context).settingsNarrateClickForHelp,
                       style: TextStyle(
-                        color: Theme.of(context).primaryColor,
+                        color: WanxSemantic.accentText(
+                            Theme.of(context).brightness),
                         decoration: TextDecoration.underline,
-                        fontSize: 14,
+                        fontSize: WanxType.subhead,
                       ),
                     ),
                   ),

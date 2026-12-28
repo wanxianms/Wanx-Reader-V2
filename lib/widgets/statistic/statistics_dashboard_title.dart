@@ -5,6 +5,7 @@ import 'package:anx_reader/providers/total_reading_time.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
 import 'package:flutter/material.dart';
@@ -36,7 +37,7 @@ class _StatisticDashboardTitleState
       showModalBottomSheet(
         context: context,
         isScrollControlled: true,
-        backgroundColor: Colors.transparent,
+        backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
         builder: (context) {
           return AddTileSheetContent();
         },
@@ -45,8 +46,7 @@ class _StatisticDashboardTitleState
 
     return Row(
       children: [
-        TotalReadTime(),
-        const Spacer(),
+        const Expanded(child: TotalReadTime()),
         if (tilesState.isEditing)
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -61,7 +61,7 @@ class _StatisticDashboardTitleState
               //   icon: const Icon(Icons.close),
               //   tooltip: 'Discard',
               // ),
-              const SizedBox(width: 8),
+              const SizedBox(width: WanxSpace.sm),
               IconButton(
                 onPressed: notifier.saveLayout,
                 icon: const Icon(Icons.save),
@@ -121,18 +121,22 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.all(16.0),
+            padding: const EdgeInsets.all(WanxSpace.lg),
             child: Row(
               children: [
-                Text(
-                  l10n.statisticsDashboardAddTileTitle,
-                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
+                Expanded(
+                  child: Text(
+                    l10n.statisticsDashboardAddTileTitle,
+                    style:
+                        Theme.of(context).textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
+                  ),
                 ),
-                const Spacer(),
                 IconButton(
                   onPressed: () => Navigator.pop(context),
+                  tooltip: MaterialLocalizations.of(context)
+                      .closeButtonTooltip,
                   icon: const Icon(Icons.close),
                 ),
               ],
@@ -156,7 +160,7 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
                             height: dashboardTile.tileSize(context).height,
                             width: dashboardTile.tileSize(context).width,
                             child: dashboardTile.buildTile(context, ref)),
-                        SizedBox(height: 40),
+                        SizedBox(height: WanxSpace.xxl + WanxSpace.sm),
                         Text(
                           metadata.description,
                           style: Theme.of(context).textTheme.bodyLarge,
@@ -165,8 +169,8 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
                       ],
                     ),
                     decoration: PageDecoration(
-                      bodyPadding: EdgeInsets.all(0),
-                      pageMargin: EdgeInsets.all(0),
+                      bodyPadding: EdgeInsets.zero,
+                      pageMargin: EdgeInsets.zero,
                     ));
               }).toList(),
               onDone: () {
@@ -178,20 +182,20 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
               showBackButton: false,
               showNextButton: false,
               dotsDecorator: DotsDecorator(
-                size: const Size.square(10.0),
-                activeSize: const Size(20.0, 10.0),
-                activeColor: Theme.of(context).primaryColor,
-                color: Colors.black26,
-                spacing: const EdgeInsets.symmetric(horizontal: 3.0),
+                size: const Size.square(WanxSpace.sm),
+                activeSize: const Size(WanxSpace.xl20, WanxSpace.sm),
+                activeColor: Theme.of(context).colorScheme.primary,
+                color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.26),
+                spacing: const EdgeInsets.symmetric(horizontal: WanxSpace.xs),
                 activeShape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(25.0),
+                  borderRadius: BorderRadius.circular(WanxRadius.sheet),
                 ),
               ),
             ),
           ),
           // Add Button
           Padding(
-            padding: const EdgeInsets.all(16.0),
+            padding: const EdgeInsets.all(WanxSpace.lg),
             child: SizedBox(
               width: double.infinity,
               child: AnxButton.icon(
@@ -208,7 +212,7 @@ class _AddTileSheetContentState extends ConsumerState<AddTileSheetContent> {
                         .metadata
                         .title,
                   ),
-                  style: const TextStyle(fontSize: 16),
+                  style: const TextStyle(fontSize: WanxType.callout),
                 ),
               ),
             ),
@@ -225,12 +229,12 @@ class TotalReadTime extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     TextStyle textStyle = const TextStyle(
-      fontSize: 30,
+      fontSize: WanxType.title1,
       fontWeight: FontWeight.bold,
     );
 
     TextStyle digitStyle = const TextStyle(
-      fontSize: 24,
+      fontSize: WanxType.title2,
       fontWeight: FontWeight.bold,
     );
 
@@ -243,7 +247,7 @@ class TotalReadTime extends ConsumerWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Wrap(
                 children: [
                   highlightDigit(
                     context,
@@ -262,8 +266,8 @@ class TotalReadTime extends ConsumerWidget {
               Text(
                 '${Prefs().beginDate.toString().substring(0, 10)} ${L10n.of(context).statisticToPresent}',
                 style: TextStyle(
-                  fontSize: 16,
-                  color: Colors.grey[600],
+                  fontSize: WanxType.callout,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               )
             ],

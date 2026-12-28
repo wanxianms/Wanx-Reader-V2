@@ -4,6 +4,7 @@ import 'package:anx_reader/widgets/reading_page/widget_title.dart';
 import 'package:flutter/material.dart';
 
 import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ReadingNotes extends StatelessWidget {
   const ReadingNotes({super.key, required this.book});
@@ -13,7 +14,7 @@ class ReadingNotes extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+      padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
       height: MediaQuery.of(context).size.height - 300,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

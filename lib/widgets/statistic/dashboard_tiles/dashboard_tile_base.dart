@@ -6,6 +6,7 @@ import 'package:anx_reader/providers/dashboard_tiles_provider.dart';
 import 'package:anx_reader/service/vibration_service.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/fitted_text.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_detail_view.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
@@ -39,24 +40,26 @@ abstract class StatisticsDashboardTileBase {
     return FilledContainer(
       width: double.infinity,
       height: double.infinity,
-      radius: 16,
+      radius: WanxRadius.lg,
       color: Theme.of(context).colorScheme.surfaceContainer,
       child: Stack(
         children: [
           Positioned(
-            bottom: -20,
-            right: -20,
-            child: Opacity(
+            bottom: -WanxSpace.xl20,
+            right: -WanxSpace.xl20,
+            child: ExcludeSemantics(
+              child: Opacity(
               opacity: 0.1,
               child: Transform.rotate(
                 angle: -0.2,
                 child: buildCorner(context, ref),
               ),
+              ),
             ),
           ),
           Container(
-            color: Colors.transparent,
-            padding: const EdgeInsets.all(6),
+            color: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
+            padding: const EdgeInsets.all(WanxSpace.sm),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -65,6 +68,8 @@ abstract class StatisticsDashboardTileBase {
                   Text(
                     title,
                     style: Theme.of(context).textTheme.titleMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 Expanded(
                   child: buildContent(context, ref),
@@ -116,7 +121,7 @@ abstract class StatisticsDashboardTileBase {
   Widget cornerIcon(BuildContext context, IconData iconData) {
     return Icon(
       iconData,
-      size: 90,
+      size: WanxIconSize.illustration + WanxIconSize.illustration - WanxSpace.xs,
       color: Theme.of(context).colorScheme.primary,
     );
   }
@@ -126,7 +131,7 @@ abstract class StatisticsDashboardTileBase {
       text,
       style: Theme.of(context).textTheme.bodySmall?.copyWith(
             color: Theme.of(context).colorScheme.primary,
-            fontSize: 80,
+            fontSize: WanxType.largeTitle * 2 + WanxSpace.md,
             fontWeight: FontWeight.bold,
           ),
     );
@@ -134,7 +139,7 @@ abstract class StatisticsDashboardTileBase {
 
   Widget flipScaffold(BuildContext context, WidgetRef ref, Widget flipContent) {
     final theme = Theme.of(context);
-    final spacing = 8.0;
+    const spacing = WanxSpace.sm;
 
     return FilledContainer(
       color: theme.scaffoldBackgroundColor,
@@ -145,9 +150,9 @@ abstract class StatisticsDashboardTileBase {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           FilledContainer(
-            radius: 29,
-            height: flipTitleSize - spacing - 5,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            radius: WanxRadius.sheet,
+            height: flipTitleSize - spacing - WanxSpace.xs,
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg, vertical: WanxSpace.sm),
             color: theme.colorScheme.primaryContainer,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -159,7 +164,7 @@ abstract class StatisticsDashboardTileBase {
                       metadata.icon,
                       color: theme.colorScheme.primary,
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: WanxSpace.md),
                     Expanded(
                       child: FittedText(
                         metadata.title,
@@ -167,7 +172,7 @@ abstract class StatisticsDashboardTileBase {
                           color: theme.colorScheme.onPrimaryContainer,
                           fontWeight: FontWeight.bold,
                         ),
-                        maxHeight: 25,
+                        maxHeight: WanxSpace.xl,
                       ),
                     ),
                   ],
@@ -186,9 +191,9 @@ abstract class StatisticsDashboardTileBase {
             children: [
               Expanded(
                 child: Container(
-                    margin: const EdgeInsets.all(12),
+                    margin: const EdgeInsets.all(WanxSpace.md),
                     height: flipSquareSize * metadata.rowSpan -
-                        12 * 2, // minus margin
+                        WanxSpace.md * 2, // minus margin
                     child: flipContent),
               ),
             ],
@@ -252,7 +257,11 @@ class DashboardTileShell extends ConsumerWidget {
         snapToEnd: true,
         duration: const Duration(milliseconds: 500),
       ),
-      child: GestureDetector(
+      child: Semantics(
+        button: true,
+        label: tile.metadata.title,
+        hint: tile.metadata.description,
+        child: GestureDetector(
         onTap: () {
           if (!tile.canFlip) {
             tile.onTap(context, ref);
@@ -289,8 +298,11 @@ class DashboardTileShell extends ConsumerWidget {
                 top: 0,
                 right: 0,
                 child: IconButton.filledTonal(
-                  iconSize: 18,
-                  visualDensity: VisualDensity.compact,
+                  iconSize: WanxIconSize.sm,
+                  constraints: const BoxConstraints(
+                    minWidth: kWanxMinTouchTarget,
+                    minHeight: kWanxMinTouchTarget,
+                  ),
                   tooltip: L10n.of(context).commonRemove,
                   onPressed: () {
                     notifier.removeTile(tileType);
@@ -300,6 +312,7 @@ class DashboardTileShell extends ConsumerWidget {
                 ),
               ),
           ],
+        ),
         ),
       ),
     );

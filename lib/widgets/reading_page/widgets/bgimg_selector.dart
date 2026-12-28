@@ -13,6 +13,7 @@ import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class BgimgSelector extends ConsumerStatefulWidget {
   const BgimgSelector({super.key});
@@ -62,13 +63,15 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(Icons.add, color: Theme.of(context).colorScheme.onSurface),
-          SizedBox(height: 10),
+          SizedBox(height: WanxSpace.md),
           Text(L10n.of(context).readingPageStyleImportBackgroundImage,
               style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurface,
               )),
         ],
       ),
+      semanticLabel:
+          L10n.of(context).readingPageStyleImportBackgroundImage,
       onTap: () {
         ref.read(bgimgProvider.notifier).importImg();
       },
@@ -82,13 +85,14 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
         children: [
           Icon(Icons.not_interested,
               color: Theme.of(context).colorScheme.onSurface),
-          SizedBox(height: 10),
+          SizedBox(height: WanxSpace.md),
           Text(L10n.of(context).readingPageStyleNoBackgroundImage,
               style: TextStyle(
                 color: Theme.of(context).colorScheme.onSurface,
               )),
         ],
       ),
+      semanticLabel: L10n.of(context).readingPageStyleNoBackgroundImage,
       onTap: () {
         Prefs().bgimg = bgimgModel;
         epubPlayerKey.currentState?.changeStyle(null);
@@ -99,17 +103,23 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
   Widget _buildBaseContainer({
     required Widget child,
     required VoidCallback onTap,
+    required String semanticLabel,
   }) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0),
+      padding: const EdgeInsets.fromLTRB(WanxSpace.sm, 0, WanxSpace.sm, WanxSpace.sm),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: GestureDetector(
+        borderRadius: BorderRadius.circular(WanxRadius.xl),
+        child: Semantics(
+          button: true,
+          label: semanticLabel,
+          onTap: onTap,
+          child: GestureDetector(
           onTap: onTap,
           child: Container(
             height: _itemHeight,
             color: Theme.of(context).colorScheme.surfaceContainer,
-            child: child,
+            child: ExcludeSemantics(child: child),
+          ),
           ),
         ),
       ),
@@ -131,9 +141,9 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
     final showImportNightButton = !hasNightImg && isLocalFile;
 
     Widget itemContent = Padding(
-      padding: const EdgeInsets.fromLTRB(8.0, 0.0, 8.0, 8.0),
+      padding: const EdgeInsets.fromLTRB(WanxSpace.sm, 0, WanxSpace.sm, WanxSpace.sm),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(WanxRadius.xl),
         child: Container(
           height: _itemHeight,
           color: Theme.of(context).colorScheme.surfaceContainer,
@@ -148,9 +158,14 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                 right: 0,
                 child: ClipPath(
                   clipper: _LeftDiagonalClipper(offset: _diagonalOffset),
-                  child: GestureDetector(
+                  child: Semantics(
+                    button: true,
+                    label: L10n.of(context).readingPageStyleDayMode,
                     onTap: () => applyBgimg(bgimgModel, useNight: false),
-                    child: dayImage,
+                    child: GestureDetector(
+                      onTap: () => applyBgimg(bgimgModel, useNight: false),
+                      child: ExcludeSemantics(child: dayImage),
+                    ),
                   ),
                 ),
               ),
@@ -163,9 +178,17 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                 child: ClipPath(
                   clipper: _RightDiagonalClipper(offset: _diagonalOffset),
                   child: hasNightImg
-                      ? GestureDetector(
-                          onTap: () => applyBgimg(bgimgModel, useNight: true),
-                          child: nightImage,
+                      ? Semantics(
+                          button: true,
+                          label:
+                              L10n.of(context).readingPageStyleNightMode,
+                          onTap: () =>
+                              applyBgimg(bgimgModel, useNight: true),
+                          child: GestureDetector(
+                            onTap: () =>
+                                applyBgimg(bgimgModel, useNight: true),
+                            child: ExcludeSemantics(child: nightImage),
+                          ),
                         )
                       : Container(
                           color: Theme.of(context).colorScheme.surfaceContainer,
@@ -191,7 +214,16 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                   top: 0,
                   bottom: 0,
                   width: MediaQuery.of(context).size.width * 0.4,
-                  child: GestureDetector(
+                  child: Semantics(
+                    button: true,
+                    label:
+                        L10n.of(context).readingPageStyleImportNightImage,
+                    onTap: () {
+                      ref
+                          .read(bgimgProvider.notifier)
+                          .importNightImg(bgimgModel.path);
+                    },
+                    child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () {
                       ref
@@ -204,16 +236,17 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                         children: [
                           Icon(Icons.add_photo_alternate_outlined,
                               color: Theme.of(context).colorScheme.onSurface),
-                          SizedBox(height: 4),
+                          SizedBox(height: WanxSpace.xs),
                           Text(
                             L10n.of(context).readingPageStyleImportNightImage,
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: WanxType.caption1,
                               color: Theme.of(context).colorScheme.onSurface,
                             ),
                           ),
                         ],
                       ),
+                    ),
                     ),
                   ),
                 ),
@@ -229,29 +262,39 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                       // Day label
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        margin: const EdgeInsets.only(left: 8, bottom: 8),
+                            horizontal: WanxSpace.sm, vertical: WanxSpace.xs),
+                        margin: const EdgeInsets.only(left: WanxSpace.sm, bottom: WanxSpace.sm),
                         decoration: BoxDecoration(
-                          color: Colors.white.withAlpha(180),
-                          borderRadius: BorderRadius.circular(8),
+                          // Fixed light chip over arbitrary imagery:
+                          // semantic light pair, not theme-dependent.
+                          color: WanxSemantic.cellBackgroundLight
+                              .withAlpha(220),
+                          borderRadius: BorderRadius.circular(WanxRadius.sm),
                         ),
                         child: Text(
                           L10n.of(context).readingPageStyleDayMode,
-                          style: TextStyle(fontSize: 11, color: Colors.black87),
+                          style: const TextStyle(
+                              fontSize: WanxType.caption2,
+                              fontWeight: FontWeight.w600,
+                              color: WanxSemantic.labelLight),
                         ),
                       ),
                       // Night label
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        margin: const EdgeInsets.only(right: 8, bottom: 8),
+                            horizontal: WanxSpace.sm, vertical: WanxSpace.xs),
+                        margin: const EdgeInsets.only(right: WanxSpace.sm, bottom: WanxSpace.sm),
                         decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(180),
-                          borderRadius: BorderRadius.circular(8),
+                          color: WanxSemantic.groupedBackgroundDark
+                              .withAlpha(220),
+                          borderRadius: BorderRadius.circular(WanxRadius.sm),
                         ),
                         child: Text(
                           L10n.of(context).readingPageStyleNightMode,
-                          style: TextStyle(fontSize: 11, color: Colors.white),
+                          style: const TextStyle(
+                              fontSize: WanxType.caption2,
+                              fontWeight: FontWeight.w600,
+                              color: WanxSemantic.labelDark),
                         ),
                       ),
                     ],
@@ -266,7 +309,12 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                   top: 0,
                   bottom: 0,
                   child: Center(
-                    child: GestureDetector(
+                    child: Semantics(
+                      button: true,
+                      label:
+                          '${L10n.of(context).readingPageStyleDayMode} / '
+                          '${L10n.of(context).readingPageStyleNightMode}',
+                      child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () async {
                         // Actually swap file contents
@@ -289,8 +337,8 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                         }
                       },
                       child: Container(
-                        width: 36,
-                        height: 36,
+                        width: WanxSpace.xxl + WanxSpace.md,
+                        height: WanxSpace.xxl + WanxSpace.md,
                         decoration: BoxDecoration(
                           color: Theme.of(context)
                               .colorScheme
@@ -299,7 +347,10 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                           shape: BoxShape.circle,
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black26,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .scrim
+                                  .withAlpha(64),
                               blurRadius: 4,
                               offset: Offset(0, 2),
                             ),
@@ -307,9 +358,10 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                         ),
                         child: Icon(
                           Icons.swap_horiz,
-                          size: 20,
+                          size: WanxSpace.xl20,
                           color: Theme.of(context).colorScheme.onPrimary,
                         ),
+                      ),
                       ),
                     ),
                   ),
@@ -438,7 +490,7 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
     final bgimgList = ref.watch(bgimgProvider);
     final currentBgimg = Prefs().bgimg;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10.0),
+      padding: const EdgeInsets.symmetric(vertical: WanxSpace.md),
       child: Column(
         children: [
           _buildBgimgFitSelector(context),
@@ -491,14 +543,14 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
     ];
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 12.0),
+      padding: const EdgeInsets.fromLTRB(WanxSpace.lg, 0, WanxSpace.lg, WanxSpace.md),
       child: Row(
         children: [
           SizedBox(
-            width: 64,
+            width: WanxSpace.xxl * 2,
             child: Text(
               l10n.readingPageStyleBgimgFit,
-              style: TextStyle(fontSize: 13),
+              style: TextStyle(fontSize: WanxType.footnote),
             ),
           ),
           Expanded(
@@ -521,16 +573,16 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
   Widget _buildBlurOpacityControls(BuildContext context) {
     final bgimg = Prefs().bgimg;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 8.0),
+      padding: const EdgeInsets.fromLTRB(WanxSpace.lg, 0, WanxSpace.lg, WanxSpace.sm),
       child: Column(
         children: [
           Row(
             children: [
               SizedBox(
-                width: 64,
+                width: WanxSpace.xxl * 2,
                 child: Text(
                   L10n.of(context).readingPageStyleBgimgBlur,
-                  style: TextStyle(fontSize: 13),
+                  style: TextStyle(fontSize: WanxType.footnote),
                 ),
               ),
               Expanded(
@@ -540,6 +592,9 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                   max: 20.0,
                   divisions: 40,
                   label: bgimg.blur.toStringAsFixed(1),
+                  semanticFormatterCallback: (value) =>
+                      '${L10n.of(context).readingPageStyleBgimgBlur} '
+                      '${value.toStringAsFixed(1)}',
                   onChanged: (value) {
                     Prefs().bgimg = Prefs().bgimg.copyWith(blur: value);
                     epubPlayerKey.currentState?.changeBgimgEffect();
@@ -547,10 +602,10 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                 ),
               ),
               SizedBox(
-                width: 36,
+                width: WanxSpace.xxl + WanxSpace.md,
                 child: Text(
                   bgimg.blur.toStringAsFixed(1),
-                  style: TextStyle(fontSize: 12),
+                  style: TextStyle(fontSize: WanxType.caption1),
                   textAlign: TextAlign.end,
                 ),
               ),
@@ -559,10 +614,10 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
           Row(
             children: [
               SizedBox(
-                width: 64,
+                width: WanxSpace.xxl * 2,
                 child: Text(
                   L10n.of(context).readingPageStyleBgimgOpacity,
-                  style: TextStyle(fontSize: 13),
+                  style: TextStyle(fontSize: WanxType.footnote),
                 ),
               ),
               Expanded(
@@ -572,6 +627,9 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                   max: 1.0,
                   divisions: 18,
                   label: '${(bgimg.opacity * 100).round()}%',
+                  semanticFormatterCallback: (value) =>
+                      '${L10n.of(context).readingPageStyleBgimgOpacity} '
+                      '${(value * 100).round()}%',
                   onChanged: (value) {
                     Prefs().bgimg = Prefs().bgimg.copyWith(opacity: value);
                     epubPlayerKey.currentState?.changeBgimgEffect();
@@ -579,10 +637,10 @@ class _BgimgSelectorState extends ConsumerState<BgimgSelector> {
                 ),
               ),
               SizedBox(
-                width: 36,
+                width: WanxSpace.xxl + WanxSpace.md,
                 child: Text(
                   '${(bgimg.opacity * 100).round()}%',
-                  style: TextStyle(fontSize: 12),
+                  style: TextStyle(fontSize: WanxType.caption1),
                   textAlign: TextAlign.end,
                 ),
               ),

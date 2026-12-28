@@ -6,6 +6,7 @@ import 'package:anx_reader/providers/statistic_data.dart';
 import 'package:anx_reader/providers/total_reading_time.dart';
 import 'package:anx_reader/utils/date/convert_seconds.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
 import 'package:flutter/material.dart';
@@ -77,16 +78,20 @@ class PeriodSummaryTile extends StatisticsDashboardTileBase {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(formatted, style: theme.textTheme.headlineSmall),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(formatted, style: theme.textTheme.headlineSmall),
+              ),
               Text(
                   '${(periodSeconds / totalSeconds * 100).toStringAsFixed(1)}%',
                   style: theme.textTheme.labelMedium),
               const Spacer(),
-              LinearProgressIndicator(
-                value: periodSeconds == 0
+              WanxProgressBar(
+                value: periodSeconds == 0 || totalSeconds == 0
                     ? 0
                     : (periodSeconds / totalSeconds).clamp(0, 1).toDouble(),
-                minHeight: 6,
+                semanticLabel: '本周期阅读时长占比',
               ),
             ],
           );

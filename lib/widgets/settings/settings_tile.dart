@@ -126,8 +126,6 @@ class AndroidSettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const scaleFactor = 0.6;
-
     final cantShowAnimation = tileType == SettingsTileType.switchTile
         ? onToggle == null && onPressed == null
         : onPressed == null;
@@ -135,7 +133,7 @@ class AndroidSettingsTile extends StatelessWidget {
     return IgnorePointer(
       ignoring: !enabled,
       child: Material(
-        color: Colors.transparent,
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
         child: InkWell(
           onTap: cantShowAnimation
               ? null
@@ -147,16 +145,19 @@ class AndroidSettingsTile extends StatelessWidget {
                   }
                 },
           highlightColor: Theme.of(context).listTileTheme.selectedColor,
-          child: Row(
+          child: ConstrainedBox(
+            constraints:
+                const BoxConstraints(minHeight: kWanxMinTouchTarget),
+            child: Row(
             children: [
               if (leading != null)
                 Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 8),
+                  padding: const EdgeInsetsDirectional.only(start: WanxSpace.sm),
                   child: IconTheme(
                     data: IconTheme.of(context).copyWith(
                       color: enabled
                           ? Theme.of(context).iconTheme.color
-                          : Theme.of(context).disabledColor,
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
                     child: leading!,
                   ),
@@ -164,10 +165,10 @@ class AndroidSettingsTile extends StatelessWidget {
               Expanded(
                 child: Padding(
                   padding: const EdgeInsetsDirectional.only(
-                    start: 10,
-                    end: 8,
-                    bottom: 19 * scaleFactor,
-                    top: 19 * scaleFactor,
+                    start: WanxSpace.md,
+                    end: WanxSpace.sm,
+                    bottom: WanxSpace.md,
+                    top: WanxSpace.md,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -176,7 +177,7 @@ class AndroidSettingsTile extends StatelessWidget {
                         style: TextStyle(
                           color: enabled
                               ? Theme.of(context).textTheme.bodyLarge!.color!
-                              : Theme.of(context).disabledColor,
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
                           fontSize: WanxType.body,
                           fontWeight: FontWeight.w400,
                         ),
@@ -184,7 +185,7 @@ class AndroidSettingsTile extends StatelessWidget {
                       ),
                       if (value != null)
                         Padding(
-                          padding: const EdgeInsets.only(top: 4.0),
+                          padding: const EdgeInsets.only(top: WanxSpace.xs),
                           child: DefaultTextStyle(
                             style: TextStyle(
                               color: enabled
@@ -192,14 +193,14 @@ class AndroidSettingsTile extends StatelessWidget {
                                       .textTheme
                                       .bodySmall!
                                       .color!
-                                  : Theme.of(context).disabledColor,
+                                  : Theme.of(context).colorScheme.onSurfaceVariant,
                             ),
                             child: value!,
                           ),
                         )
                       else if (description != null)
                         Padding(
-                          padding: const EdgeInsets.only(top: 4.0),
+                          padding: const EdgeInsets.only(top: WanxSpace.xs),
                           child: DefaultTextStyle(
                             style: TextStyle(
                               color: enabled
@@ -207,7 +208,7 @@ class AndroidSettingsTile extends StatelessWidget {
                                       .textTheme
                                       .bodySmall!
                                       .color!
-                                  : Theme.of(context).disabledColor,
+                                  : Theme.of(context).colorScheme.onSurfaceVariant,
                             ),
                             child: description!,
                           ),
@@ -221,45 +222,47 @@ class AndroidSettingsTile extends StatelessWidget {
                   children: [
                     trailing!,
                     Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 8),
+                      padding: const EdgeInsetsDirectional.only(end: WanxSpace.sm),
                       child: Switch(
                         value: initialValue,
                         onChanged: onToggle,
                         activeThumbColor: enabled
                             ? activeSwitchColor
-                            : Theme.of(context).disabledColor,
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
                 )
               else if (tileType == SettingsTileType.switchTile)
                 Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 16, end: 8),
+                  padding: const EdgeInsetsDirectional.only(
+                      start: WanxSpace.lg, end: WanxSpace.sm),
                   child: Switch(
                     value: initialValue,
                     onChanged: onToggle,
                     activeThumbColor: enabled
                         ? activeSwitchColor
-                        : Theme.of(context).disabledColor,
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 )
               else if (tileType == SettingsTileType.navigationTile)
                 Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  padding: const EdgeInsetsDirectional.only(end: WanxSpace.sm),
                   child: trailing ??
                       Icon(
                         Icons.chevron_right_sharp,
                         color: enabled
                             ? Theme.of(context).iconTheme.color
-                            : Theme.of(context).disabledColor,
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                 )
               else if (trailing != null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
                   child: trailing!,
                 )
             ],
+            ),
           ),
         ),
       ),

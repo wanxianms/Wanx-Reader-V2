@@ -11,6 +11,7 @@ import 'package:anx_reader/widgets/reading_page/more_settings/more_settings.dart
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
 import 'dart:async';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class TtsWidget extends StatefulWidget {
   const TtsWidget({super.key, required this.epubPlayerKey});
@@ -79,6 +80,8 @@ class _TtsWidgetState extends State<TtsWidget> {
                   max: 1.0,
                   divisions: 10,
                   label: TtsHandler().volume.toStringAsFixed(1),
+                  semanticFormatterCallback: (value) =>
+                      '${L10n.of(context).ttsVolume} ${value.toStringAsFixed(1)}',
                 ),
               ),
             ],
@@ -101,6 +104,8 @@ class _TtsWidgetState extends State<TtsWidget> {
                   max: 2.0,
                   divisions: 15,
                   label: TtsHandler().pitch.toStringAsFixed(1),
+                  semanticFormatterCallback: (value) =>
+                      '${L10n.of(context).ttsPitch} ${value.toStringAsFixed(1)}',
                 ),
               ),
             ],
@@ -123,6 +128,8 @@ class _TtsWidgetState extends State<TtsWidget> {
                   max: 2.0,
                   divisions: 10,
                   label: TtsHandler().rate.toStringAsFixed(1),
+                  semanticFormatterCallback: (value) =>
+                      '${L10n.of(context).ttsRate} ${value.toStringAsFixed(1)}',
                 ),
               ),
             ],
@@ -131,7 +138,7 @@ class _TtsWidgetState extends State<TtsWidget> {
 
         Widget sliders() {
           return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 5, 20, 0),
+            padding: const EdgeInsets.fromLTRB(WanxSpace.xl20, WanxSpace.xs, WanxSpace.xl20, 0),
             child: Column(
               children: [
                 volume(),
@@ -141,16 +148,24 @@ class _TtsWidgetState extends State<TtsWidget> {
                   children: [
                     Text(L10n.of(context).ttsType),
                     const Spacer(),
-                    GestureDetector(
+                    Semantics(
+                      button: true,
+                      label: '${L10n.of(context).ttsType} '
+                          '${_getTtsServiceLabel(context)}',
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                            minHeight: WanxSpace.xxl + WanxSpace.md),
+                        child: GestureDetector(
                       onTap: () {
                         showModalBottomSheet(
                           context: context,
                           isScrollControlled: true,
+                          showDragHandle: true,
                           builder: (context) {
                             return FractionallySizedBox(
                               heightFactor: 0.7,
                               child: Padding(
-                                padding: const EdgeInsets.only(top: 16.0),
+                                padding: const EdgeInsets.only(top: WanxSpace.lg),
                                 child: const NarrateSettings(),
                               ),
                             );
@@ -160,22 +175,27 @@ class _TtsWidgetState extends State<TtsWidget> {
                           setState(() {});
                         });
                       },
-                      child: Row(
+                      child: ExcludeSemantics(
+                        child: Row(
                         children: [
                           Text(
                             _getTtsServiceLabel(context),
+                            maxLines: 1,
                             style: TextStyle(
                               color: Theme.of(context).colorScheme.primary,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                          const SizedBox(width: 4),
+                          const SizedBox(width: WanxSpace.xs),
                           Icon(
                             Icons.arrow_forward_ios,
-                            size: 14,
+                            size: WanxSpace.lg,
                             color: Theme.of(context).colorScheme.primary,
                           ),
                         ],
+                        ),
+                      ),
+                        ),
                       ),
                     ),
                   ],
@@ -190,6 +210,8 @@ class _TtsWidgetState extends State<TtsWidget> {
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               IconButton(
+                tooltip:
+                    MaterialLocalizations.of(context).previousPageTooltip,
                 onPressed: () async {
                   audioHandler.stop();
                   await widget.epubPlayerKey.currentState!.ttsPrevSection();
@@ -198,12 +220,16 @@ class _TtsWidgetState extends State<TtsWidget> {
                 icon: const Icon(EvaIcons.arrowhead_left),
               ),
               IconButton(
+                tooltip: L10n.of(context).pageTurnActionPrev,
                 onPressed: () {
                   TtsHandler().playPrevious();
                 },
                 icon: const Icon(EvaIcons.chevron_left),
               ),
               IconButton(
+                tooltip: ttsState == TtsStateEnum.playing
+                    ? L10n.of(context).commonPause
+                    : L10n.of(context).ttsNarrator,
                 onPressed: () async {
                   ttsState == TtsStateEnum.playing
                       ? audioHandler.pause()
@@ -214,18 +240,21 @@ class _TtsWidgetState extends State<TtsWidget> {
                     : const Icon(EvaIcons.play_circle_outline),
               ),
               IconButton(
+                tooltip: '停止朗读',
                 onPressed: () {
                   audioHandler.stop();
                 },
                 icon: const Icon(EvaIcons.stop_circle_outline),
               ),
               IconButton(
+                tooltip: L10n.of(context).pageTurnActionNext,
                 onPressed: () {
                   TtsHandler().playNext();
                 },
                 icon: const Icon(EvaIcons.chevron_right),
               ),
               IconButton(
+                tooltip: MaterialLocalizations.of(context).nextPageTooltip,
                 onPressed: () async {
                   audioHandler.stop();
                   await widget.epubPlayerKey.currentState!.ttsNextSection();
@@ -239,11 +268,11 @@ class _TtsWidgetState extends State<TtsWidget> {
 
         Widget stopTimerWidget() {
           return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 5, 20, 0),
+            padding: const EdgeInsets.fromLTRB(WanxSpace.xl20, WanxSpace.xs, WanxSpace.xl20, 0),
             child: Row(
               children: [
                 const Icon(EvaIcons.clock_outline),
-                const SizedBox(width: 10),
+                const SizedBox(width: WanxSpace.md),
                 Expanded(
                   child: Slider(
                     value: stopSeconds / 60,
@@ -279,6 +308,8 @@ class _TtsWidgetState extends State<TtsWidget> {
                     max: 60.0,
                     label: L10n.of(context)
                         .commonMinutesFull((stopSeconds / 60).round()),
+                    semanticFormatterCallback: (value) =>
+                        L10n.of(context).ttsStopAfter(value.round()),
                   ),
                 ),
                 Text(
@@ -290,7 +321,7 @@ class _TtsWidgetState extends State<TtsWidget> {
         }
 
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
+          padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
           child: Column(
             children: [
               widgetTitle(

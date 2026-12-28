@@ -1,3 +1,4 @@
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/tts/base_tts.dart';
 import 'package:anx_reader/service/tts/tts_handler.dart';
@@ -5,6 +6,7 @@ import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class TtsFab extends StatefulWidget {
   const TtsFab({super.key});
@@ -96,23 +98,28 @@ class _TtsFabState extends State<TtsFab> with SingleTickerProviderStateMixin {
                       );
                     },
                     child: Padding(
-                      padding: const EdgeInsets.only(right: 8.0),
+                      padding: const EdgeInsets.only(right: WanxSpace.sm),
                       child: FilledContainer(
                         color:
                             Theme.of(context).colorScheme.surfaceContainerHigh,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 6.0, vertical: 4.0),
+                              horizontal: WanxSpace.sm, vertical: WanxSpace.xs),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               _ActionButton(
+                                tooltip:
+                                    L10n.of(context).pageTurnActionPrev,
                                 icon: EvaIcons.chevron_left,
                                 onPressed: () {
                                   TtsHandler().playPrevious();
                                 },
                               ),
                               _ActionButton(
+                                tooltip: isPlaying
+                                    ? L10n.of(context).commonPause
+                                    : L10n.of(context).ttsNarrator,
                                 icon: isPlaying
                                     ? EvaIcons.pause_circle_outline
                                     : EvaIcons.play_circle_outline,
@@ -125,12 +132,17 @@ class _TtsFabState extends State<TtsFab> with SingleTickerProviderStateMixin {
                                 },
                               ),
                               _ActionButton(
+                                tooltip:
+                                    L10n.of(context).pageTurnActionNext,
                                 icon: EvaIcons.chevron_right,
                                 onPressed: () {
                                   TtsHandler().playNext();
                                 },
                               ),
                               _ActionButton(
+                                // No stop key in l10n yet; matches the
+                                // existing hardcoded reader tooltips.
+                                tooltip: '停止朗读',
                                 icon: EvaIcons.stop_circle_outline,
                                 onPressed: () {
                                   audioHandler.stop();
@@ -147,7 +159,7 @@ class _TtsFabState extends State<TtsFab> with SingleTickerProviderStateMixin {
                   // nesting inside the reading page's own Hero animation.
                   FloatingActionButton(
                     heroTag: null,
-                    mini: true,
+                    tooltip: L10n.of(context).settingsNarrateVoice,
                     onPressed: _toggleExpanded,
                     elevation: 4,
                     child: AnimatedSwitcher(
@@ -156,14 +168,14 @@ class _TtsFabState extends State<TtsFab> with SingleTickerProviderStateMixin {
                           ? const Icon(
                               Icons.close,
                               key: ValueKey('close'),
-                              size: 20,
+                              size: WanxSpace.xl20,
                             )
                           : Icon(
                               isPlaying
                                   ? EvaIcons.pause_circle_outline
                                   : EvaIcons.play_circle_outline,
                               key: ValueKey('tts_state'),
-                              size: 20,
+                              size: WanxSpace.xl20,
                             ),
                     ),
                   ),
@@ -181,18 +193,20 @@ class _ActionButton extends StatelessWidget {
   const _ActionButton({
     required this.icon,
     required this.onPressed,
+    required this.tooltip,
   });
 
   final IconData icon;
   final VoidCallback onPressed;
+  final String tooltip;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      icon: Icon(icon, size: 22),
+      icon: Icon(icon, size: WanxSpace.xl),
       onPressed: onPressed,
-      splashRadius: 20,
-      visualDensity: VisualDensity.compact,
+      tooltip: tooltip,
+      splashRadius: WanxSpace.xl20,
       color: Theme.of(context).colorScheme.onSurface,
     );
   }

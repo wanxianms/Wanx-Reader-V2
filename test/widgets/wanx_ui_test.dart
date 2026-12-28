@@ -180,6 +180,16 @@ void main() {
           greaterThanOrEqualTo(4.5));
     });
 
+    test('icon size and spacing tokens stay on scale', () {
+      expect(WanxIconSize.standard, 24);
+      expect(WanxIconSize.xs, greaterThanOrEqualTo(16));
+      expect(kWanxMinTouchTarget, greaterThanOrEqualTo(44));
+      expect(WanxType.caption2, greaterThanOrEqualTo(11));
+      for (final v in [WanxSpace.xs, WanxSpace.sm, WanxSpace.md, WanxSpace.lg, WanxSpace.xl, WanxSpace.xxl]) {
+        expect(v % 4, 0);
+      }
+    });
+
     testWidgets('state view survives large text scaling', (tester) async {
       await tester.pumpWidget(
         MaterialApp(

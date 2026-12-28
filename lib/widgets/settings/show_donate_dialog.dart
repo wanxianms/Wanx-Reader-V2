@@ -10,6 +10,10 @@ void showDonateDialog(BuildContext context) {
       content: Text(L10n.of(context).appDonateTips),
       actions: [
         TextButton(
+          onPressed: () => SmartDialog.dismiss(),
+          child: Text(L10n.of(context).commonCancel),
+        ),
+        TextButton(
           onPressed: () {
             launchUrl(
               Uri.parse('https://github.com/wanxianms/Wanx-Reader-V2'),

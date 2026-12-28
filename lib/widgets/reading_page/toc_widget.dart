@@ -3,6 +3,7 @@ import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/widgets/reading_page/widgets/book_toc.dart';
 import 'package:anx_reader/widgets/reading_page/widgets/bookmark.dart';
 import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class TocWidget extends StatefulWidget {
   const TocWidget({
@@ -49,7 +50,7 @@ class _TocWidgetState extends State<TocWidget>
         ),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.all(16.0),
+            padding: const EdgeInsets.all(WanxSpace.lg),
             child: TabBarView(
               controller: _tabController,
               children: [

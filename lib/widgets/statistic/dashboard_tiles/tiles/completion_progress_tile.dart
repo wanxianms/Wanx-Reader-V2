@@ -2,6 +2,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/providers/reading_completion_provider.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
@@ -55,7 +56,7 @@ class _CompletionContent extends StatelessWidget {
     return Row(
       children: [
         _CompletionRing(percentage: average),
-        const SizedBox(width: 12),
+        const SizedBox(width: WanxSpace.md),
         Expanded(
           child: books.isEmpty
               ? Center(
@@ -97,13 +98,15 @@ class _CompletionContent extends StatelessWidget {
                             );
                           },
                           separatorBuilder: (_, __) =>
-                              const Divider(height: 12, thickness: 0.4),
+                              const Divider(height: WanxSpace.md, thickness: 0.4),
                         ),
                       ),
                     ),
                     Text(
                       l10n.tileCompletionProgressMotivation,
                       style: theme.textTheme.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -122,7 +125,10 @@ class _CompletionRing extends StatelessWidget {
   Widget build(BuildContext context) {
     final normalized = percentage.clamp(0, 1);
     final theme = Theme.of(context);
-    return SizedBox(
+    return Semantics(
+      label:
+          '平均阅读进度 ${(normalized * 100).toStringAsFixed(0)}%',
+      child: SizedBox(
       width: 120,
       height: 120,
       child: Stack(
@@ -149,6 +155,7 @@ class _CompletionRing extends StatelessWidget {
             ],
           ),
         ],
+      ),
       ),
     );
   }

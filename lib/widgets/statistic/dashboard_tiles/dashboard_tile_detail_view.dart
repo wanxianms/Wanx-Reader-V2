@@ -1,5 +1,6 @@
 import 'dart:ui';
 
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,15 +83,21 @@ class _DashboardTileDetailViewState
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Stack(
       children: [
         // Backdrop with blur
-        GestureDetector(
+        Semantics(
+          button: true,
+          label: '关闭卡片详情',
+          child: GestureDetector(
           onTap: () => Navigator.of(context).pop(),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
             decoration: BoxDecoration(
-              color: Colors.black.withValues(
+              color: Theme.of(context).colorScheme.scrim.withValues(
                   alpha: 0.4 * (widget.animationValue * _blurSigma / 10.0)),
             ),
             child: BackdropFilter(
@@ -99,17 +106,19 @@ class _DashboardTileDetailViewState
                 sigmaY: _blurSigma,
               ),
               child: Container(
-                color: Colors.transparent,
+                color: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
               ),
             ),
+          ),
           ),
         ),
 
         // Draggable card
         AnimatedPositioned(
-          duration:
-              _isDragging ? Duration.zero : const Duration(milliseconds: 300),
-          curve: Curves.elasticOut,
+          duration: _isDragging || reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
           left: MediaQuery.of(context).size.width / 2 -
               widget.tile.flipSize(context).width / 2 +
               _dragOffset.dx,
@@ -124,6 +133,15 @@ class _DashboardTileDetailViewState
               tag: widget.heroTag,
               child: widget.tile.buildFlipSide(context, ref),
             ),
+          ),
+        ),
+        Positioned(
+          top: MediaQuery.paddingOf(context).top + WanxSpace.sm,
+          right: WanxSpace.lg,
+          child: IconButton.filledTonal(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close),
           ),
         ),
       ],

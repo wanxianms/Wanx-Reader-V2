@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/main.dart';
 
@@ -14,16 +15,28 @@ Future<dynamic> showSimpleDialog(
       });
 }
 
-Widget dialogOption(String name, String value, Function saveToPrefs) {
+Widget dialogOption(String name, String value, Function saveToPrefs,
+    {bool selected = false}) {
   final context = navigatorKey.currentContext!;
   return SimpleDialogOption(
     onPressed: () async {
       saveToPrefs(value);
       Navigator.pop(context);
     },
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Text(name),
+    child: Semantics(
+      selected: selected,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: kWanxMinTouchTarget),
+        child: Row(
+          children: [
+            Expanded(child: Text(name)),
+            if (selected)
+              Icon(Icons.check,
+                  size: WanxIconSize.md,
+                  color: Theme.of(context).colorScheme.primary),
+          ],
+        ),
+      ),
     ),
   );
 }

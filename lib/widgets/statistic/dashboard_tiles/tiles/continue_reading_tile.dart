@@ -5,6 +5,7 @@ import 'package:anx_reader/service/book.dart';
 import 'package:anx_reader/utils/date/relative_time_formatter.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/common/async_skeleton_wrapper.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_base.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_metadata.dart';
 import 'package:anx_reader/widgets/statistic/dashboard_tiles/dashboard_tile_registry.dart';
@@ -102,10 +103,10 @@ class _ContinueReadingContent extends StatelessWidget {
           child: BookCover(
             book: book,
             width: 60,
-            radius: 8,
+            radius: WanxRadius.sm,
           ),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: WanxSpace.md),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -117,22 +118,23 @@ class _ContinueReadingContent extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.titleMedium,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: WanxSpace.xs),
               Text(
                 book.author,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: WanxSpace.xs),
               Text(
                 subtitle,
                 style: theme.textTheme.labelSmall,
               ),
-              const SizedBox(height: 6),
-              LinearProgressIndicator(
-                value: book.readingPercentage.clamp(0, 1),
-                minHeight: 6,
+              const SizedBox(height: WanxSpace.sm),
+              WanxProgressBar(
+                value: book.readingPercentage.clamp(0, 1).toDouble(),
+                semanticLabel:
+                    '阅读进度 ${(book.readingPercentage * 100).clamp(0, 100).toStringAsFixed(0)}%',
               ),
             ],
           ),
@@ -153,8 +155,8 @@ class _EmptyState extends StatelessWidget {
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        const Icon(Icons.menu_book_outlined, size: 32),
-        const SizedBox(height: 8),
+        const Icon(Icons.menu_book_outlined, size: WanxIconSize.xl),
+        const SizedBox(height: WanxSpace.sm),
         Text(
           l10n.tileContinueReadingEmptyState,
           style: Theme.of(context).textTheme.bodyMedium,

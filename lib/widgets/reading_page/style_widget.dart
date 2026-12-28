@@ -20,6 +20,7 @@ import 'package:anx_reader/page/book_player/epub_player.dart';
 import 'package:anx_reader/widgets/reading_page/widgets/bgimg_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 enum PageTurn {
   noAnimation,
@@ -54,9 +55,9 @@ class PageTurnStyleMenu extends StatelessWidget {
     return DropdownMenu<PageTurn>(
       label: Text(L10n.of(context).readingPagePageTurningMethod),
       initialSelection: Prefs().pageTurnStyle,
-      expandedInsets: const EdgeInsets.only(right: 5),
+      expandedInsets: const EdgeInsets.only(right: WanxSpace.xs),
       inputDecorationTheme: InputDecorationTheme(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(50)),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(WanxRadius.pill)),
       ),
       onSelected: (PageTurn? value) {
         if (value != null) {
@@ -96,12 +97,12 @@ class StyleWidgetState extends State<StyleWidget> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+      padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
       child: Column(
         children: [
           widgetTitle(L10n.of(context).readingPageStyle, ReadingSettings.theme),
           sliders(),
-          const SizedBox(height: 10),
+          const SizedBox(height: WanxSpace.md),
           fontAndPageTurn(),
           const Divider(),
           Row(
@@ -109,7 +110,7 @@ class StyleWidgetState extends State<StyleWidget> {
               Expanded(child: themeSelector()),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: WanxSpace.md),
                 ),
                 onPressed: () {
                   widget.setCurrentPage(const BgimgSelector());
@@ -198,11 +199,11 @@ class StyleWidgetState extends State<StyleWidget> {
       Expanded(
         child: DropdownMenu<FontModel>(
           label: Text(L10n.of(context).font),
-          expandedInsets: const EdgeInsets.only(left: 5),
+          expandedInsets: const EdgeInsets.only(left: WanxSpace.xs),
           initialSelection: font,
           inputDecorationTheme: InputDecorationTheme(
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(50),
+              borderRadius: BorderRadius.circular(WanxRadius.pill),
             ),
           ),
           onSelected: (FontModel? font) async {
@@ -238,7 +239,7 @@ class StyleWidgetState extends State<StyleWidget> {
 
   Padding sliders() {
     return Padding(
-      padding: const EdgeInsets.all(3.0),
+      padding: const EdgeInsets.all(WanxSpace.xs),
       child: Column(
         children: [
           fontSizeSlider(),
@@ -258,7 +259,7 @@ class StyleWidgetState extends State<StyleWidget> {
         ),
         Expanded(
           child: Slider(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
               value: bookStyle.lineHeight,
               onChanged: enabled
                   ? (double value) {
@@ -273,7 +274,10 @@ class StyleWidgetState extends State<StyleWidget> {
               min: 0,
               max: 3,
               divisions: 10,
-              label: (bookStyle.lineHeight / 3 * 10).round().toString()),
+              label: (bookStyle.lineHeight / 3 * 10).round().toString(),
+              semanticFormatterCallback: (value) =>
+                  '${L10n.of(context).readingPageLineSpacing} '
+                  '${(value / 3 * 10).round()}'),
         ),
         IconAndText(
           icon: const Icon(Icons.height),
@@ -281,7 +285,7 @@ class StyleWidgetState extends State<StyleWidget> {
         ),
         Expanded(
           child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
             value: bookStyle.paragraphSpacing,
             onChanged: enabled
                 ? (double value) {
@@ -296,6 +300,9 @@ class StyleWidgetState extends State<StyleWidget> {
             max: 5,
             divisions: 10,
             label: (bookStyle.paragraphSpacing / 5 * 10).round().toString(),
+            semanticFormatterCallback: (value) =>
+                '${L10n.of(context).readingPageParagraphSpacing} '
+                '${(value / 5 * 10).round()}',
           ),
         ),
       ],
@@ -326,6 +333,9 @@ class StyleWidgetState extends State<StyleWidget> {
             max: 3.0,
             divisions: 25,
             label: bookStyle.fontSize.toStringAsFixed(2),
+            semanticFormatterCallback: (value) =>
+                '${L10n.of(context).readingPageFontSize} '
+                '${value.toStringAsFixed(2)}',
           ),
         ),
       ],
@@ -333,8 +343,10 @@ class StyleWidgetState extends State<StyleWidget> {
   }
 
   SizedBox themeSelector() {
-    const size = 40.0;
-    const paddingSize = 5.0;
+    // 44pt swatch + 4pt padding keeps each theme target >= 44pt
+    // (accessibility.md control size) without crowding the row.
+    const size = WanxSpace.xxl + WanxSpace.md;
+    const paddingSize = WanxSpace.xs;
     EdgeInsetsGeometry padding = const EdgeInsets.all(paddingSize);
     return SizedBox(
       height: size + paddingSize * 2,
@@ -350,13 +362,16 @@ class StyleWidgetState extends State<StyleWidget> {
                   padding: padding,
                   width: size,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(50),
+                    borderRadius: BorderRadius.circular(WanxRadius.pill),
                     border: Border.all(
-                      color: Colors.black45,
+                      color: Theme.of(context).colorScheme.outline,
                       width: 1,
                     ),
                   ),
-                  child: InkWell(
+                  child: Semantics(
+                    button: true,
+                    label: '${L10n.of(context).readingPageTheme} +',
+                    child: InkWell(
                     onTap: () async {
                       int currId = await themeDao.insertTheme(ReadTheme(
                           backgroundColor: 'ff121212',
@@ -373,8 +388,9 @@ class StyleWidgetState extends State<StyleWidget> {
                     },
                     child: Icon(Icons.add,
                         size: size / 2,
-                        color: Color(int.parse('0x${'ffcccccc'}'))),
-                  )),
+                        color:
+                            Theme.of(context).colorScheme.onSurfaceVariant),
+                  ))),
             );
           }
           // theme list
@@ -385,17 +401,22 @@ class StyleWidgetState extends State<StyleWidget> {
               decoration: BoxDecoration(
                 color: Color(
                     int.parse('0x${widget.themes[index].backgroundColor}')),
-                borderRadius: BorderRadius.circular(50),
+                borderRadius: BorderRadius.circular(WanxRadius.pill),
                 border: Border.all(
                   color: index + 1 == currentThemeId
-                      ? Theme.of(context).primaryColor
-                      : Colors.black45,
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.outline,
                   width: index + 1 == currentThemeId ? 3 : 1,
                 ),
               ),
               height: size,
               width: size,
-              child: InkWell(
+              child: Semantics(
+                button: true,
+                selected: index + 1 == currentThemeId,
+                label:
+                    '${L10n.of(context).readingPageTheme} ${index + 1}',
+                child: InkWell(
                 onTap: () {
                   Prefs().saveReadThemeToPrefs(widget.themes[index]);
                   widget.epubPlayerKey.currentState!
@@ -426,10 +447,11 @@ class StyleWidgetState extends State<StyleWidget> {
                     style: TextStyle(
                       color: Color(
                           int.parse('0x${widget.themes[index].textColor}')),
-                      fontSize: size / 3,
+                      fontSize: WanxType.subhead,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
+                ),
                 ),
               ),
             ),
@@ -467,6 +489,7 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
   Widget build(BuildContext context) {
     return Row(children: [
       IconButton(
+        tooltip: L10n.of(context).readingPageStyleBackground,
         onPressed: () async {
           String? pickingColor =
               await showColorPickerDialog(readTheme.backgroundColor);
@@ -478,10 +501,11 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
           }
         },
         icon: Icon(Icons.circle,
-            size: 80,
+            size: WanxSpace.xxl * 2 + WanxSpace.lg,
             color: Color(int.parse('0x${readTheme.backgroundColor}'))),
       ),
       IconButton(
+          tooltip: L10n.of(context).readingPageTheme,
           onPressed: () async {
             String? pickingColor =
                 await showColorPickerDialog(readTheme.textColor);
@@ -493,11 +517,12 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
             }
           },
           icon: Icon(Icons.text_fields,
-              size: 60, color: Color(int.parse('0x${readTheme.textColor}')))),
+              size: WanxSpace.xxl * 2 - WanxSpace.xs, color: Color(int.parse('0x${readTheme.textColor}')))),
       const Expanded(
         child: SizedBox(),
       ),
       IconButton(
+        tooltip: L10n.of(context).commonDelete,
         onPressed: () {
           themeDao.deleteTheme(readTheme.id!);
           widget.setCurrentPage(const SizedBox(height: 1));
@@ -505,7 +530,7 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
         },
         icon: const Icon(
           Icons.delete,
-          size: 40,
+          size: WanxSpace.xxl + WanxSpace.sm,
         ),
       ),
     ]);
@@ -518,6 +543,7 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
       context: navigatorKey.currentState!.overlay!.context,
       builder: (BuildContext context) {
         return AlertDialog(
+          title: Text(L10n.of(context).readingPageTheme),
           content: SingleChildScrollView(
             child: ColorPicker(
               hexInputBar: true,
@@ -530,13 +556,13 @@ class _ThemeChangeWidgetState extends State<ThemeChangeWidget> {
           ),
           actions: <Widget>[
             TextButton(
-              child: const Text('Cancel'),
+              child: Text(L10n.of(context).commonCancel),
               onPressed: () {
                 Navigator.of(context).pop();
               },
             ),
             TextButton(
-              child: const Text('OK'),
+              child: Text(L10n.of(context).commonConfirm),
               onPressed: () {
                 Navigator.of(context).pop(pickedColor.value.toRadixString(16));
               },

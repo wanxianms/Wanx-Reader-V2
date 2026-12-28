@@ -8,6 +8,7 @@ import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:anx_reader/widgets/reading_page/more_settings/custom_css_editor.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 // Reusable style slider widget that can be disabled
 class StyleSlider extends StatelessWidget {
@@ -44,13 +45,14 @@ class StyleSlider extends StatelessWidget {
         ),
         Expanded(
           child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
             value: value,
             onChanged: enabled ? onChanged : null,
             min: min,
             max: max,
             divisions: divisions,
             label: labelFormatter(value),
+            semanticFormatterCallback: (v) => '$label ${labelFormatter(v)}',
           ),
         ),
       ],
@@ -166,7 +168,7 @@ class _StyleSettingsState extends State<StyleSettings> {
               ),
         Expanded(
           child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
             value: bookStyle.topMargin,
             onChanged: (double value) {
               setState(() {
@@ -179,6 +181,9 @@ class _StyleSettingsState extends State<StyleSettings> {
             max: 200,
             divisions: 10,
             label: (bookStyle.topMargin / 20).toStringAsFixed(0),
+            semanticFormatterCallback: (v) =>
+                '${Prefs().writingMode == WritingModeEnum.verticalRl ? L10n.of(context).readingPageRightMargin : L10n.of(context).readingPageTopMargin} '
+                '${(v / 20).toStringAsFixed(0)}',
           ),
         ),
         Prefs().writingMode == WritingModeEnum.verticalRl
@@ -192,7 +197,7 @@ class _StyleSettingsState extends State<StyleSettings> {
               ),
         Expanded(
           child: Slider(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
             value: bookStyle.bottomMargin,
             onChanged: (double value) {
               setState(() {
@@ -205,6 +210,9 @@ class _StyleSettingsState extends State<StyleSettings> {
             max: 200,
             divisions: 10,
             label: (bookStyle.bottomMargin / 20).toStringAsFixed(0),
+            semanticFormatterCallback: (v) =>
+                '${Prefs().writingMode == WritingModeEnum.verticalRl ? L10n.of(context).readingPageLeftMargin : L10n.of(context).readingPageBottomMargin} '
+                '${(v / 20).toStringAsFixed(0)}',
           ),
         ),
       ]);
@@ -282,15 +290,23 @@ class _StyleSettingsState extends State<StyleSettings> {
       ];
 
       return StatefulBuilder(
-        builder: (context, setState) => Row(
+        builder: (context, setState) => Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: WanxSpace.md,
+          runSpacing: WanxSpace.sm,
           children: [
-            Icon(Icons.format_align_left,
-                color: Theme.of(context).colorScheme.onSurfaceVariant),
-            const SizedBox(width: 12),
-            Text(L10n.of(context).textAlignment),
-            const Spacer(),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.format_align_left,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+                const SizedBox(width: WanxSpace.md),
+                Text(L10n.of(context).textAlignment),
+              ],
+            ),
             DropdownMenu<TextAlignmentEnum>(
-              width: 140,
+              width: WanxSpace.xxl * 4 + WanxSpace.md,
               initialSelection: Prefs().textAlignment,
               inputDecorationTheme: InputDecorationTheme(
                 isDense: false,
@@ -334,13 +350,13 @@ class _StyleSettingsState extends State<StyleSettings> {
     }
 
     return Container(
-      padding: const EdgeInsets.all(8.0),
+      padding: const EdgeInsets.all(WanxSpace.sm),
       child: Column(
         children: [
           useBookStylesSwitch(),
           const Divider(),
           sliders(),
-          const SizedBox(height: 16),
+          const SizedBox(height: WanxSpace.lg),
           const Divider(),
           textAlignment(),
           CustomCSSEditor(),
