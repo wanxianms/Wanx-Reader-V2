@@ -62,7 +62,7 @@ class _PreviewReaderPageState extends State<PreviewReaderPage> {
   final _scrollController = ScrollController();
   bool _loading = true;
   String? _error;
-  double _fontSize = 17;
+  double _fontSize = WanxType.body;
 
   int get _chapterIndex => _previewIndexes[_position];
   SourceChapter get _chapter => widget.chapters[_chapterIndex];
@@ -195,8 +195,12 @@ class _PreviewReaderPageState extends State<PreviewReaderPage> {
         .toList();
     return ListView.builder(
       controller: _scrollController,
-      padding: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.xl),
+      padding: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.md,
+          right: WanxSpace.page,
+          bottom: WanxSpace.xl,
+      ),
       itemCount: paragraphs.length + 1,
       itemBuilder: (context, i) {
         if (i == 0) {
@@ -205,7 +209,9 @@ class _PreviewReaderPageState extends State<PreviewReaderPage> {
             child: Text(
               _chapter.title,
               style: theme.textTheme.titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w700, height: 1.4),
+                  ?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      height: WanxType.leadingTitle3),
             ),
           );
         }
@@ -217,7 +223,22 @@ class _PreviewReaderPageState extends State<PreviewReaderPage> {
             child: Image.network(
               image.group(1)!,
               fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              semanticLabel: '章节插图',
+              errorBuilder: (_, __, ___) => Row(
+                children: [
+                  Icon(Icons.image_not_supported_outlined,
+                      size: WanxIconSize.md,
+                      color: theme.colorScheme.onSurfaceVariant),
+                  const SizedBox(width: WanxSpace.sm),
+                  Expanded(
+                    child: Text(
+                      '插图加载失败，正文不受影响。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         }
@@ -225,7 +246,11 @@ class _PreviewReaderPageState extends State<PreviewReaderPage> {
           padding: const EdgeInsets.only(bottom: WanxSpace.md),
           child: Text(
             paragraph,
-            style: TextStyle(fontSize: _fontSize, height: 1.8),
+            style: TextStyle(
+                fontSize: _fontSize,
+                height: 1.8,
+                color: theme.colorScheme.onSurface,
+              ),
           ),
         );
       },
@@ -237,8 +262,12 @@ class _PreviewReaderPageState extends State<PreviewReaderPage> {
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(
-            WanxSpace.page, WanxSpace.sm, WanxSpace.page, WanxSpace.md),
+        padding: const EdgeInsets.only(
+            left: WanxSpace.page,
+            top: WanxSpace.sm,
+            right: WanxSpace.page,
+            bottom: WanxSpace.md,
+        ),
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerLow,
           border: Border(

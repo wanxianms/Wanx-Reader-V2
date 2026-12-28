@@ -25,6 +25,7 @@ import 'package:anx_reader/enums/bgimg_fit.dart';
 import 'package:anx_reader/enums/code_highlight_theme.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/models/bgimg.dart';
@@ -659,7 +660,8 @@ class Prefs extends ChangeNotifier {
       prefs.setBool('openBookAnimation', false);
     }
     SmartDialog.config.custom = SmartConfigCustom(
-      maskColor: Colors.black.withAlpha(35),
+      // Dialog scrim (modal dimming), not a content colour.
+      maskColor: WanxSemantic.labelLight.withAlpha(35),
       useAnimation: !status,
       animationType: SmartAnimationType.centerFade_otherSlide,
     );
@@ -1342,7 +1344,7 @@ class Prefs extends ChangeNotifier {
             MediaQuery.of(navigatorKey.currentContext!).padding.bottom,
         leftMargin: prefs.getDouble('pageHeaderLeftMargin') ?? 20,
         rightMargin: prefs.getDouble('pageHeaderRightMargin') ?? 20,
-        fontSize: prefs.getDouble('pageHeaderFontSize') ?? 10,
+        fontSize: prefs.getDouble('pageHeaderFontSize') ?? WanxType.caption2,
       ),
       footer: ReadingInfoSectionModel(
         left: _decodeReadingInfoEnum(
@@ -1361,7 +1363,7 @@ class Prefs extends ChangeNotifier {
             MediaQuery.of(navigatorKey.currentContext!).padding.bottom,
         leftMargin: prefs.getDouble('pageFooterLeftMargin') ?? 20,
         rightMargin: prefs.getDouble('pageFooterRightMargin') ?? 20,
-        fontSize: prefs.getDouble('pageFooterFontSize') ?? 10,
+        fontSize: prefs.getDouble('pageFooterFontSize') ?? WanxType.caption2,
       ),
     );
   }

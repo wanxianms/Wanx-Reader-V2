@@ -176,8 +176,12 @@ class _DownloadTaskDetailPageState
     final active = bookDownloadManager.runtimeTaskFor(record)?.running ??
         false;
     return Card(
-      margin: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.sm),
+      margin: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.md,
+          right: WanxSpace.page,
+          bottom: WanxSpace.sm,
+      ),
       child: Padding(
         padding: const EdgeInsets.all(WanxSpace.md),
         child: Column(
@@ -209,7 +213,7 @@ class _DownloadTaskDetailPageState
                         ),
                       ),
                       if (record.author.isNotEmpty) ...[
-                        const SizedBox(height: 2),
+                        const SizedBox(height: WanxSpace.xs),
                         WanxMetaLine(
                             icon: Icons.person_outline,
                             text: record.author),
@@ -266,7 +270,7 @@ class _DownloadTaskDetailPageState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(Icons.error_outline,
-                      size: 16, color: theme.colorScheme.error),
+                      size: WanxIconSize.xs, color: theme.colorScheme.error),
                   const SizedBox(width: WanxSpace.xs),
                   Expanded(
                     child: SelectableText(
@@ -418,7 +422,15 @@ class _DownloadTaskDetailPageState
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _header(context, record, status, doneCount, failedCount),
+                    // Flexible + scroll: at large text sizes the
+                    // header scrolls internally instead of pushing
+                    // the chapter list off screen / overflowing.
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: _header(
+                            context, record, status, doneCount, failedCount),
+                      ),
+                    ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
                           horizontal: WanxSpace.page),

@@ -22,6 +22,7 @@ import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/windows_close_handoff.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/utils/window_position_validator.dart';
 import 'package:anx_reader/providers/sync.dart';
 import 'package:audio_service/audio_service.dart';
@@ -84,7 +85,8 @@ Future<void> main() async {
   );
 
   SmartDialog.config.custom = SmartConfigCustom(
-    maskColor: Colors.black.withAlpha(35),
+    // Dialog scrim (modal dimming), not a content colour.
+    maskColor: WanxSemantic.labelLight.withAlpha(35),
     useAnimation: !Prefs().eInkMode,
     animationType: SmartAnimationType.centerFade_otherSlide,
   );

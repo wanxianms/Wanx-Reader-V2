@@ -419,8 +419,12 @@ class SearchBookTile extends StatelessWidget {
       '打开详情',
     ].join('，');
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.xs),
+      padding: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.xs,
+          right: WanxSpace.page,
+          bottom: WanxSpace.xs,
+      ),
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: Semantics(
@@ -457,7 +461,7 @@ class SearchBookTile extends StatelessWidget {
                                   ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             if (meta.isNotEmpty) ...[
-                              const SizedBox(height: 2),
+                              const SizedBox(height: WanxSpace.xs),
                               Text(
                                 meta,
                                 maxLines: 1,
@@ -491,7 +495,7 @@ class SearchBookTile extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall?.copyWith(
                                     color: theme.colorScheme.onSurfaceVariant,
-                                    height: 1.4),
+                                    height: WanxType.leadingFootnote),
                               ),
                             ],
                           ],

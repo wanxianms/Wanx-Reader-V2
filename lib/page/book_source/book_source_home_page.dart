@@ -91,10 +91,17 @@ class _BookSourceHomePageState extends State<BookSourceHomePage>
             const Tab(icon: Icon(Icons.explore_outlined), text: '发现'),
             const Tab(icon: Icon(Icons.rss_feed), text: '书源管理'),
             Tab(
-              icon: Badge(
-                isLabelVisible: _activeDownloads > 0,
-                label: Text('$_activeDownloads'),
-                child: const Icon(Icons.download_outlined),
+              icon: Semantics(
+                label: _activeDownloads > 0
+                    ? '$_activeDownloads 个下载任务进行中'
+                    : null,
+                child: ExcludeSemantics(
+                  child: Badge(
+                    isLabelVisible: _activeDownloads > 0,
+                    label: Text('$_activeDownloads'),
+                    child: const Icon(Icons.download_outlined),
+                  ),
+                ),
               ),
               text: '下载',
             ),

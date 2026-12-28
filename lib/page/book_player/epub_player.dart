@@ -38,6 +38,7 @@ import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/webView/epub_webview.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/utils/webView/epub_webview_controller.dart';
 import 'package:anx_reader/utils/webView/gererate_url.dart';
 import 'package:anx_reader/utils/webView/webview_console_message.dart';
@@ -531,14 +532,18 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
       builder: (dialogContext) {
         final l10n = L10n.of(dialogContext);
         return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(WanxRadius.xl),
+          ),
           title: Text(l10n.readingPageOpenExternalLinkTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(l10n.readingPageOpenExternalLinkMessage),
-              const SizedBox(height: 8),
-              SelectableText(link),
+              const SizedBox(height: WanxSpace.sm),
+              SelectableText(link,
+                  style: Theme.of(dialogContext).textTheme.bodySmall),
             ],
           ),
           actions: [
@@ -546,7 +551,7 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
               onPressed: () => Navigator.of(dialogContext).pop(false),
               child: Text(l10n.commonCancel),
             ),
-            TextButton(
+            FilledButton(
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: Text(l10n.readingPageOpenExternalLinkAction),
             ),
@@ -1023,15 +1028,17 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
 
   Widget _buildHistoryCapsule() {
     final l10n = L10n.of(context);
-    final buttonColor = Color(int.parse('0x$textColor')).withAlpha(200);
+    // Capsule sits on a themed glass surface, so its labels use the
+    // themed on-surface colour (contrast in both appearances),
+    // not the book page's text colour.
+    final buttonColor = Theme.of(context).colorScheme.onSurface;
 
     // Common button style for all history navigation buttons
     final buttonStyle = TextButton.styleFrom(
-      minimumSize: const Size(0, 32),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
+      minimumSize: const Size(0, WanxSpace.xxl + WanxSpace.md),
+      padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg, vertical: 0),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(32),
+        borderRadius: BorderRadius.circular(WanxRadius.glass),
       ),
     );
 
@@ -1039,8 +1046,8 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     Widget createHistoryButton(
         IconData icon, String label, VoidCallback onPressed) {
       return TextButton.icon(
-        icon: Icon(icon, size: 18, color: buttonColor),
-        label: Text(label, style: TextStyle(color: buttonColor, fontSize: 14)),
+        icon: Icon(icon, size: WanxSpace.xl20, color: buttonColor),
+        label: Text(label, style: TextStyle(color: buttonColor, fontSize: WanxType.subhead)),
         onPressed: onPressed,
         style: buttonStyle,
       );
@@ -1073,27 +1080,30 @@ class EpubPlayerState extends ConsumerState<EpubPlayer>
     return Align(
       alignment: Alignment.bottomCenter,
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 40),
+        padding: const EdgeInsets.only(bottom: WanxSpace.xxl + WanxSpace.sm),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(32),
+          borderRadius: BorderRadius.circular(WanxRadius.glass),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 10.0, sigmaY: 10.0),
             child: Container(
-              height: 32,
+              height: WanxSpace.xxl + WanxSpace.md,
               decoration: BoxDecoration(
                 color: Theme.of(context)
                     .colorScheme
                     .surfaceContainer
                     .withAlpha(123),
-                borderRadius: BorderRadius.circular(32),
+                borderRadius: BorderRadius.circular(WanxRadius.glass),
                 border: Border.all(
                   color: Theme.of(context).colorScheme.outline,
                   width: 0.5,
                 ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: buttons,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: buttons,
+                ),
               ),
             ),
           ),

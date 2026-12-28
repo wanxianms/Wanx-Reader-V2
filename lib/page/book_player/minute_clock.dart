@@ -62,9 +62,15 @@ class _MinuteClockState extends State<MinuteClock> {
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      _currentTime,
-      style: widget.textStyle,
+    return Semantics(
+      label: _currentTime,
+      child: ExcludeSemantics(
+        child: Text(
+          _currentTime,
+          style: widget.textStyle,
+          maxLines: 1,
+        ),
+      ),
     );
   }
 }

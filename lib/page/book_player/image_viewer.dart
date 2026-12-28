@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/utils/save_img.dart';
 import 'package:anx_reader/utils/get_path/get_temp_dir.dart';
 import 'package:anx_reader/utils/log/common.dart';
@@ -9,6 +10,7 @@ import 'package:anx_reader/utils/share_file.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:photo_view/photo_view.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ImageViewer extends StatefulWidget {
   final String image;
@@ -63,7 +65,13 @@ class _ImageViewerState extends State<ImageViewer> {
       imgType = parts[0].split('/')[1].split(';')[0];
     } catch (e) {
       AnxLog.severe('Error decoding image: $e');
-      return const Center(child: Text('Error'));
+      return Scaffold(
+        body: WanxStateView(
+          icon: Icons.broken_image_outlined,
+          title: widget.bookName,
+          tone: WanxTone.danger,
+        ),
+      );
     }
 
     return Listener(
@@ -74,28 +82,43 @@ class _ImageViewerState extends State<ImageViewer> {
       },
       child: Stack(
         children: [
-          PhotoView(
+          Semantics(
+            image: true,
+            label: widget.bookName,
+            child: PhotoView(
             imageProvider: MemoryImage(imageBytes),
             controller: _controller,
-            backgroundDecoration: const BoxDecoration(color: Colors.black),
+            // Viewer chrome is fixed dark in both appearances so the
+            // image itself is the brightest thing on screen.
+            backgroundDecoration: const BoxDecoration(
+                color: WanxSemantic.groupedBackgroundDark),
             loadingBuilder: (context, event) => const Center(
               child: CircularProgressIndicator(),
             ),
             minScale: PhotoViewComputedScale.contained * 0.8,
             maxScale: PhotoViewComputedScale.covered * 3,
+            ),
           ),
           Positioned.fill(
             child: SafeArea(
               child: Padding(
-                padding: const EdgeInsets.all(18.0),
+                padding: const EdgeInsets.all(WanxSpace.xl20),
                 child: Column(
                   children: [
                     Row(
                       mainAxisAlignment: MainAxisAlignment.start,
                       children: [
                         IconButton(
+                          tooltip: MaterialLocalizations.of(context)
+                              .closeButtonTooltip,
+                          style: IconButton.styleFrom(
+                            backgroundColor: WanxSemantic
+                                .groupedBackgroundDark
+                                .withAlpha(160),
+                            foregroundColor: WanxSemantic.labelDark,
+                          ),
                           onPressed: () => Navigator.pop(context),
-                          icon: const Icon(Icons.close, color: Colors.white),
+                          icon: const Icon(Icons.close),
                         ),
                       ],
                     ),
@@ -104,13 +127,27 @@ class _ImageViewerState extends State<ImageViewer> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         IconButton(
+                          tooltip: L10n.of(context).commonDownload,
+                          style: IconButton.styleFrom(
+                            backgroundColor: WanxSemantic
+                                .groupedBackgroundDark
+                                .withAlpha(160),
+                            foregroundColor: WanxSemantic.labelDark,
+                          ),
                           onPressed: () {
                             SaveImg.downloadImg(
                                 imageBytes!, imgType!, widget.bookName);
                           },
-                          icon: const Icon(Icons.download, color: Colors.white),
+                          icon: const Icon(Icons.download),
                         ),
                         IconButton(
+                          tooltip: L10n.of(context).readingPageShareShare,
+                          style: IconButton.styleFrom(
+                            backgroundColor: WanxSemantic
+                                .groupedBackgroundDark
+                                .withAlpha(160),
+                            foregroundColor: WanxSemantic.labelDark,
+                          ),
                           onPressed: () async {
                             final path = await saveB64ImageToPath(
                               widget.image,
@@ -120,7 +157,7 @@ class _ImageViewerState extends State<ImageViewer> {
 
                             await shareFile(filePath: path);
                           },
-                          icon: const Icon(Icons.share, color: Colors.white),
+                          icon: const Icon(Icons.share),
                         ),
                       ],
                     ),

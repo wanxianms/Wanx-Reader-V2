@@ -156,6 +156,14 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
     await _load();
   }
 
+  ButtonStyle _destructiveStyle(BuildContext context) =>
+      FilledButton.styleFrom(
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? WanxSemantic.destructiveFillDark
+            : WanxSemantic.destructiveFillLight,
+        foregroundColor: WanxSemantic.labelDark,
+      );
+
   Future<void> _delete(DownloadTaskRecord r) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -168,6 +176,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
               onPressed: () => Navigator.pop(context, false),
               child: const Text('取消')),
           FilledButton(
+              style: _destructiveStyle(context),
               onPressed: () => Navigator.pop(context, true),
               child: const Text('删除')),
         ],
@@ -199,6 +208,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
               onPressed: () => Navigator.pop(context, false),
               child: const Text('取消')),
           FilledButton(
+              style: _destructiveStyle(context),
               onPressed: () => Navigator.pop(context, true),
               child: const Text('清理')),
         ],
@@ -231,21 +241,42 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                   return (info, free);
                 }(),
                 builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return WanxStateView(
+                      icon: Icons.error_outline,
+                      title: '下载空间加载失败',
+                      message: '${snapshot.error}',
+                      tone: WanxTone.danger,
+                      compact: true,
+                    );
+                  }
                   if (!snapshot.hasData) {
                     return const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: CircularProgressIndicator()),
+                      padding: EdgeInsets.all(WanxSpace.xl),
+                      child: Semantics(
+                        liveRegion: true,
+                        label: '正在加载下载空间',
+                        child: Center(
+                          child: ExcludeSemantics(
+                              child: CircularProgressIndicator()),
+                        ),
+                      ),
                     );
                   }
                   final (info, free) = snapshot.data!;
                   Widget row(String label, String value) => Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: WanxSpace.xs),
                         child: Row(
                           children: [
                             Expanded(child: Text(label)),
-                            Text(value,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w600)),
+                            const SizedBox(width: WanxSpace.sm),
+                            Flexible(
+                              child: Text(value,
+                                  textAlign: TextAlign.end,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600)),
+                            ),
                           ],
                         ),
                       );
@@ -265,6 +296,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                               onPressed: () => Navigator.pop(context, false),
                               child: const Text('取消')),
                           FilledButton(
+                              style: _destructiveStyle(context),
                               onPressed: () => Navigator.pop(context, true),
                               child: const Text('清理')),
                         ],
@@ -292,10 +324,10 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                             formatStorageBytes(info.completedCacheBytes)),
                         if (free != null)
                           row('设备可用空间', formatStorageBytes(free)),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: WanxSpace.md),
                         Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                          spacing: WanxSpace.sm,
+                          runSpacing: WanxSpace.sm,
                           children: [
                             OutlinedButton.icon(
                               onPressed: info.tempCount == 0
@@ -357,19 +389,29 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
   Widget _settingsBar() {
     final prefs = Prefs();
     return Card(
-      margin: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.xs),
+      margin: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.md,
+          right: WanxSpace.page,
+          bottom: WanxSpace.xs,
+      ),
       child: ExpansionTile(
         leading: const Icon(Icons.tune),
         title: const Text('下载设置'),
         subtitle: Text(
             '全局并发 ${prefs.downloadConcurrency} · 单源并发 ${prefs.downloadPerSourceConcurrency}'),
-        childrenPadding: const EdgeInsets.fromLTRB(
-            WanxSpace.lg, 0, WanxSpace.lg, WanxSpace.md),
+        childrenPadding: const EdgeInsets.only(
+            left: WanxSpace.lg,
+            right: WanxSpace.lg,
+            bottom: WanxSpace.md,
+        ),
         children: [
           Row(
             children: [
-              const SizedBox(width: 72, child: Text('全局并发')),
+              ConstrainedBox(
+                  constraints: const BoxConstraints(
+                      minWidth: WanxSpace.xxl * 2 + WanxSpace.sm),
+                  child: const Text('全局并发')),
               Expanded(
                 child: Semantics(
                   label: '全局下载并发',
@@ -385,15 +427,19 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                   ),
                 ),
               ),
-              SizedBox(
-                  width: 28,
+              ConstrainedBox(
+                  constraints: const BoxConstraints(
+                      minWidth: WanxSpace.xl + WanxSpace.xs),
                   child: Text('${prefs.downloadConcurrency}',
                       textAlign: TextAlign.end)),
             ],
           ),
           Row(
             children: [
-              const SizedBox(width: 72, child: Text('单源并发')),
+              ConstrainedBox(
+                  constraints: const BoxConstraints(
+                      minWidth: WanxSpace.xxl * 2 + WanxSpace.sm),
+                  child: const Text('单源并发')),
               Expanded(
                 child: Semantics(
                   label: '单个书源下载并发',
@@ -409,8 +455,9 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                   ),
                 ),
               ),
-              SizedBox(
-                  width: 28,
+              ConstrainedBox(
+                  constraints: const BoxConstraints(
+                      minWidth: WanxSpace.xl + WanxSpace.xs),
                   child: Text('${prefs.downloadPerSourceConcurrency}',
                       textAlign: TextAlign.end)),
             ],
@@ -569,11 +616,14 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                 ),
               ),
             if (!active)
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'delete',
                 child: ListTile(
-                  leading: Icon(Icons.delete_outline),
-                  title: Text('删除记录'),
+                  leading: Icon(Icons.delete_outline,
+                      color: Theme.of(context).colorScheme.error),
+                  title: Text('删除记录',
+                      style: TextStyle(
+                          color: Theme.of(context).colorScheme.error)),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -604,8 +654,12 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
       // Key on the direct ListView child so each task keeps one
       // stable element across the 2-second progress reloads.
       key: ValueKey('download-${r.id}'),
-      padding: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.xs),
+      padding: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.xs,
+          right: WanxSpace.page,
+          bottom: WanxSpace.xs,
+      ),
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: Padding(
@@ -658,7 +712,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                                     ?.copyWith(fontWeight: FontWeight.w700),
                               ),
                               if (r.author.isNotEmpty) ...[
-                                const SizedBox(height: 2),
+                                const SizedBox(height: WanxSpace.xs),
                                 WanxMetaLine(
                                     icon: Icons.person_outline,
                                     text: r.author),
@@ -724,7 +778,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                 Row(
                   children: [
                     Icon(Icons.image_not_supported_outlined,
-                        size: 16,
+                        size: WanxIconSize.xs,
                         color: theme.colorScheme.onSurfaceVariant),
                     const SizedBox(width: WanxSpace.xs),
                     Expanded(
@@ -744,7 +798,7 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Icon(Icons.error_outline,
-                        size: 16, color: theme.colorScheme.error),
+                        size: WanxIconSize.xs, color: theme.colorScheme.error),
                     const SizedBox(width: WanxSpace.xs),
                     Expanded(
                       child: Text(

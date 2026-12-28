@@ -7,6 +7,7 @@ import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 /// Reading metadata with a single battery reading shared by all visible slots.
 class ReadingInfoBar extends StatefulWidget {
@@ -101,12 +102,12 @@ class _ReadingInfoBarState extends State<ReadingInfoBar> {
   }
 
   Widget _battery(TextStyle style, int level) {
-    final fontSize = style.fontSize ?? 10;
+    final fontSize = style.fontSize ?? WanxType.caption2;
     return Stack(
       alignment: Alignment.center,
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(0, fontSize * 0.08, 2, 0),
+          padding: EdgeInsets.fromLTRB(0, fontSize * 0.08, WanxSpace.xs / 2, 0),
           child: Text('$level',
               style: TextStyle(color: widget.color, fontSize: fontSize - 1)),
         ),
@@ -119,7 +120,8 @@ class _ReadingInfoBarState extends State<ReadingInfoBar> {
     final level = _batteryLevel;
     switch (slot) {
       case ReadingInfoEnum.chapterTitle:
-        return Text(widget.chapterTitle, style: style);
+        return Text(widget.chapterTitle,
+            style: style, maxLines: 1, overflow: TextOverflow.ellipsis);
       case ReadingInfoEnum.chapterProgress:
         return Text('${widget.chapterPage}/${widget.chapterPages}',
             style: style);
@@ -136,20 +138,25 @@ class _ReadingInfoBarState extends State<ReadingInfoBar> {
           children: [
             if (level != null) ...[
               _battery(style, level),
-              const SizedBox(width: 5),
+              const SizedBox(width: WanxSpace.xs),
             ],
             MinuteClock(textStyle: style),
           ],
         );
       case ReadingInfoEnum.none:
-        return const SizedBox(width: 30);
+        return const SizedBox(width: WanxSpace.xxl);
     }
   }
 
   Widget _section(ReadingInfoSectionModel settings, {required bool header}) {
     final style = TextStyle(
-      color: widget.color.withAlpha(150),
-      fontSize: settings.fontSize,
+      // 80% of the book text colour: secondary, but still legible
+      // against the page background in both reading themes.
+      color: widget.color.withAlpha(204),
+      // User setting can go below the 11pt floor; clamp for display.
+      fontSize: settings.fontSize < WanxType.caption2
+          ? WanxType.caption2
+          : settings.fontSize,
     );
     return Padding(
       padding: EdgeInsets.only(
@@ -161,9 +168,9 @@ class _ReadingInfoBarState extends State<ReadingInfoBar> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          _slot(settings.left, style),
-          _slot(settings.center, style),
-          _slot(settings.right, style),
+          Flexible(child: _slot(settings.left, style)),
+          Flexible(child: _slot(settings.center, style)),
+          Flexible(child: _slot(settings.right, style)),
         ],
       ),
     );

@@ -280,8 +280,12 @@ class _SourceBookDetailPageState
     final intro =
         (info?.intro.isNotEmpty ?? false) ? info!.intro : book.intro;
     return Card(
-      margin: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.sm),
+      margin: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.md,
+          right: WanxSpace.page,
+          bottom: WanxSpace.sm,
+      ),
       child: Padding(
         padding: const EdgeInsets.all(WanxSpace.lg),
         child: Column(
@@ -392,8 +396,12 @@ class _SourceBookDetailPageState
     if (book == null) return null;
     final theme = Theme.of(context);
     return Card(
-      margin: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.sm),
+      margin: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.xs,
+          right: WanxSpace.page,
+          bottom: WanxSpace.sm,
+      ),
       color: WanxTone.success.background(theme.colorScheme),
       child: Padding(
         padding: const EdgeInsets.all(WanxSpace.md),
@@ -447,8 +455,12 @@ class _SourceBookDetailPageState
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(
-            WanxSpace.page, WanxSpace.sm, WanxSpace.page, WanxSpace.md),
+        padding: const EdgeInsets.only(
+            left: WanxSpace.page,
+            top: WanxSpace.sm,
+            right: WanxSpace.page,
+            bottom: WanxSpace.md,
+        ),
         decoration: BoxDecoration(
           color: theme.colorScheme.surfaceContainerLow,
           border: Border(
@@ -517,10 +529,13 @@ class _SourceBookDetailPageState
               if (task != null && task.error != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: WanxSpace.sm),
-                  child: Text(
-                    '下载失败：${task.error}',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.error),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      '下载失败：${task.error}',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.colorScheme.error),
+                    ),
                   ),
                 ),
               Row(
@@ -595,9 +610,19 @@ class _SourceBookDetailPageState
     return [
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              WanxSpace.page, WanxSpace.sm, WanxSpace.page, WanxSpace.xs),
-          child: Row(
+          padding: const EdgeInsets.only(
+              left: WanxSpace.page,
+              top: WanxSpace.sm,
+              right: WanxSpace.page,
+              bottom: WanxSpace.xs,
+          ),
+          // Wrap, not Row: at large text sizes the heading and the
+          // two actions reflow instead of overflowing.
+          child: Wrap(
+            spacing: WanxSpace.sm,
+            runSpacing: WanxSpace.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
             children: [
               Semantics(
                 header: true,
@@ -610,13 +635,12 @@ class _SourceBookDetailPageState
                   ),
                 ),
               ),
-              const Spacer(),
               TextButton.icon(
                 onPressed: (_loading || _refreshing) ? null : _refresh,
                 icon: _refreshing
                     ? const SizedBox(
-                        width: 16,
-                        height: 16,
+                        width: WanxIconSize.xs,
+                        height: WanxIconSize.xs,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.refresh),
@@ -643,8 +667,11 @@ class _SourceBookDetailPageState
       if (_libraryBook == null && _chapters.isNotEmpty)
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-                WanxSpace.page, 0, WanxSpace.page, WanxSpace.sm),
+            padding: const EdgeInsets.only(
+                left: WanxSpace.page,
+                right: WanxSpace.page,
+                bottom: WanxSpace.sm,
+            ),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
@@ -671,8 +698,11 @@ class _SourceBookDetailPageState
           child: Semantics(
             liveRegion: true,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  WanxSpace.page, WanxSpace.sm, WanxSpace.page, 0),
+              padding: const EdgeInsets.only(
+                  left: WanxSpace.page,
+                  top: WanxSpace.sm,
+                  right: WanxSpace.page,
+              ),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text('找到 ${visible.length} 章',
@@ -685,7 +715,7 @@ class _SourceBookDetailPageState
       if (_chapters.isEmpty)
         const SliverToBoxAdapter(
           child: SizedBox(
-            height: 240,
+            height: WanxSpace.xxl * 7 + WanxSpace.lg,
             child: WanxStateView(
             icon: Icons.format_list_bulleted,
             title: '目录为空',
@@ -697,7 +727,7 @@ class _SourceBookDetailPageState
       else if (visible.isEmpty)
         SliverToBoxAdapter(
           child: SizedBox(
-            height: 240,
+            height: WanxSpace.xxl * 7 + WanxSpace.lg,
             child: WanxStateView(
             icon: Icons.search_off,
             title: '没有匹配的章节',
@@ -734,8 +764,9 @@ class _SourceBookDetailPageState
                     onTap: chapter.isVolume
                         ? null
                         : () => _onChapterTap(index),
-                    leading: SizedBox(
-                      width: 40,
+                    leading: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                          minWidth: WanxSpace.xxl + WanxSpace.sm),
                       child: Text(
                         chapter.isVolume ? '卷' : '${index + 1}',
                         textAlign: TextAlign.center,
@@ -791,8 +822,8 @@ class _SourceBookDetailPageState
           IconButton(
             icon: _refreshing
                 ? const SizedBox(
-                    width: 20,
-                    height: 20,
+                    width: WanxIconSize.md,
+                    height: WanxIconSize.md,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.refresh),

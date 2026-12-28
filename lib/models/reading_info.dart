@@ -13,7 +13,9 @@ abstract class ReadingInfoSectionModel with _$ReadingInfoSectionModel {
     @Default(0) double verticalMargin,
     @Default(20) double leftMargin,
     @Default(20) double rightMargin,
-    @Default(10) double fontSize,
+    // HIG minimum text size is 11pt (accessibility.md); user can
+    // still adjust. Needs freezed regen at build time.
+    @Default(11) double fontSize,
   }) = _ReadingInfoSectionModel;
 
   factory ReadingInfoSectionModel.fromJson(Map<String, dynamic> json) =>

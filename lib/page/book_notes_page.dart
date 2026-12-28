@@ -15,6 +15,7 @@ import 'package:anx_reader/providers/book_notes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class BookNotesPage extends ConsumerStatefulWidget {
   const BookNotesPage({
@@ -35,13 +36,13 @@ class BookNotesPage extends ConsumerStatefulWidget {
 class _BookNotesPageState extends ConsumerState<BookNotesPage> {
   Widget bookInfo(BuildContext context, Book book, int numberOfNotes) {
     TextStyle titleStyle = const TextStyle(
-      fontSize: 24,
+      fontSize: WanxType.title2,
       fontWeight: FontWeight.bold,
       overflow: TextOverflow.ellipsis,
       fontFamily: 'SourceHanSerif',
     );
     return FilledContainer(
-      padding: const EdgeInsets.all(10.0),
+      padding: const EdgeInsets.all(WanxSpace.md),
       child: LayoutBuilder(builder: (context, constraints) {
         if (constraints.maxWidth > 500) {
           return Row(
@@ -56,21 +57,19 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                       maxLines: 1,
                     ),
                     notesStatistic(context, numberOfNotes, book),
-                    const SizedBox(
-                      height: 25,
-                    ),
+                    const SizedBox(height: WanxSpace.xl),
                     operators(context, book),
                   ],
                 ),
               ),
-              const SizedBox(width: 30),
+              const SizedBox(width: WanxSpace.xxl),
               Hero(
                   tag: book.coverFullPath,
                   child: BookCover(
                     book: book,
                     height: 180,
                     width: 120,
-                    radius: 20,
+                    radius: WanxRadius.xl,
                   )),
             ],
           );
@@ -95,14 +94,14 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 30),
+                  const SizedBox(width: WanxSpace.xxl),
                   Hero(
                       tag: book.coverFullPath,
                       child: BookCover(
                         book: book,
                         height: 180,
                         width: 120,
-                        radius: 20,
+                        radius: WanxRadius.xl,
                       )),
                 ],
               ),
@@ -118,6 +117,9 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
       {List<BookNote>? notes}) async {
     showModalBottomSheet(
       context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
       builder: (context) {
         bool mergeChapters = Prefs().notesExportMergeChapters;
         return StatefulBuilder(
@@ -130,7 +132,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                     final bool allowMerge =
                         state.exportSortMode.field == NotesSortField.cfi;
                     return Padding(
-                      padding: const EdgeInsets.all(16.0),
+                      padding: const EdgeInsets.all(WanxSpace.lg),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -146,9 +148,11 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                               Prefs().notesExportMergeChapters = value;
                             },
                           ),
-                          const SizedBox(height: 20),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          const SizedBox(height: WanxSpace.xl20),
+                          Wrap(
+                            alignment: WrapAlignment.spaceEvenly,
+                            spacing: WanxSpace.sm,
+                            runSpacing: WanxSpace.sm,
                             children: [
                               _exportButton(
                                 context,
@@ -158,7 +162,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                                 ExportType.copy,
                                 mergeChapters: allowMerge && mergeChapters,
                                 icon: const Icon(Icons.copy),
-                                label: 'Copy',
+                                label: L10n.of(context).commonCopy,
                               ),
                               _exportButton(
                                 context,
@@ -202,7 +206,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: WanxSpace.md),
                           Text(
                             L10n.of(context).notesJsonExportHint,
                             style: Theme.of(context).textTheme.bodySmall,
@@ -213,12 +217,18 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                     );
                   },
                   loading: () => const SizedBox(
-                    height: 120,
-                    child: Center(child: CircularProgressIndicator()),
+                    height: WanxSpace.xxl * 3 + WanxSpace.xl,
+                    child: Center(
+                      child: Semantics(
+                        label: L10n.of(context).notesPageExport,
+                        child: CircularProgressIndicator(),
+                      ),
+                    ),
                   ),
-                  error: (error, stack) => Padding(
-                    padding: const EdgeInsets.all(16.0),
-                    child: Text('Error: $error'),
+                  error: (error, stack) => WanxBanner(
+                    icon: Icons.error_outline,
+                    message: '$error',
+                    tone: WanxTone.danger,
                   ),
                 );
               },
@@ -243,7 +253,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
           L10n.of(context).notesPageExport,
           style: Theme.of(context).textTheme.titleMedium,
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: WanxSpace.md),
         Row(
           children: [
             _exportSortButton(
@@ -284,7 +294,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
         ),
         if (state.exportSortMode.field == NotesSortField.cfi)
           Padding(
-            padding: const EdgeInsets.only(top: 12.0),
+            padding: const EdgeInsets.only(top: WanxSpace.md),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -296,9 +306,12 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                         style: Theme.of(context).textTheme.bodyLarge,
                       ),
                     ),
-                    Switch(
-                      value: mergeChapters,
-                      onChanged: onMergeChanged,
+                    Semantics(
+                      label: L10n.of(context).notesExportMergeChapters,
+                      child: Switch(
+                        value: mergeChapters,
+                        onChanged: onMergeChanged,
+                      ),
                     ),
                   ],
                 ),
@@ -336,10 +349,18 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
     );
 
     return Padding(
-        padding: const EdgeInsets.only(right: 8.0),
-        child: isActive
-            ? FilledButton(onPressed: onPressed, child: buttonChild)
-            : OutlinedButton(onPressed: onPressed, child: buttonChild));
+      padding: const EdgeInsets.only(right: WanxSpace.sm),
+      child: Semantics(
+        button: true,
+        selected: isActive,
+        label: label,
+        child: ExcludeSemantics(
+          child: isActive
+              ? FilledButton(onPressed: onPressed, child: buttonChild)
+              : OutlinedButton(onPressed: onPressed, child: buttonChild),
+        ),
+      ),
+    );
   }
 
   Widget _exportButton(
@@ -372,8 +393,8 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
     );
   }
 
-  Row operators(BuildContext context, Book book) {
-    return Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+  Widget operators(BuildContext context, Book book) {
+    return Wrap(alignment: WrapAlignment.spaceBetween, spacing: WanxSpace.sm, runSpacing: WanxSpace.sm, children: [
       IconAndText(
           icon: const Icon(Icons.details),
           text: L10n.of(context).notesPageDetail,
@@ -407,12 +428,12 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
 
   Widget notesStatistic(BuildContext context, int numberOfNotes, Book book) {
     TextStyle digitStyle = TextStyle(
-      fontSize: 28,
+      fontSize: WanxType.title1,
       fontWeight: FontWeight.bold,
       color: Theme.of(context).textTheme.bodyLarge!.color,
     );
     TextStyle textStyle = TextStyle(
-        fontSize: 18,
+        fontSize: WanxType.headline,
         color: Theme.of(context).textTheme.bodyLarge!.color,
         fontFamily: 'SourceHanSerif');
     return Column(
@@ -437,17 +458,18 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
     return Scaffold(
       appBar: widget.isMobile
           ? AppBar(
-              title: Text(widget.book.title),
+              title: Text(widget.book.title,
+                  maxLines: 1, overflow: TextOverflow.ellipsis),
             )
           : null,
       extendBodyBehindAppBar: true,
       body: SafeArea(
         bottom: false,
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(WanxSpace.xl20),
           children: [
             bookInfo(context, widget.book, widget.numberOfNotes),
-            const SizedBox(height: 170),
+            const SizedBox(height: WanxSpace.xxl * 5 + WanxSpace.md),
             BookNotesList(
                 book: widget.book,
                 reading: false,

@@ -642,8 +642,12 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-              WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.xs),
+          padding: const EdgeInsets.only(
+              left: WanxSpace.page,
+              top: WanxSpace.md,
+              right: WanxSpace.page,
+              bottom: WanxSpace.xs,
+          ),
           child: Card(
             child: Padding(
               padding: const EdgeInsets.symmetric(
@@ -651,7 +655,7 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
               child: Row(
                 children: [
                   Icon(Icons.rss_feed,
-                      size: 20, color: theme.colorScheme.primary),
+                      size: WanxIconSize.md, color: theme.colorScheme.primary),
                   const SizedBox(width: WanxSpace.sm),
                   Expanded(
                     // Keyed by the stable source id (bookSourceUrl),
@@ -735,7 +739,10 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
           ),
         if (_categories.isNotEmpty)
           SizedBox(
-            height: 56,
+            // 48dp touch strip + vertical padding; grows with the
+            // system text size so chips / filter fields never clip.
+            height: (kWanxMinTouchTarget + WanxSpace.sm) *
+                MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6),
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(
@@ -784,10 +791,16 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                   return Semantics(
                     button: true,
                     label: c.name,
-                    child: ActionChip(
-                      avatar: const Icon(Icons.bolt, size: 16),
-                      label: Text(c.name),
-                      onPressed: () => _runCategoryAction(c),
+                    onTap: () => _runCategoryAction(c),
+                    child: ExcludeSemantics(
+                      child: Center(
+                        child: ActionChip(
+                          avatar:
+                              const Icon(Icons.bolt, size: WanxIconSize.xs),
+                          label: Text(c.name),
+                          onPressed: () => _runCategoryAction(c),
+                        ),
+                      ),
                     ),
                   );
                 } else if (c.url.isEmpty) {
@@ -809,11 +822,13 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
                     selected: selected,
                     label: '分类 ${c.name}',
                     child: ExcludeSemantics(
-                      child: ChoiceChip(
-                        label: Text(c.name),
-                        selected: selected,
-                        showCheckmark: false,
-                        onSelected: (_) => _selectCategory(c),
+                      child: Center(
+                        child: ChoiceChip(
+                          label: Text(c.name),
+                          selected: selected,
+                          showCheckmark: false,
+                          onSelected: (_) => _selectCategory(c),
+                        ),
                       ),
                     ),
                   );
@@ -863,19 +878,26 @@ class _SourceExplorePageState extends State<SourceExplorePage> {
         // inset for gesture-nav devices.
         padding: EdgeInsets.only(
             top: WanxSpace.sm,
-            bottom: 104 + MediaQuery.paddingOf(context).bottom),
+            bottom: WanxSpace.xxl +
+                WanxSpace.xxl +
+                WanxSpace.xxl +
+                WanxSpace.sm +
+                MediaQuery.paddingOf(context).bottom),
         itemCount: _books.length + 1,
         itemBuilder: (context, i) {
           if (i == _books.length) {
             return Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  WanxSpace.page, WanxSpace.md, WanxSpace.page, 0),
+              padding: const EdgeInsets.only(
+                  left: WanxSpace.page,
+                  top: WanxSpace.md,
+                  right: WanxSpace.page,
+              ),
               child: OutlinedButton.icon(
                 onPressed: _isLoadingBooks ? null : _loadNextPage,
                 icon: _isLoadingBooks
                     ? const SizedBox(
-                        width: 18,
-                        height: 18,
+                        width: WanxIconSize.sm,
+                        height: WanxIconSize.sm,
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.expand_more),
                 label: Text(_isLoadingBooks ? '加载中…' : '加载下一页'),

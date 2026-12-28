@@ -170,8 +170,12 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-              WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.sm),
+          padding: const EdgeInsets.only(
+              left: WanxSpace.page,
+              top: WanxSpace.md,
+              right: WanxSpace.page,
+              bottom: WanxSpace.sm,
+          ),
           child: WanxSearchField(
             controller: _controller,
             hintText: '输入书名或作者，或粘贴书籍链接',
@@ -199,8 +203,11 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
           Semantics(
             liveRegion: true,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                  WanxSpace.page, WanxSpace.sm, WanxSpace.page, 0),
+              padding: const EdgeInsets.only(
+                  left: WanxSpace.page,
+                  top: WanxSpace.sm,
+                  right: WanxSpace.page,
+              ),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
