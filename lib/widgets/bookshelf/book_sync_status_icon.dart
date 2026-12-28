@@ -1,4 +1,5 @@
 import 'package:anx_reader/enums/book_sync_status.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/bookshelf/spining_sync_icon.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
@@ -7,33 +8,36 @@ class BookSyncStatusIcon extends StatelessWidget {
   const BookSyncStatusIcon({
     super.key,
     required this.syncStatus,
-    this.iconSize = 16,
+    this.iconSize = WanxIconSize.xs,
   });
 
   final BookSyncStatusEnum syncStatus;
   final double iconSize;
 
-  Color get color {
+  /// Status colour in both appearances (never colour-only: the
+  /// glyph shape differs per status and callers pair it with text).
+  Color colorFor(ColorScheme scheme) {
     switch (syncStatus) {
       case BookSyncStatusEnum.localOnly:
-        return Colors.orangeAccent;
+        return WanxTone.warning.foreground(scheme);
       case BookSyncStatusEnum.remoteOnly:
-        return Colors.grey;
+        return scheme.onSurfaceVariant;
       case BookSyncStatusEnum.both:
-        return Colors.green;
+        return WanxTone.success.foreground(scheme);
       case BookSyncStatusEnum.nonExistent:
-        return Colors.red;
+        return scheme.error;
       case BookSyncStatusEnum.downloading:
-        return Colors.blue;
+        return scheme.primary;
       case BookSyncStatusEnum.uploading:
-        return Colors.blue;
+        return scheme.primary;
       case BookSyncStatusEnum.checking:
-        return Colors.grey;
+        return scheme.onSurfaceVariant;
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final color = colorFor(Theme.of(context).colorScheme);
     Widget child = switch (syncStatus) {
       BookSyncStatusEnum.localOnly => Stack(
           children: [
@@ -119,10 +123,24 @@ class BookSyncStatusIcon extends StatelessWidget {
           strokeWidth: 2,
         ),
     };
-    return SizedBox(
-      width: iconSize,
-      height: iconSize,
-      child: child,
+    final label = switch (syncStatus) {
+      BookSyncStatusEnum.localOnly => '仅本地',
+      BookSyncStatusEnum.remoteOnly => '仅云端',
+      BookSyncStatusEnum.both => '本地与云端都有',
+      BookSyncStatusEnum.nonExistent => '文件不存在',
+      BookSyncStatusEnum.downloading => '正在下载',
+      BookSyncStatusEnum.uploading => '正在上传',
+      BookSyncStatusEnum.checking => '正在检查同步状态',
+    };
+    return Semantics(
+      label: label,
+      child: ExcludeSemantics(
+        child: SizedBox(
+          width: iconSize,
+          height: iconSize,
+          child: child,
+        ),
+      ),
     );
   }
 }

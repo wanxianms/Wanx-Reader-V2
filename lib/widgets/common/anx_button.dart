@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 enum AnxButtonType { filled, outlined, text }
@@ -86,6 +87,17 @@ class AnxButton extends StatelessWidget {
   final bool isLoading;
   final AnxButtonType type;
 
+  ButtonStyle get _effectiveStyle {
+    // HIG hit region: never below 48dp unless the caller explicitly
+    // supplied a minimumSize of their own.
+    if (style?.minimumSize != null) return style!;
+    return (style ?? const ButtonStyle()).copyWith(
+      minimumSize: const WidgetStatePropertyAll(
+        Size(kWanxMinTouchTarget, kWanxMinTouchTarget),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final VoidCallback? effectiveOnPressed =
@@ -97,8 +109,8 @@ class AnxButton extends StatelessWidget {
 
     if (isLoading) {
       buttonContent = SizedBox(
-        width: 24,
-        height: 24,
+        width: WanxIconSize.standard,
+        height: WanxIconSize.standard,
         child: CircularProgressIndicator(
           strokeWidth: 2.0,
           color: type == AnxButtonType.filled
@@ -122,7 +134,7 @@ class AnxButton extends StatelessWidget {
             onLongPress: effectiveOnLongPress,
             onHover: onHover,
             onFocusChange: onFocusChange,
-            style: style,
+            style: _effectiveStyle,
             focusNode: focusNode,
             autofocus: autofocus,
             clipBehavior: clipBehavior,
@@ -134,7 +146,7 @@ class AnxButton extends StatelessWidget {
             onLongPress: effectiveOnLongPress,
             onHover: onHover,
             onFocusChange: onFocusChange,
-            style: style,
+            style: _effectiveStyle,
             focusNode: focusNode,
             autofocus: autofocus,
             clipBehavior: clipBehavior,
@@ -146,7 +158,7 @@ class AnxButton extends StatelessWidget {
             onLongPress: effectiveOnLongPress,
             onHover: onHover,
             onFocusChange: onFocusChange,
-            style: style,
+            style: _effectiveStyle,
             focusNode: focusNode,
             autofocus: autofocus,
             clipBehavior: clipBehavior,
@@ -159,8 +171,8 @@ class AnxButton extends StatelessWidget {
     if (icon != null && label != null) {
       Widget iconToUse = isLoading
           ? SizedBox(
-              width: 16,
-              height: 16,
+              width: WanxIconSize.xs,
+              height: WanxIconSize.xs,
               child: CircularProgressIndicator(
                 strokeWidth: 2.0,
                 color: type == AnxButtonType.filled
@@ -177,7 +189,7 @@ class AnxButton extends StatelessWidget {
             onLongPress: effectiveOnLongPress,
             onHover: onHover,
             onFocusChange: onFocusChange,
-            style: style,
+            style: _effectiveStyle,
             focusNode: focusNode,
             autofocus: autofocus,
             clipBehavior: clipBehavior,
@@ -190,7 +202,7 @@ class AnxButton extends StatelessWidget {
             onLongPress: effectiveOnLongPress,
             onHover: onHover,
             onFocusChange: onFocusChange,
-            style: style,
+            style: _effectiveStyle,
             focusNode: focusNode,
             autofocus: autofocus,
             clipBehavior: clipBehavior,
@@ -203,7 +215,7 @@ class AnxButton extends StatelessWidget {
             onLongPress: effectiveOnLongPress,
             onHover: onHover,
             onFocusChange: onFocusChange,
-            style: style,
+            style: _effectiveStyle,
             focusNode: focusNode,
             autofocus: autofocus,
             clipBehavior: clipBehavior,
@@ -217,8 +229,8 @@ class AnxButton extends StatelessWidget {
     if (isLoading) {
       return buildButton(
           child: SizedBox(
-        height: 20,
-        width: 20,
+        height: WanxIconSize.md,
+        width: WanxIconSize.md,
         child: CircularProgressIndicator(
             strokeWidth: 2,
             color: type == AnxButtonType.filled

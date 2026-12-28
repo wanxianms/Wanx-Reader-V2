@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ExcerptMenu extends StatefulWidget {
   final String annoCfi;
@@ -166,9 +167,9 @@ class ExcerptMenuState extends State<ExcerptMenu> {
 
   Icon deleteIcon() {
     return deleteConfirm
-        ? const Icon(
+        ? Icon(
             EvaIcons.close_circle,
-            color: Colors.red,
+            color: Theme.of(context).colorScheme.error,
           )
         : const Icon(Icons.delete);
   }
@@ -230,15 +231,26 @@ class ExcerptMenuState extends State<ExcerptMenu> {
     reader.addAnnotation(bookNote);
   }
 
-  Widget iconButton({required Icon icon, required Function() onPressed}) {
-    return IconButton(
-      padding: const EdgeInsets.all(2),
-      constraints: const BoxConstraints(),
-      style: const ButtonStyle(
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  Widget iconButton({
+    required Icon icon,
+    required Function() onPressed,
+    required String tooltip,
+    bool selected = false,
+  }) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: tooltip,
+      child: IconButton(
+        tooltip: tooltip,
+        padding: const EdgeInsets.all(WanxSpace.sm),
+        constraints: const BoxConstraints(
+          minWidth: kWanxMinTouchTarget,
+          minHeight: kWanxMinTouchTarget,
+        ),
+        icon: icon,
+        onPressed: onPressed,
       ),
-      icon: icon,
-      onPressed: onPressed,
     );
   }
 
@@ -288,6 +300,9 @@ class ExcerptMenuState extends State<ExcerptMenu> {
         context: context,
         builder: (dialogContext) {
           return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.xl),
+            ),
             title: Text(l10n.annotationColorRemovePresetTitle),
             content: Row(
               children: [
@@ -295,7 +310,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
                   Icons.circle,
                   color: annotationHexToColor(color, alpha: 0xCC),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: WanxSpace.sm),
                 Expanded(
                   child: Text(l10n.annotationColorRemovePresetConfirm),
                 ),
@@ -306,8 +321,12 @@ class ExcerptMenuState extends State<ExcerptMenu> {
                 onPressed: () => Navigator.of(dialogContext).pop(false),
                 child: Text(l10n.commonCancel),
               ),
-              TextButton(
+              FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                ),
                 child: Text(l10n.commonDelete),
               ),
             ],
@@ -328,12 +347,16 @@ class ExcerptMenuState extends State<ExcerptMenu> {
   }
 
   Widget colorButton(String color) {
+    final selected =
+        normalizeAnnotationColor(annoColor) == normalizeAnnotationColor(color);
     return GestureDetector(
       onLongPress: () => _confirmRemovePresetColor(color),
       child: iconButton(
+        tooltip: '${L10n.of(context).annotationColorPaletteTitle} #$color',
+        selected: selected,
         icon: Icon(
-          Icons.circle,
-          color: annotationHexToColor(color, alpha: 0x88),
+          selected ? Icons.check_circle : Icons.circle,
+          color: annotationHexToColor(color, alpha: 0xFF),
         ),
         onPressed: () {
           onColorSelected(color);
@@ -344,16 +367,26 @@ class ExcerptMenuState extends State<ExcerptMenu> {
 
   Widget paletteButton() {
     return iconButton(
+      tooltip: L10n.of(context).annotationColorPaletteTitle,
       icon: const Icon(Icons.palette_outlined),
       onPressed: _openColorPalette,
     );
   }
 
   Widget typeButton(String type, IconData icon) {
+    final l10n = L10n.of(context);
     return iconButton(
+      tooltip: type == 'underline'
+          ? l10n.contextMenuUnderline
+          : l10n.contextMenuHighlight,
+      selected: annoType == type,
       icon: Icon(
         icon,
-        color: annoType == type ? annotationHexToColor(annoColor) : null,
+        // Annotation colour is content data; selection is conveyed by
+        // the selected semantics + tooltip, not colour alone.
+        color: annoType == type
+            ? Theme.of(context).colorScheme.primary
+            : null,
       ),
       onPressed: () {
         onTypeSelected(type);
@@ -372,13 +405,16 @@ class ExcerptMenuState extends State<ExcerptMenu> {
       quickColors[quickColors.length - 1] = selectedColor;
     }
     Widget annotationMenu = Container(
-      padding: const EdgeInsets.all(6),
+      padding: const EdgeInsets.all(WanxSpace.sm),
       decoration: widget.decoration,
       child: AxisFlex(
         axis: widget.axis,
         mainAxisSize: MainAxisSize.min,
         children: [
           iconButton(
+            tooltip: deleteConfirm
+                ? L10n.of(context).contextMenuConfirm
+                : L10n.of(context).contextMenuDelete,
             onPressed: deleteHandler,
             icon: deleteIcon(),
           ),
@@ -541,7 +577,7 @@ class ExcerptMenuState extends State<ExcerptMenu> {
             children: [
               SingleChildScrollView(
                   scrollDirection: widget.axis, child: operatorMenu),
-              const SizedBox.square(dimension: 10),
+              const SizedBox.square(dimension: WanxSpace.md),
               if (!widget.footnote)
                 SingleChildScrollView(
                   scrollDirection: widget.axis,

@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
 import 'package:sticky_headers/sticky_headers.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class BookNotesList extends ConsumerWidget {
   const BookNotesList({
@@ -38,13 +39,20 @@ class BookNotesList extends ConsumerWidget {
     final notesAsync = ref.watch(bookNotesControllerProvider(book));
     return notesAsync.when(
       data: (state) => _buildContent(context, ref, state),
-      loading: () => const Padding(
-        padding: EdgeInsets.symmetric(vertical: 40),
-        child: Center(child: CircularProgressIndicator()),
+      loading: () => Padding(
+        padding: const EdgeInsets.symmetric(
+            vertical: WanxSpace.xxl + WanxSpace.sm),
+        child: Center(
+          child: Semantics(
+            label: L10n.of(context).navBarNotes,
+            child: const CircularProgressIndicator(),
+          ),
+        ),
       ),
-      error: (error, stack) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text('Error: $error'),
+      error: (error, stack) => WanxBanner(
+        icon: Icons.error_outline,
+        message: '$error',
+        tone: WanxTone.danger,
       ),
     );
   }
@@ -67,7 +75,7 @@ class BookNotesList extends ConsumerWidget {
                     HintBanner(
                       icon: const Icon(Icons.info_outline),
                       hintKey: HintKey.bookNotesOperations,
-                      margin: const EdgeInsets.only(bottom: 10),
+                      margin: const EdgeInsets.only(bottom: WanxSpace.md),
                       child: Text(L10n.of(context).bookNotesOperationsHint),
                     ),
                     ...state.visibleNotes.map(
@@ -95,6 +103,9 @@ class BookNotesList extends ConsumerWidget {
       return Row(
         children: [
           IconButton(
+            tooltip: L10n.of(context).notesPageViewAllNNotes(
+                state.visibleNotes.length),
+            isSelected: allSelected,
             onPressed: () {
               if (allSelected) {
                 notifier.clearSelection();
@@ -124,10 +135,12 @@ class BookNotesList extends ConsumerWidget {
               }
             },
             deleteIcon: Icon(EvaIcons.trash_2, color: buttonColor),
-            confirmIcon: const Icon(EvaIcons.close_circle, color: Colors.red),
+            confirmIcon: Icon(EvaIcons.close_circle,
+                color: Theme.of(context).colorScheme.error),
           ),
           if (!reading && exportNotes != null)
             IconButton(
+              tooltip: L10n.of(context).notesPageExport,
               onPressed: () {
                 final selected = notifier.notesForExport(selectedOnly: true);
                 exportNotes!.call(context, book, notes: selected);
@@ -142,6 +155,7 @@ class BookNotesList extends ConsumerWidget {
       children: [
         const Spacer(),
         IconButton(
+          tooltip: L10n.of(context).notesPageFilterReset,
           onPressed: () => _showFilterSheet(context, ref),
           icon: Icon(
             state.showAllNotes ? EvaIcons.funnel_outline : EvaIcons.funnel,
@@ -154,13 +168,16 @@ class BookNotesList extends ConsumerWidget {
   void _showFilterSheet(BuildContext context, WidgetRef ref) {
     showModalBottomSheet(
       context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      isScrollControlled: true,
       builder: (context) {
         return Consumer(
           builder: (context, ref, _) {
             final asyncState = ref.watch(bookNotesControllerProvider(book));
             return asyncState.when(
               data: (state) => Padding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
+                padding: const EdgeInsets.fromLTRB(WanxSpace.xl20, WanxSpace.md, WanxSpace.xl20, WanxSpace.md),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -219,7 +236,7 @@ class BookNotesList extends ConsumerWidget {
                               .resetFilters(),
                           child: Text(L10n.of(context).notesPageFilterReset),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: WanxSpace.md),
                         Expanded(
                           child: ElevatedButton(
                             style: ElevatedButton.styleFrom(
@@ -238,13 +255,19 @@ class BookNotesList extends ConsumerWidget {
                   ],
                 ),
               ),
-              loading: () => const SizedBox(
-                height: 160,
-                child: Center(child: CircularProgressIndicator()),
+              loading: () => SizedBox(
+                height: WanxSpace.xxl * 5,
+                child: Center(
+                  child: Semantics(
+                    label: L10n.of(context).navBarNotes,
+                    child: const CircularProgressIndicator(),
+                  ),
+                ),
               ),
-              error: (error, stack) => Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text('Error: $error'),
+              error: (error, stack) => WanxBanner(
+                icon: Icons.error_outline,
+                message: '$error',
+                tone: WanxTone.danger,
               ),
             );
           },
@@ -275,10 +298,17 @@ class BookNotesList extends ConsumerWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.all(8.0),
-      child: isActive
-          ? FilledButton(onPressed: onPressed, child: buttonChild)
-          : OutlinedButton(onPressed: onPressed, child: buttonChild),
+      padding: const EdgeInsets.all(WanxSpace.sm),
+      child: Semantics(
+        button: true,
+        selected: isActive,
+        label: label,
+        child: ExcludeSemantics(
+          child: isActive
+              ? FilledButton(onPressed: onPressed, child: buttonChild)
+              : OutlinedButton(onPressed: onPressed, child: buttonChild),
+        ),
+      ),
     );
   }
 
@@ -297,24 +327,27 @@ class BookNotesList extends ConsumerWidget {
       final key = '${type.type}#$normalized';
       final selected = state.enabledTypeColors.contains(key);
       return IconButton(
+        tooltip: '${type.type} #$normalized',
+        isSelected: selected,
         onPressed: () => notifier.toggleTypeColor(type.type, normalized),
         icon: Icon(
           selected ? EvaIcons.checkmark_circle_2 : Icons.circle,
           color: annotationHexToColor(normalized, alpha: 0x99),
         ),
-        iconSize: 35,
+        iconSize: WanxSpace.xxl,
       );
     }
 
     return Padding(
-      padding: const EdgeInsets.all(8.0),
+      padding: const EdgeInsets.all(WanxSpace.sm),
       child: Row(
         children: [
           IconButton(
+            tooltip: type.type,
             onPressed: () => notifier.toggleTypeColors(type.type),
             icon: Icon(type.icon),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: WanxSpace.sm),
           Expanded(
             child: Align(
               alignment: Alignment.centerRight,
@@ -359,6 +392,8 @@ class BookNotesList extends ConsumerWidget {
       },
       trailing: state.isSelecting
           ? IconButton(
+              tooltip: bookNote.chapter,
+              isSelected: state.selectedNoteIds.contains(bookNote.id),
               onPressed: () => notifier.toggleSelection(bookNote),
               icon: Icon(
                 state.selectedNoteIds.contains(bookNote.id)
@@ -403,12 +438,14 @@ class BookNotesList extends ConsumerWidget {
           icon: Icons.share,
           label: L10n.of(context).readingPageShareShare,
           backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          foregroundColor: Theme.of(context).colorScheme.onSurface,
         ),
         SlidableAction(
           onPressed: (context) => _editBookNote(context, ref, bookNote),
           icon: Icons.edit,
           label: L10n.of(context).commonEdit,
           backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          foregroundColor: Theme.of(context).colorScheme.onSurface,
         ),
       ],
     );
@@ -430,13 +467,17 @@ class BookNotesList extends ConsumerWidget {
         return StatefulBuilder(
           builder: (context, setState) {
             return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(WanxRadius.xl),
+              ),
+              title: Text(L10n.of(context).commonEdit),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(top: 8, bottom: 16),
+                      padding: const EdgeInsets.only(top: WanxSpace.sm, bottom: WanxSpace.lg),
                       child: isEditingContent
                           ? TextField(
                               controller: contentController,
@@ -447,16 +488,30 @@ class BookNotesList extends ConsumerWidget {
                               ),
                               maxLines: 3,
                             )
-                          : GestureDetector(
+                          : Semantics(
+                              button: true,
+                              label: L10n.of(context).commonEdit,
                               onTap: () {
                                 setState(() {
                                   isEditingContent = true;
                                 });
                               },
-                              child: Text(
-                                bookNote.content,
-                                style: const TextStyle(
-                                  fontSize: 16,
+                              child: GestureDetector(
+                                onTap: () {
+                                  setState(() {
+                                    isEditingContent = true;
+                                  });
+                                },
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                      minHeight:
+                                          WanxSpace.xxl + WanxSpace.md),
+                                  child: Text(
+                                    bookNote.content,
+                                    style: const TextStyle(
+                                      fontSize: WanxType.callout,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -468,11 +523,15 @@ class BookNotesList extends ConsumerWidget {
                           Row(
                             children: notesType.map((type) {
                               return IconButton(
+                                tooltip: type.type,
+                                isSelected: currentType == type.type,
                                 icon: Icon(
                                   type.icon,
                                   color: currentType == type.type
                                       ? Theme.of(context).colorScheme.primary
-                                      : Colors.grey,
+                                      : Theme.of(context)
+                                          .colorScheme
+                                          .onSurfaceVariant,
                                 ),
                                 onPressed: () {
                                   setState(() {
@@ -494,17 +553,19 @@ class BookNotesList extends ConsumerWidget {
                               ];
                               return Wrap(
                                 spacing: 0,
-                                runSpacing: 4,
+                                runSpacing: WanxSpace.xs,
                                 children: [
                                   ...editColors.map((color) {
                                     return IconButton(
+                                      tooltip: '#$color',
+                                      isSelected: normalizedCurrent == color,
                                       icon: Icon(
                                         normalizedCurrent == color
                                             ? EvaIcons.checkmark_circle_2
                                             : Icons.circle,
                                         color: annotationHexToColor(color,
                                             alpha: 0x99),
-                                        size: 30,
+                                        size: WanxSpace.xxl,
                                       ),
                                       onPressed: () {
                                         setState(() {
@@ -514,6 +575,8 @@ class BookNotesList extends ConsumerWidget {
                                     );
                                   }),
                                   IconButton(
+                                    tooltip:
+                                        L10n.of(context).readingPageTheme,
                                     icon: const Icon(Icons.palette_outlined),
                                     onPressed: () async {
                                       final result =
@@ -544,7 +607,7 @@ class BookNotesList extends ConsumerWidget {
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.only(top: 8),
+                      padding: const EdgeInsets.only(top: WanxSpace.sm),
                       child: TextField(
                         controller: noteController,
                         decoration: InputDecoration(
@@ -562,7 +625,7 @@ class BookNotesList extends ConsumerWidget {
                   onPressed: () => Navigator.pop(context),
                   child: Text(L10n.of(context).commonCancel),
                 ),
-                TextButton(
+                FilledButton(
                   onPressed: () async {
                     final updatedNote = BookNote(
                       id: bookNote.id,

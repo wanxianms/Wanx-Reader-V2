@@ -4,6 +4,7 @@ import 'package:anx_reader/enums/excerpt_share_template.dart';
 import 'package:anx_reader/models/font_model.dart';
 import 'package:flutter/material.dart';
 import 'package:mongol/mongol.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ExcerptShareCard extends StatelessWidget {
   final String bookTitle;
@@ -38,24 +39,27 @@ class ExcerptShareCard extends StatelessWidget {
       ExcerptShareTemplateEnum.defaultTemplate => _buildDefaultTemplate(),
     };
 
-    return RepaintBoundary(
+    return Semantics(
+      label: '$bookTitle $excerpt',
+      child: RepaintBoundary(
       child: Container(
         width: 500,
         decoration: BoxDecoration(
           color: backgroundColor,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(WanxRadius.sm),
           boxShadow: [
             BoxShadow(
-              color: Colors.black45,
+              color: Theme.of(context).colorScheme.scrim.withAlpha(115),
               blurRadius: 10,
               offset: const Offset(0, 5),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(WanxRadius.sm),
           child: child,
         ),
+      ),
       ),
     );
   }
@@ -86,13 +90,13 @@ class ExcerptShareCard extends StatelessWidget {
     }
   }
 
-  Widget _getAnxReaderLogo({double fontSize = 12, Color? color}) {
+  Widget _getAnxReaderLogo({double fontSize = WanxType.caption1, Color? color}) {
     color ??= textColor;
     return Text(
       'Wanx Reader',
       style: TextStyle(
         fontSize: fontSize,
-        fontWeight: FontWeight.w100,
+        fontWeight: FontWeight.w500,
         color: color,
       ),
     );
@@ -105,7 +109,7 @@ class ExcerptShareCard extends StatelessWidget {
           text: TextSpan(
               text: excerpt,
               style: _getTextStyle().copyWith(
-                fontSize: 18,
+                fontSize: WanxType.headline,
                 height: 1.1,
                 letterSpacing: 5,
               )),
@@ -121,7 +125,7 @@ class ExcerptShareCard extends StatelessWidget {
           child: MongolText(
             excerpt,
             style: _getTextStyle().copyWith(
-              fontSize: 18,
+              fontSize: WanxType.headline,
               height: 1.1,
               letterSpacing: 5,
             ),
@@ -132,7 +136,7 @@ class ExcerptShareCard extends StatelessWidget {
       return Text(
         excerpt,
         style: _getTextStyle().copyWith(
-          fontSize: 18,
+          fontSize: WanxType.headline,
           height: 2,
         ),
       );
@@ -143,7 +147,7 @@ class ExcerptShareCard extends StatelessWidget {
     TextAlign textAlign = TextAlign.start,
     TextDirection textDirection = TextDirection.ltr,
     bool verticle = false,
-    double fontSize = 20,
+    double fontSize = WanxType.title3,
     Color? color,
   }) {
     color ??= textColor;
@@ -182,7 +186,7 @@ class ExcerptShareCard extends StatelessWidget {
   Widget _getChapterText({
     String leading = '—— ',
     bool verticle = false,
-    double textSize = 14,
+    double textSize = WanxType.subhead,
   }) {
     if (chapter == null || chapter!.isEmpty) {
       return const SizedBox.shrink();
@@ -209,7 +213,7 @@ class ExcerptShareCard extends StatelessWidget {
 
   Widget _getAuthorText({
     bool verticle = false,
-    double textSize = 14,
+    double textSize = WanxType.subhead,
     Color? color,
   }) {
     color ??= textColor;
@@ -239,7 +243,7 @@ class ExcerptShareCard extends StatelessWidget {
 
   Widget _buildDefaultTemplate() {
     return Container(
-      padding: const EdgeInsets.all(24.0),
+      padding: const EdgeInsets.all(WanxSpace.xl),
       decoration: BoxDecoration(
         image: backgroundImage != null
             ? DecorationImage(
@@ -263,9 +267,9 @@ class ExcerptShareCard extends StatelessWidget {
               _getChapterText(),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: WanxSpace.lg),
           Divider(thickness: 1, color: textColor.withAlpha(80)),
-          const SizedBox(height: 16),
+          const SizedBox(height: WanxSpace.lg),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -274,7 +278,7 @@ class ExcerptShareCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _getTitleText(),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: WanxSpace.xs),
                     _getAuthorText(),
                   ],
                 ),
@@ -289,7 +293,7 @@ class ExcerptShareCard extends StatelessWidget {
 
   Widget _buildSimpleTemplate() {
     return Container(
-      padding: const EdgeInsets.all(24.0),
+      padding: const EdgeInsets.all(WanxSpace.xl),
       decoration: BoxDecoration(
         color: backgroundColor,
         image: backgroundImage != null
@@ -308,13 +312,13 @@ class ExcerptShareCard extends StatelessWidget {
           Row(
             children: [
               Expanded(child: _getTitleText()),
-              const SizedBox(width: 16),
+              const SizedBox(width: WanxSpace.lg),
               _getChapterText(),
-              const SizedBox(width: 16),
+              const SizedBox(width: WanxSpace.lg),
               _getAuthorText(),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: WanxSpace.xl20),
           Stack(
             children: [
               Positioned(
@@ -322,7 +326,7 @@ class ExcerptShareCard extends StatelessWidget {
                 left: 0,
                 child: Icon(
                   Icons.format_quote,
-                  size: 64,
+                  size: WanxSpace.xxl * 2,
                   color: textColor.withAlpha(40),
                 ),
               ),
@@ -334,14 +338,14 @@ class ExcerptShareCard extends StatelessWidget {
                   angle: 3.14,
                   child: Icon(
                     Icons.format_quote,
-                    size: 64,
+                    size: WanxSpace.xxl * 2,
                     color: textColor.withAlpha(40),
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: WanxSpace.xl),
           Column(
             children: [
               Row(
@@ -361,7 +365,7 @@ class ExcerptShareCard extends StatelessWidget {
     return Column(
       children: [
         Container(
-            padding: const EdgeInsets.all(24.0),
+            padding: const EdgeInsets.all(WanxSpace.xl),
             decoration: BoxDecoration(
               color: backgroundColor,
               image: backgroundImage != null
@@ -382,14 +386,14 @@ class ExcerptShareCard extends StatelessWidget {
                   children: [
                     _getTitleText(
                       verticle: true,
-                      fontSize: 38,
-                      color: backgroundImage != null ? Colors.white : null,
+                      fontSize: WanxType.largeTitle,
+                      color: backgroundImage != null ? WanxSemantic.labelDark : null,
                     ),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: WanxSpace.lg),
                     _getAuthorText(
                       verticle: true,
-                      textSize: 25,
-                      color: backgroundImage != null ? Colors.white : null,
+                      textSize: WanxType.title1,
+                      color: backgroundImage != null ? WanxSemantic.labelDark : null,
                     ),
                   ],
                 ),
@@ -397,8 +401,8 @@ class ExcerptShareCard extends StatelessWidget {
                   children: [
                     const Spacer(),
                     _getAnxReaderLogo(
-                      fontSize: 16,
-                      color: backgroundImage != null ? Colors.white : null,
+                      fontSize: WanxType.callout,
+                      color: backgroundImage != null ? WanxSemantic.labelDark : null,
                     ),
                   ],
                 ),
@@ -409,11 +413,11 @@ class ExcerptShareCard extends StatelessWidget {
           height: 1,
         ),
         Padding(
-          padding: const EdgeInsets.all(24.0),
+          padding: const EdgeInsets.all(WanxSpace.xl),
           child: Column(children: [
             _getContent(),
-            const SizedBox(height: 16),
-            _getChapterText(textSize: 20),
+            const SizedBox(height: WanxSpace.lg),
+            _getChapterText(textSize: WanxType.title3),
           ]),
         ),
       ],
@@ -434,12 +438,12 @@ class ExcerptShareCard extends StatelessWidget {
               )
             : null,
       ),
-      padding: const EdgeInsets.all(24.0),
+      padding: const EdgeInsets.all(WanxSpace.xl),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           _getContent(verticle: true),
-          const SizedBox(height: 24),
+          const SizedBox(height: WanxSpace.xl),
           _getChapterText(verticle: true, leading: ''),
           Spacer(),
           Column(
@@ -450,11 +454,11 @@ class ExcerptShareCard extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.start,
                 children: [
                   _getAuthorText(verticle: true),
-                  const SizedBox(width: 16),
+                  const SizedBox(width: WanxSpace.lg),
                   _getTitleText(verticle: true),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: WanxSpace.lg),
               _getAnxReaderLogo(),
             ],
           ),

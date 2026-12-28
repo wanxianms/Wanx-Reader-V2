@@ -3,6 +3,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class CustomCSSEditor extends StatefulWidget {
   const CustomCSSEditor({super.key});
@@ -116,7 +117,9 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
         Row(
           children: [
             Expanded(child: Text(L10n.of(context).customCssEnabled)),
-            Switch(
+            Semantics(
+              label: L10n.of(context).customCssEnabled,
+              child: Switch(
               value: Prefs().customCSSEnabled,
               onChanged: (value) {
                 setState(() {
@@ -127,78 +130,97 @@ class _CustomCSSEditorState extends State<CustomCSSEditor> {
                   }
                 });
               },
+              ),
             ),
           ],
         ),
         if (_isExpanded) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: WanxSpace.lg),
           if (_hasValidationErrors)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.red.withAlpha(30),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: Colors.red, width: 1),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.error_outline, color: Colors.red, size: 16),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _validationMessage,
-                      style: const TextStyle(color: Colors.red, fontSize: 12),
+            Semantics(
+              liveRegion: true,
+              container: true,
+              child: Container(
+                margin: const EdgeInsets.only(bottom: WanxSpace.sm),
+                padding: const EdgeInsets.all(WanxSpace.sm),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.errorContainer,
+                  borderRadius: BorderRadius.circular(WanxRadius.sm),
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.error, width: 1),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.error_outline,
+                        color:
+                            Theme.of(context).colorScheme.onErrorContainer,
+                        size: WanxSpace.lg),
+                    const SizedBox(width: WanxSpace.sm),
+                    Expanded(
+                      child: Text(
+                        _validationMessage,
+                        style: TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onErrorContainer,
+                            fontSize: WanxType.caption1),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           Container(
             height: 200,
             decoration: BoxDecoration(
-              border: Border.all(color: Colors.grey.withAlpha(80)),
-              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant),
+              borderRadius: BorderRadius.circular(WanxRadius.sm),
             ),
-            child: TextField(
+            child: Semantics(
+              textField: true,
+              label: L10n.of(context).cssEditorHint,
+              child: TextField(
               controller: _cssController,
               maxLines: null,
               expands: true,
               style: const TextStyle(
                 fontFamily: 'Courier New',
-                fontSize: 14,
+                fontSize: WanxType.subhead,
                 height: 1.4,
               ),
               decoration: InputDecoration(
                 hintText: L10n.of(context).cssEditorHint,
                 border: InputBorder.none,
-                contentPadding: const EdgeInsets.all(12),
+                contentPadding: const EdgeInsets.all(WanxSpace.md),
               ),
               textAlignVertical: TextAlignVertical.top,
+              ),
             ),
           ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          const SizedBox(height: WanxSpace.md),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: WanxSpace.md,
+            runSpacing: WanxSpace.sm,
             children: [
               TextButton.icon(
                 onPressed: _restoreDefault,
-                icon: const Icon(Icons.restore, size: 16),
+                icon: const Icon(Icons.restore, size: WanxSpace.lg),
                 label: Text(L10n.of(context).cssRestoreDefault),
               ),
-              const SizedBox(width: 12),
               ElevatedButton.icon(
                 onPressed: _hasValidationErrors ? null : _saveAndApply,
-                icon: const Icon(Icons.save, size: 16),
+                icon: const Icon(Icons.save, size: WanxSpace.lg),
                 label: Text(L10n.of(context).cssSaveAndApply),
                 style: ElevatedButton.styleFrom(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      const EdgeInsets.symmetric(horizontal: WanxSpace.lg, vertical: WanxSpace.sm),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: WanxSpace.sm),
         ],
       ],
     );

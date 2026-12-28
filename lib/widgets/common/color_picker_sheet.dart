@@ -1,4 +1,5 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 
@@ -15,6 +16,11 @@ Future<Color?> showRgbColorPicker({
     context: context,
     builder: (dialogContext) {
       return AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(
+            horizontal: WanxSpace.xl, vertical: WanxSpace.xl),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(WanxRadius.xl),
+        ),
         content: SingleChildScrollView(
           child: ColorPicker(
             hexInputBar: true,
@@ -33,7 +39,7 @@ Future<Color?> showRgbColorPicker({
               Navigator.of(dialogContext).pop();
             },
           ),
-          TextButton(
+          FilledButton(
             child: Text(L10n.of(context).commonOk),
             onPressed: () {
               Navigator.of(dialogContext).pop(pickedColor);

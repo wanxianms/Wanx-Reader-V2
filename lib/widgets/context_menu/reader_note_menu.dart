@@ -5,6 +5,7 @@ import 'package:anx_reader/page/reading_page.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ReaderNoteMenu extends StatefulWidget {
   const ReaderNoteMenu({
@@ -145,7 +146,7 @@ class ReaderNoteMenuState extends State<ReaderNoteMenu> {
             ? null
             : Container(
                 decoration: widget.decoration,
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(WanxSpace.sm),
                 child: AxisFlex(
                   reverse: false,
                   axis: widget.axis,
@@ -179,6 +180,11 @@ class ReaderNoteMenuState extends State<ReaderNoteMenu> {
                     ),
                     if (showSaveButton)
                       IconButton(
+                        tooltip: L10n.of(context).commonSave,
+                        constraints: const BoxConstraints(
+                          minWidth: kWanxMinTouchTarget,
+                          minHeight: kWanxMinTouchTarget,
+                        ),
                         icon: const Icon(EvaIcons.checkmark_circle_2_outline),
                         onPressed: saveNote,
                       ),

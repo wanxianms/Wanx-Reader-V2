@@ -1,4 +1,5 @@
 import 'package:anx_reader/widgets/markdown/selection_control.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:gpt_markdown/gpt_markdown.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -21,19 +22,27 @@ class StyledMarkdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final baseFontSize = fontSize;
+    // Floor at Caption 2 (11pt) whatever the caller asked for.
+    final baseFontSize = fontSize == null
+        ? null
+        : fontSize!.clamp(WanxType.caption2, double.infinity).toDouble();
     return SelectableRegion(
       selectionControls: selectionControls(),
       child: GptMarkdown(data,
           followLinkColor: true,
-          style:
-              baseFontSize != null ? TextStyle(fontSize: baseFontSize) : null,
+          style: baseFontSize != null
+              ? TextStyle(
+                  fontSize: baseFontSize,
+                  height: WanxType.leadingBody,
+                  color: theme.colorScheme.onSurface,
+                )
+              : theme.textTheme.bodyLarge,
           onLinkTap: (href, text) =>
               launchUrlString(href, mode: LaunchMode.externalApplication),
           linkBuilder: (context, text, url, style) => Text.rich(
                 text,
                 style: style.copyWith(
-                  color: theme.colorScheme.primary,
+                  color: WanxSemantic.accentText(theme.brightness),
                   decoration: TextDecoration.underline,
                 ),
               )),

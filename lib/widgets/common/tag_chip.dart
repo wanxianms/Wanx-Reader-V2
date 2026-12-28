@@ -4,6 +4,7 @@ import 'package:anx_reader/widgets/common/color_picker_sheet.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:anx_reader/utils/color/hash_color.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class TagChip extends StatelessWidget {
   const TagChip({
@@ -32,45 +33,64 @@ class TagChip extends StatelessWidget {
     ThemeData theme = Theme.of(context);
     final isEink = Prefs().eInkMode;
 
-    final einkBgColor =
-        selected ? theme.colorScheme.secondary : Colors.transparent;
+    final transparent = theme.colorScheme.surface.withAlpha(0);
+    final einkBgColor = selected ? theme.colorScheme.secondary : transparent;
     final einkBorderColor =
-        selected ? Colors.transparent : theme.colorScheme.onSurface;
+        selected ? transparent : theme.colorScheme.onSurface;
     final einkForeground =
         selected ? theme.colorScheme.onSecondary : theme.colorScheme.onSurface;
 
     final baseColor = _colorForLabel(label);
-    final normalBgColor =
-        selected ? baseColor.withAlpha(46) : Colors.transparent;
+    final normalBgColor = selected ? baseColor.withAlpha(46) : transparent;
     final normalBorderColor =
-        selected ? Colors.transparent : baseColor.withAlpha(102);
-    final normalForeground = selected
-        ? baseColor
-        : Theme.of(context).colorScheme.onSurface.withAlpha(179);
+        selected ? transparent : baseColor.withAlpha(102);
+    // Tag colour is user/hash data and can be arbitrarily light, so it
+    // tints the chip but never carries the text: onSurface keeps the
+    // label >= 4.5:1 in both appearances, selection is also announced.
+    final normalForeground = theme.colorScheme.onSurface;
 
     final bgColor = isEink ? einkBgColor : normalBgColor;
-    final normalBborderColor = isEink ? einkBorderColor : normalBorderColor;
+    final borderColor = isEink ? einkBorderColor : normalBorderColor;
     final foreground = isEink ? einkForeground : normalForeground;
+    final tappable = onTap != null || onLongPress != null;
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(999),
-      onTap: onTap,
-      onLongPress: onLongPress,
-      onSecondaryTap: onLongPress,
-      child: Container(
-        padding: dense
-            ? const EdgeInsets.symmetric(horizontal: 6, vertical: 2)
-            : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: normalBborderColor, width: 1),
-        ),
-        child: Text(
-          '# $label',
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: foreground,
+    return Semantics(
+      button: tappable,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: transparent,
+        borderRadius: BorderRadius.circular(WanxRadius.pill),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(WanxRadius.pill),
+          onTap: onTap,
+          onLongPress: onLongPress,
+          onSecondaryTap: onLongPress,
+          child: Container(
+            constraints: tappable
+                ? const BoxConstraints(minHeight: kWanxMinTouchTarget)
+                : null,
+            alignment: Alignment.center,
+            padding: dense
+                ? const EdgeInsets.symmetric(
+                    horizontal: WanxSpace.sm, vertical: WanxSpace.xs)
+                : const EdgeInsets.symmetric(
+                    horizontal: WanxSpace.lg, vertical: WanxSpace.sm),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(WanxRadius.pill),
+              border: Border.all(color: borderColor, width: 1),
+            ),
+            child: Text(
+              '# $label',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: foreground,
+              ),
+            ),
           ),
         ),
       ),
@@ -95,10 +115,12 @@ class TagChip extends StatelessWidget {
         return StatefulBuilder(
           builder: (context, setStateDialog) {
             return AlertDialog(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(WanxRadius.xl),
+              ),
               title: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(l10n.tagEditTitle),
+                  Expanded(child: Text(l10n.tagEditTitle)),
                   DeleteConfirm(delete: () async {
                     await onDelete();
                     if (context.mounted) Navigator.of(dialogContext).pop();
@@ -108,13 +130,16 @@ class TagChip extends StatelessWidget {
               content: TextField(
                 controller: controller,
                 decoration: InputDecoration(
+                  labelText: l10n.tagEditTitle,
                   hintText: l10n.tagNamePlaceholder,
                 ),
+                textInputAction: TextInputAction.done,
               ),
               actions: [
                 IconButton(
                   tooltip: l10n.tagColorTooltip,
-                  icon: Icon(Icons.circle, color: colorValue),
+                  icon: Icon(Icons.circle,
+                      size: WanxIconSize.standard, color: colorValue),
                   onPressed: () async {
                     final picked = await showRgbColorPicker(
                       context: context,
@@ -129,6 +154,10 @@ class TagChip extends StatelessWidget {
                   },
                 ),
                 TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(l10n.commonCancel),
+                ),
+                FilledButton(
                   onPressed: () async {
                     final newName = controller.text.trim();
                     if (newName.isEmpty) return;

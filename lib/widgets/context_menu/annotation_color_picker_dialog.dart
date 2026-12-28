@@ -4,6 +4,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class AnnotationColorPickerResult {
   final String hexColor;
@@ -36,9 +37,14 @@ Future<AnnotationColorPickerResult?> showAnnotationColorPickerDialog({
           final colorScheme = Theme.of(context).colorScheme;
 
           return AlertDialog(
-            titlePadding: const EdgeInsets.fromLTRB(20, 14, 12, 0),
-            contentPadding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
-            actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WanxRadius.xl),
+            ),
+            titlePadding: const EdgeInsets.only(
+                left: WanxSpace.xl20, top: WanxSpace.lg, right: WanxSpace.md),
+            contentPadding: const EdgeInsets.fromLTRB(WanxSpace.xl20, WanxSpace.md, WanxSpace.xl20, WanxSpace.sm),
+            actionsPadding: const EdgeInsets.only(
+                left: WanxSpace.md, right: WanxSpace.md, bottom: WanxSpace.md),
             title: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -75,84 +81,122 @@ Future<AnnotationColorPickerResult?> showAnnotationColorPickerDialog({
                     },
                     pickerAreaHeightPercent: 0.45,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: WanxSpace.sm),
                   Text(
                     l10n.annotationColorPresetsLabel,
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: WanxSpace.sm),
                   Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
+                    spacing: WanxSpace.md,
+                    runSpacing: WanxSpace.md,
                     children: presets.map((hex) {
                       final isSelected = hex == currentHex;
                       final canRemove = presets.length > 1;
                       final swatchColor =
                           annotationHexToColor(hex, alpha: 0xFF);
                       final checkColor = swatchColor.computeLuminance() > 0.5
-                          ? Colors.black87
-                          : Colors.white;
+                          ? WanxSemantic.labelLight
+                          : WanxSemantic.labelDark;
 
                       return SizedBox(
-                        width: 36,
-                        height: 36,
+                        width: kWanxMinTouchTarget,
+                        height: kWanxMinTouchTarget,
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [
                             Positioned.fill(
-                              child: GestureDetector(
-                                onTap: () {
-                                  setStateDialog(() {
-                                    pickedColor = swatchColor;
-                                  });
-                                },
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: swatchColor,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? colorScheme.onSurface
-                                          : colorScheme.outlineVariant,
-                                      width: isSelected ? 2.5 : 1,
+                              child: Semantics(
+                                button: true,
+                                selected: isSelected,
+                                label:
+                                    '${l10n.annotationColorPresetsLabel} #$hex',
+                                child: Tooltip(
+                                  message: '#$hex',
+                                  child: Material(
+                                    color: colorScheme.surface.withAlpha(0),
+                                    shape: const CircleBorder(),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      customBorder: const CircleBorder(),
+                                      onTap: () {
+                                        setStateDialog(() {
+                                          pickedColor = swatchColor;
+                                        });
+                                      },
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          color: swatchColor,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: isSelected
+                                                ? colorScheme.onSurface
+                                                : colorScheme.outlineVariant,
+                                            width: isSelected ? 2.5 : 1,
+                                          ),
+                                        ),
+                                        child: isSelected
+                                            ? Icon(
+                                                Icons.check,
+                                                size: WanxIconSize.sm,
+                                                color: checkColor,
+                                              )
+                                            : null,
+                                      ),
                                     ),
                                   ),
-                                  child: isSelected
-                                      ? Icon(
-                                          Icons.check,
-                                          size: 18,
-                                          color: checkColor,
-                                        )
-                                      : null,
                                 ),
                               ),
                             ),
                             if (canRemove)
                               Positioned(
-                                top: -4,
-                                right: -4,
-                                child: GestureDetector(
-                                  onTap: () {
-                                    Prefs().removeAnnotationColor(hex);
-                                    onPresetsChanged?.call();
-                                    setStateDialog(() {});
-                                  },
-                                  child: Container(
-                                    width: 16,
-                                    height: 16,
-                                    decoration: BoxDecoration(
+                                top: -WanxSpace.md,
+                                right: -WanxSpace.md,
+                                child: Semantics(
+                                  button: true,
+                                  label: '${l10n.commonDelete} #$hex',
+                                  child: Tooltip(
+                                    message: l10n.commonDelete,
+                                    child: Material(
                                       color:
-                                          colorScheme.surfaceContainerHighest,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: colorScheme.outlineVariant,
-                                        width: 0.8,
+                                          colorScheme.surface.withAlpha(0),
+                                      shape: const CircleBorder(),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: InkWell(
+                                        customBorder: const CircleBorder(),
+                                        onTap: () {
+                                          Prefs()
+                                              .removeAnnotationColor(hex);
+                                          onPresetsChanged?.call();
+                                          setStateDialog(() {});
+                                        },
+                                        child: SizedBox(
+                                          width: kWanxMinTouchTarget,
+                                          height: kWanxMinTouchTarget,
+                                          child: Center(
+                                            child: Container(
+                                              width: WanxIconSize.md,
+                                              height: WanxIconSize.md,
+                                              decoration: BoxDecoration(
+                                                color: colorScheme
+                                                    .surfaceContainerHighest,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: colorScheme
+                                                      .outlineVariant,
+                                                  width: 0.8,
+                                                ),
+                                              ),
+                                              child: Icon(
+                                                Icons.close,
+                                                size: WanxIconSize.xs,
+                                                color: colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                    child: Icon(
-                                      Icons.close,
-                                      size: 11,
-                                      color: colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                 ),

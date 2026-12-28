@@ -7,6 +7,7 @@ import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:graphview/GraphView.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class MindmapStepTile extends StatefulWidget {
   const MindmapStepTile({
@@ -100,12 +101,13 @@ class _MindmapStepTileState extends State<MindmapStepTile> {
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = ToolTileBase.statusColorFor(widget.step.status);
+    final tone = ToolTileBase.toneFor(widget.step.status);
 
     return ToolTileBase(
       title: widget.step.name,
       leadingIcon: Icons.account_tree,
-      statusColor: statusColor,
+      tone: tone,
+      statusLabel: widget.step.status,
       initiallyExpanded: true,
       contentBuilder: (context) => _buildContent(context),
     );
@@ -129,7 +131,7 @@ class _MindmapStepTileState extends State<MindmapStepTile> {
         FilledContainer(
           width: double.infinity,
           height: 360,
-          radius: 12,
+          radius: WanxRadius.md,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final width =
@@ -184,7 +186,7 @@ class _MindmapStepTileState extends State<MindmapStepTile> {
         ),
         if (bundle.stats != null)
           Padding(
-            padding: const EdgeInsets.only(top: 8.0),
+            padding: const EdgeInsets.only(top: WanxSpace.sm),
             child: Text(
               L10n.of(context).mindmapStats(
                 bundle.stats!.depth,
@@ -251,7 +253,7 @@ class _MindmapNodeCard extends StatelessWidget {
         fill: true,
         margin: EdgeInsets.zero,
         color: backgroundColor,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: WanxSpace.md, vertical: WanxSpace.sm),
         child: Text(
           label,
           style: Theme.of(context)
@@ -278,7 +280,11 @@ _LevelStyle _resolveLevelStyle(ThemeData theme, int level) {
   final value = (0.9 - (level % 6) * 0.06).clamp(0.3, 0.95);
   final background = HSVColor.fromAHSV(1, hue, saturation, value).toColor();
   final foreground =
-      background.computeLuminance() > 0.55 ? Colors.black : Colors.white;
+      // 0.18 is the crossover where black/white text each reach
+      // ~4.5:1 against the node background.
+      background.computeLuminance() > 0.18
+          ? WanxSemantic.labelLight
+          : WanxSemantic.labelDark;
   return _LevelStyle(background: background, foreground: foreground);
 }
 

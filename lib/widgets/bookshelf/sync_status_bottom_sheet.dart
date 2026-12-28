@@ -12,6 +12,7 @@ import 'package:anx_reader/providers/sync_status.dart';
 import 'package:anx_reader/utils/get_path/databases_path.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_sync_status_icon.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/linear_proportion_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -62,22 +63,22 @@ class SyncStatusBottomSheet extends ConsumerWidget {
     final DateTime? lastUploadTime = Prefs().lastUploadBookDate;
 
     return Container(
-      padding: const EdgeInsets.all(16.0),
+      padding: const EdgeInsets.all(WanxSpace.lg),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _buildSyncingIndicator(syncState, theme, l10n),
-            const SizedBox(height: 10),
+            const SizedBox(height: WanxSpace.md),
             _buildUpdateTimeInfo(localUpdateTime, lastUploadTime, theme, l10n),
-            const SizedBox(height: 30),
+            const SizedBox(height: WanxSpace.xxl),
             _buildBookDistributionChart(localOnlyBooks, remoteOnlyBooks,
                 bothBooks, nonExistentBooks, theme),
             _buildBookStats(localOnlyBooks, remoteOnlyBooks, bothBooks,
                 nonExistentBooks, theme, l10n),
-            const SizedBox(height: 10),
+            const SizedBox(height: WanxSpace.md),
             _buildNonExistentTip(theme, l10n),
-            const SizedBox(height: 30),
+            const SizedBox(height: WanxSpace.xxl),
             _buildActionButtons(context, ref, l10n),
           ],
         ),
@@ -88,11 +89,15 @@ class SyncStatusBottomSheet extends ConsumerWidget {
   Widget _buildNonExistentTip(ThemeData theme, L10n l10n) {
     return Row(
       children: [
-        Icon(Icons.info_outline, size: 16),
+        Icon(Icons.info_outline,
+            size: WanxIconSize.xs,
+            color: theme.colorScheme.onSurfaceVariant),
+        const SizedBox(width: WanxSpace.xs),
         Expanded(
           child: Text(
             l10n.bookSyncStatusNonExistentTip,
-            style: TextStyle(fontSize: 12),
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
       ],
@@ -133,14 +138,15 @@ class SyncStatusBottomSheet extends ConsumerWidget {
       children: [
         Text(syncDirection, style: theme.textTheme.titleMedium),
         Text(syncState.fileName, style: theme.textTheme.bodyMedium),
-        const SizedBox(height: 10),
-        LinearProgressIndicator(
-          value: syncState.total > 0 ? syncState.count / syncState.total : 0,
+        const SizedBox(height: WanxSpace.md),
+        WanxProgressBar(
+          value: syncState.total > 0 ? syncState.count / syncState.total : null,
+          semanticLabel: syncDirection,
         ),
-        const SizedBox(height: 5),
+        const SizedBox(height: WanxSpace.xs),
         Text(
             '${byteToHuman(syncState.count)} / ${byteToHuman(syncState.total)}'),
-        const SizedBox(height: 20),
+        const SizedBox(height: WanxSpace.xl20),
         const Divider(),
       ],
     );
@@ -163,7 +169,11 @@ class SyncStatusBottomSheet extends ConsumerWidget {
             flex: 2,
             child: Text(label, style: theme.textTheme.bodyMedium),
           ),
-          Text(time, style: theme.textTheme.bodyMedium),
+          Flexible(
+            child: Text(time,
+                style: theme.textTheme.bodyMedium,
+                textAlign: TextAlign.end),
+          ),
         ],
       );
     }
@@ -175,7 +185,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
       children: [
         buildTimeRow(l10n.bookSyncStatusLocalUpdateTime,
             dateFormatter.format(localTime), theme),
-        const SizedBox(height: 5),
+        const SizedBox(height: WanxSpace.xs),
         buildTimeRow(
             l10n.bookSyncStatusLastSyncTime,
             lastUploadTime != null
@@ -200,9 +210,10 @@ class SyncStatusBottomSheet extends ConsumerWidget {
     ];
   }
 
-  List<Color> _getBookDistributionColors() {
+  List<Color> _getBookDistributionColors(ThemeData theme) {
     return _getBookDistributionStatus(false, false)
-        .map((e) => BookSyncStatusIcon(syncStatus: e).color)
+        .map((e) =>
+            BookSyncStatusIcon(syncStatus: e).colorFor(theme.colorScheme))
         .toList();
   }
 
@@ -218,22 +229,22 @@ class SyncStatusBottomSheet extends ConsumerWidget {
     return LinearProportionBar(segments: [
       SegmentData(
         proportion: total > 0 ? localOnly / total : 0,
-        color: _getBookDistributionColors()[0],
+        color: _getBookDistributionColors(theme)[0],
         showLabel: true,
       ),
       SegmentData(
         proportion: total > 0 ? remoteOnly / total : 0,
-        color: _getBookDistributionColors()[1],
+        color: _getBookDistributionColors(theme)[1],
         showLabel: true,
       ),
       SegmentData(
         proportion: total > 0 ? both / total : 0,
-        color: _getBookDistributionColors()[2],
+        color: _getBookDistributionColors(theme)[2],
         showLabel: true,
       ),
       SegmentData(
         proportion: total > 0 ? nonExistent / total : 0,
-        color: _getBookDistributionColors()[3],
+        color: _getBookDistributionColors(theme)[3],
         showLabel: true,
       ),
     ]);
@@ -250,25 +261,25 @@ class SyncStatusBottomSheet extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 10),
+        const SizedBox(height: WanxSpace.md),
         _buildStatRow(
             l10n.bookSyncStatusLocalOnlyBooks,
             l10n.bookSyncStatusBooksCount(localOnly),
             BookSyncStatusEnum.localOnly,
             theme),
-        const SizedBox(height: 5),
+        const SizedBox(height: WanxSpace.xs),
         _buildStatRow(
             l10n.bookSyncStatusRemoteOnlyBooks,
             l10n.bookSyncStatusBooksCount(remoteOnly),
             BookSyncStatusEnum.remoteOnly,
             theme),
-        const SizedBox(height: 5),
+        const SizedBox(height: WanxSpace.xs),
         _buildStatRow(
             l10n.bookSyncStatusBothBooks,
             l10n.bookSyncStatusBooksCount(both),
             BookSyncStatusEnum.both,
             theme),
-        const SizedBox(height: 5),
+        const SizedBox(height: WanxSpace.xs),
         _buildStatRow(
             l10n.bookSyncStatusNonExistentBooks,
             l10n.bookSyncStatusBooksCount(nonExistent),
@@ -287,7 +298,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
     return Row(
       children: [
         BookSyncStatusIcon(syncStatus: syncStatus),
-        const SizedBox(width: 8),
+        const SizedBox(width: WanxSpace.sm),
         Expanded(
           flex: 2,
           child: Text(label, style: theme.textTheme.bodyMedium),
@@ -306,7 +317,9 @@ class SyncStatusBottomSheet extends ConsumerWidget {
   ) {
     return Column(
       children: [
-        Row(
+        Wrap(
+          spacing: WanxSpace.lg,
+          runSpacing: WanxSpace.sm,
           children: [
             OutlinedButton.icon(
               icon: const Icon(Icons.download_for_offline),
@@ -327,9 +340,7 @@ class SyncStatusBottomSheet extends ConsumerWidget {
                 }
               },
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: FilledButton.icon(
+            FilledButton.icon(
                 icon: const Icon(Icons.sync),
                 label: Text(L10n.of(context).syncNow),
                 onPressed: () {
@@ -342,7 +353,6 @@ class SyncStatusBottomSheet extends ConsumerWidget {
                         trigger: SyncTrigger.manual);
                   }
                 },
-              ),
             ),
           ],
         ),

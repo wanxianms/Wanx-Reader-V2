@@ -45,6 +45,7 @@ class _SyncButtonState extends ConsumerState<SyncButton>
     final isSyncing = ref.watch(syncProvider.select((s) => s.isSyncing));
 
     return IconButton(
+      tooltip: isSyncing ? '同步中，查看同步状态' : '查看同步状态',
       icon: isSyncing
           ? RepaintBoundary(
               child: RotationTransition(

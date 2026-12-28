@@ -2,9 +2,11 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/service/translate/index.dart';
 import 'package:anx_reader/widgets/common/axis_flex.dart';
+import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:flutter/material.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
 import 'dart:async';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class TranslationMenu extends StatefulWidget {
   const TranslationMenu({
@@ -93,18 +95,41 @@ class _TranslationMenuState extends State<TranslationMenu> {
             ),
         ],
         builder: (context, controller, child) {
-          return GestureDetector(
-            onTap: () {
-              if (controller.isOpen) {
-                controller.close();
-              } else {
-                controller.open();
-              }
-            },
-            child: Text(
-              isFrom
-                  ? Prefs().translateFrom.getNative(context)
-                  : Prefs().translateTo.getNative(context),
+          final label = isFrom
+              ? Prefs().translateFrom.getNative(context)
+              : Prefs().translateTo.getNative(context);
+          return Semantics(
+            button: true,
+            label: '${L10n.of(context).contextMenuTranslate}: $label',
+            child: Material(
+              color: Theme.of(context).colorScheme.surface.withAlpha(0),
+              borderRadius: BorderRadius.circular(WanxRadius.control),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(WanxRadius.control),
+                onTap: () {
+                  if (controller.isOpen) {
+                    controller.close();
+                  } else {
+                    controller.open();
+                  }
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: kWanxMinTouchTarget,
+                    minHeight: kWanxMinTouchTarget,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: WanxSpace.sm, vertical: WanxSpace.md),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
             ),
           );
         },
@@ -123,7 +148,7 @@ class _TranslationMenuState extends State<TranslationMenu> {
           height: widget.axis == Axis.vertical ? double.infinity : 150,
           width: widget.axis == Axis.vertical ? 100 : double.infinity,
           decoration: widget.decoration,
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(WanxSpace.sm),
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -131,12 +156,11 @@ class _TranslationMenuState extends State<TranslationMenu> {
               children: [
                 Text(
                   widget.content,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  style: Theme.of(context).textTheme.bodyMedium,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: WanxSpace.sm),
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -144,8 +168,13 @@ class _TranslationMenuState extends State<TranslationMenu> {
                     // Show translation widget if initialized, otherwise show loading placeholder
                     _translationWidget ??
                         const SizedBox(
-                          height: 20,
-                          child: Center(child: Text('...')),
+                          height: WanxSpace.xl20,
+                          child: Center(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: CircularProgressIndicator(),
+                            ),
+                          ),
                         ),
                     const Divider(),
                     AxisFlex(
@@ -156,7 +185,7 @@ class _TranslationMenuState extends State<TranslationMenu> {
                         _langPicker(true),
                         Transform.rotate(
                             angle: widget.axis == Axis.horizontal ? 0 : 1.57,
-                            child: Icon(Icons.arrow_forward_ios, size: 16)),
+                            child: Icon(Icons.arrow_forward_ios, size: WanxIconSize.xs)),
                         _langPicker(false),
                         if (widget.axis == Axis.horizontal) const Spacer(),
                       ],

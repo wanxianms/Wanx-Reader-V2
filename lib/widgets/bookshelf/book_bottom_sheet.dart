@@ -18,6 +18,7 @@ import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/share_file.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
 import 'package:anx_reader/widgets/icon_and_text.dart';
 import 'package:file_picker/file_picker.dart';
@@ -83,22 +84,21 @@ class BookBottomSheet extends ConsumerWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(L10n.of(context).bookSyncStatusReleaseSpaceDialogContent),
-                Row(
-                  children: [
-                    StatefulBuilder(builder: (context, setState) {
-                      return Checkbox(
-                          value: !Prefs()
-                              .shouldShowHint(HintKey.releaseLocalSpace),
-                          onChanged: (value) {
-                            value = !(value ?? false);
-                            Prefs()
-                                .setShowHint(HintKey.releaseLocalSpace, value);
-                            setState(() {});
-                          });
-                    }),
-                    Text(L10n.of(context).bookSyncStatusDoNotShowAgain),
-                  ],
-                )
+                StatefulBuilder(builder: (context, setState) {
+                  return CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title:
+                        Text(L10n.of(context).bookSyncStatusDoNotShowAgain),
+                    value:
+                        !Prefs().shouldShowHint(HintKey.releaseLocalSpace),
+                    onChanged: (value) {
+                      value = !(value ?? false);
+                      Prefs().setShowHint(HintKey.releaseLocalSpace, value);
+                      setState(() {});
+                    },
+                  );
+                })
               ],
             ),
             actions: [
@@ -181,10 +181,10 @@ class BookBottomSheet extends ConsumerWidget {
                   .bookBottomSheetOriginalFileSize(formatSize(oldSize))),
               Text(L10n.of(context)
                   .bookBottomSheetNewFileSize(formatSize(newSize))),
-              const SizedBox(height: 10),
+              const SizedBox(height: WanxSpace.md),
               Text(
                 L10n.of(context).bookBottomSheetReplaceWarning,
-                style: const TextStyle(color: Colors.red),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ],
           ),
@@ -292,14 +292,14 @@ class BookBottomSheet extends ConsumerWidget {
     ];
 
     return Container(
-      padding: const EdgeInsets.all(20),
-      height: 100,
+      padding: const EdgeInsets.all(WanxSpace.xl20),
+      constraints: const BoxConstraints(minHeight: 100),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           BookCover(book: book, width: 40),
-          const SizedBox(width: 10),
+          const SizedBox(width: WanxSpace.md),
           Expanded(
             child: SingleChildScrollView(
               child: Text(book.title,
@@ -315,14 +315,15 @@ class BookBottomSheet extends ConsumerWidget {
               text: L10n.of(context).commonDelete,
             ),
             confirmIcon: IconAndText(
-              icon: const Icon(
+              icon: Icon(
                 EvaIcons.checkmark_circle_2,
-                color: Colors.red,
+                color: Theme.of(context).colorScheme.error,
               ),
               text: L10n.of(context).commonConfirm,
             ),
           ),
           PopupMenuButton(
+              tooltip: L10n.of(context).more,
               itemBuilder: (context) {
                 return actions.map((action) {
                   return PopupMenuItem(
@@ -332,8 +333,8 @@ class BookBottomSheet extends ConsumerWidget {
                       child: Row(
                         children: [
                           Icon(action["icon"] as IconData),
-                          const SizedBox(width: 8),
-                          Text(action["text"] as String),
+                          const SizedBox(width: WanxSpace.sm),
+                          Expanded(child: Text(action["text"] as String)),
                         ],
                       ));
                 }).toList();

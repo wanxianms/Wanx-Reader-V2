@@ -188,6 +188,19 @@ TextTheme wanxTextTheme(Color label, Color secondaryLabel) {
 /// refactored screens never go below this.
 const double kWanxMinTouchTarget = 48;
 
+/// Icon size scale (icons.md: match symbol weight/size to adjacent
+/// text; 24 is the standard toolbar/tab glyph, smaller sizes only
+/// for inline meta, larger for empty-state illustration glyphs).
+abstract final class WanxIconSize {
+  static const double xs = 16;
+  static const double sm = 18;
+  static const double md = 20;
+  static const double standard = 24;
+  static const double lg = 28;
+  static const double xl = 32;
+  static const double illustration = 48;
+}
+
 /// Semantic tone for status chips / banners. Maps to scheme colours
 /// in both brightnesses; always paired with an icon and a label.
 enum WanxTone { neutral, primary, success, warning, danger, info }
@@ -242,7 +255,7 @@ class WanxStatusChip extends StatelessWidget {
       label: label,
       child: ExcludeSemantics(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm, vertical: WanxSpace.xs),
           decoration: BoxDecoration(
             color: tone.background(scheme),
             borderRadius: BorderRadius.circular(WanxRadius.pill),
@@ -251,7 +264,7 @@ class WanxStatusChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 14, color: fg),
+                Icon(icon, size: WanxIconSize.xs, color: fg),
                 const SizedBox(width: 4),
               ],
               Flexible(
@@ -526,7 +539,7 @@ class WanxMetaLine extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 14, color: theme.colorScheme.onSurfaceVariant),
+        Icon(icon, size: WanxIconSize.xs, color: theme.colorScheme.onSurfaceVariant),
         const SizedBox(width: 4),
         Flexible(
           child: Text(
@@ -645,7 +658,7 @@ class WanxFilterBar<T> extends StatelessWidget {
                   child: FilterChip(
                     avatar: option.icon == null
                         ? null
-                        : Icon(option.icon, size: 16),
+                        : Icon(option.icon, size: WanxIconSize.xs),
                     label: Text(label),
                     selected: isSelected,
                     showCheckmark: false,
@@ -757,7 +770,7 @@ class WanxBanner extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(icon, size: 18, color: fg),
+            Icon(icon, size: WanxIconSize.sm, color: fg),
             const SizedBox(width: WanxSpace.sm),
             Expanded(
               child: Text(

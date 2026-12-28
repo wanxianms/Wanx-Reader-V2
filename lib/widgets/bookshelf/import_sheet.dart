@@ -71,8 +71,8 @@ class WanxImportSheet extends StatelessWidget {
                 child: Row(
                   children: [
                     Container(
-                      width: 48,
-                      height: 48,
+                      width: kWanxMinTouchTarget,
+                      height: kWanxMinTouchTarget,
                       decoration: BoxDecoration(
                         color: primary
                             ? theme.colorScheme.primary
@@ -96,7 +96,7 @@ class WanxImportSheet extends StatelessWidget {
                             style: theme.textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w700),
                           ),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: WanxSpace.xs),
                           Text(
                             subtitle,
                             style: theme.textTheme.bodySmall?.copyWith(

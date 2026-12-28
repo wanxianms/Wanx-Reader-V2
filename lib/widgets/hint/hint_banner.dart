@@ -3,6 +3,7 @@ import 'package:anx_reader/enums/hint_key.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class HintBanner extends StatefulWidget {
@@ -57,8 +58,8 @@ class _HintBannerState extends State<HintBanner>
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final borderColor = colorScheme.primary;
-    final backgroundColor = colorScheme.primary.withAlpha(30);
+    final borderColor = WanxTone.info.foreground(colorScheme);
+    final backgroundColor = WanxTone.info.background(colorScheme);
 
     return AnimatedSize(
       duration: const Duration(milliseconds: 250),
@@ -71,17 +72,21 @@ class _HintBannerState extends State<HintBanner>
               child: Stack(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 32, 12),
+                    padding: const EdgeInsets.only(
+                        left: WanxSpace.md,
+                        top: WanxSpace.md,
+                        right: kWanxMinTouchTarget,
+                        bottom: WanxSpace.md),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         if (widget.icon != null) ...[
                           IconTheme(
                             data: IconTheme.of(context)
-                                .copyWith(color: borderColor.withAlpha(220)),
+                                .copyWith(color: borderColor),
                             child: widget.icon!,
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: WanxSpace.md),
                         ],
                         Expanded(child: widget.child),
                       ],
@@ -94,13 +99,14 @@ class _HintBannerState extends State<HintBanner>
                       onPressed: _handleClose,
                       icon: Icon(
                         Icons.close,
-                        size: 18,
-                        color: borderColor.withAlpha(220),
+                        size: WanxIconSize.sm,
+                        color: borderColor,
                       ),
                       padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints.tightFor(width: 32, height: 32),
-                      splashRadius: 18,
+                      constraints: const BoxConstraints.tightFor(
+                          width: kWanxMinTouchTarget,
+                          height: kWanxMinTouchTarget),
+                      splashRadius: WanxSpace.xl,
                       tooltip: L10n.of(context).close,
                     ),
                   ),

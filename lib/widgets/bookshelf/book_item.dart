@@ -100,7 +100,7 @@ class BookItem extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: WanxSpace.sm),
               SizedBox(
                 // 72 overflowed with a 2-line title (title 35 + author
                 // ~15 + progress ~16 + gaps 7 = ~73, worse at large
@@ -126,8 +126,8 @@ class BookItem extends ConsumerWidget {
                         ),
                         if (Prefs().webdavStatus)
                           SizedBox(
-                            height: 20,
-                            width: 20,
+                            height: WanxSpace.xl20,
+                            width: WanxSpace.xl20,
                             child: BookSyncStatusIcon(
                               syncStatus: bookSyncStatus,
                             ),
@@ -135,7 +135,7 @@ class BookItem extends ConsumerWidget {
                       ],
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: WanxSpace.xs),
                     Text(
                       [
                         if (book.author.isNotEmpty) book.author,
@@ -145,10 +145,10 @@ class BookItem extends ConsumerWidget {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 11,
+                        fontSize: WanxType.caption2,
                       ),
                     ),
-                    const SizedBox(height: 5),
+                    const SizedBox(height: WanxSpace.xs),
                     Row(
                       children: [
                         Expanded(
@@ -160,7 +160,7 @@ class BookItem extends ConsumerWidget {
                                 : WanxTone.primary,
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: WanxSpace.sm),
                         Text(
                           '$percent%',
                           style: theme.textTheme.labelSmall?.copyWith(

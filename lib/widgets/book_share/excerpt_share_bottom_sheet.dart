@@ -20,6 +20,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ExcerptShareBottomSheet extends ConsumerStatefulWidget {
   final String bookTitle;
@@ -44,9 +45,6 @@ class _ExcerptShareBottomSheetState
     extends ConsumerState<ExcerptShareBottomSheet> {
   final GlobalKey _cardKey = GlobalKey();
 
-  // Color _textColor = Colors.black;
-  // Color _backgroundColor = Colors.white;
-  // String? _backgroundImage;
 
   set _template(ExcerptShareTemplateEnum template) {
     Prefs().excerptShareTemplate = template;
@@ -79,16 +77,22 @@ class _ExcerptShareBottomSheetState
 
   // final List<String> _fonts = ['default', 'serif', 'sans-serif', 'monospace'];
 
+  // User-selectable share-card palettes (exported image content,
+  // not app chrome): each pair is a fixed text/background combo
+  // chosen for the card, independent of the app appearance.
   final List<Map<String, Color>> _colorSchemes = [
-    {'text': Colors.black, 'background': Colors.white},
+    {
+      'text': WanxSemantic.labelLight,
+      'background': WanxSemantic.cellBackgroundLight
+    },
     {
       'text': const ui.Color.fromARGB(255, 246, 217, 149),
       'background': const ui.Color.fromARGB(255, 48, 44, 28)
     },
-    {'text': Colors.black, 'background': Colors.amber.shade100},
-    {'text': Colors.white, 'background': Colors.blueGrey.shade800},
-    {'text': Colors.black, 'background': Colors.pink.shade50},
-    {'text': Colors.white, 'background': Colors.indigo.shade900},
+    {'text': WanxSemantic.labelLight, 'background': Colors.amber.shade100},
+    {'text': WanxSemantic.labelDark, 'background': Colors.blueGrey.shade800},
+    {'text': WanxSemantic.labelLight, 'background': Colors.pink.shade50},
+    {'text': WanxSemantic.labelDark, 'background': Colors.indigo.shade900},
   ];
 
   final List<String?> _backgroundImages = [
@@ -143,8 +147,9 @@ class _ExcerptShareBottomSheetState
 
   TextStyle _getTitleStyle(BuildContext context) {
     return TextStyle(
-      fontSize: 13,
-      color: Theme.of(context).colorScheme.primary,
+      fontSize: WanxType.subhead,
+      fontWeight: FontWeight.w600,
+      color: Theme.of(context).colorScheme.onSurface,
     );
   }
 
@@ -160,7 +165,7 @@ class _ExcerptShareBottomSheetState
                 minHeight: MediaQuery.of(context).size.height * 0.3,
               ),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16.0),
+                padding: const EdgeInsets.all(WanxSpace.lg),
                 child: FittedBox(
                   fit: BoxFit.contain,
                   child: ExcerptShareCard(
@@ -179,14 +184,14 @@ class _ExcerptShareBottomSheetState
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: WanxSpace.lg),
           ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight: MediaQuery.of(context).size.height * 0.4,
             ),
             child: SingleChildScrollView(
               child: Padding(
-                padding: const EdgeInsets.all(16.0),
+                padding: const EdgeInsets.all(WanxSpace.lg),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -195,7 +200,7 @@ class _ExcerptShareBottomSheetState
                       style: _getTitleStyle(context),
                     ),
                     SizedBox(
-                      height: 50,
+                      height: WanxSpace.xxl + WanxSpace.xl20,
                       child: ListView.builder(
                         scrollDirection: Axis.horizontal,
                         itemCount: ExcerptShareTemplateEnum.values.length,
@@ -203,7 +208,7 @@ class _ExcerptShareBottomSheetState
                           final template =
                               ExcerptShareTemplateEnum.values[index];
                           return Padding(
-                            padding: const EdgeInsets.only(right: 8.0),
+                            padding: const EdgeInsets.only(right: WanxSpace.sm),
                             child: ChoiceChip(
                               label: Text(template.getL10n(context)),
                               selected: _template == template,
@@ -219,13 +224,13 @@ class _ExcerptShareBottomSheetState
                         },
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: WanxSpace.lg),
                     Text(
                       L10n.of(context).readingPageShareFont,
                       style: _getTitleStyle(context),
                     ),
                     SizedBox(
-                      height: 50,
+                      height: WanxSpace.xxl + WanxSpace.xl20,
                       child: ref.watch(fontListProvider).when(
                             data: (data) => ListView.builder(
                               scrollDirection: Axis.horizontal,
@@ -233,7 +238,7 @@ class _ExcerptShareBottomSheetState
                               itemBuilder: (context, index) {
                                 final font = data[index];
                                 return Padding(
-                                  padding: const EdgeInsets.only(right: 8.0),
+                                  padding: const EdgeInsets.only(right: WanxSpace.sm),
                                   child: ChoiceChip(
                                     label: Text(font.label),
                                     selected: _font == font,
@@ -248,37 +253,53 @@ class _ExcerptShareBottomSheetState
                                 );
                               },
                             ),
-                            loading: () => const Center(
-                              child: CircularProgressIndicator(),
+                            loading: () => Center(
+                              child: Semantics(
+                                label: L10n.of(context).readingPageShareFont,
+                                child: const CircularProgressIndicator(),
+                              ),
                             ),
-                            error: (error, stack) => Center(
-                              child: Text(error.toString()),
+                            error: (error, stack) => WanxBanner(
+                              icon: Icons.error_outline,
+                              message: error.toString(),
+                              tone: WanxTone.danger,
                             ),
                           ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: WanxSpace.lg),
                     Text(
                       L10n.of(context).readingPageShareColor,
                       style: _getTitleStyle(context),
                     ),
                     SizedBox(
-                      height: 50,
+                      height: WanxSpace.xxl + WanxSpace.xl20,
                       child: ListView.builder(
                         scrollDirection: Axis.horizontal,
                         itemCount: _colorSchemes.length,
                         itemBuilder: (context, index) {
                           final scheme = _colorSchemes[index];
                           return Padding(
-                            padding: const EdgeInsets.only(right: 8.0),
-                            child: GestureDetector(
+                            padding: const EdgeInsets.only(right: WanxSpace.sm),
+                            child: Semantics(
+                              button: true,
+                              selected: _textColor == scheme['text'] &&
+                                  _backgroundColor == scheme['background'],
+                              label:
+                                  '${L10n.of(context).readingPageShareColor} ${index + 1}',
+                              onTap: () {
+                                setState(() {
+                                  _colorIndex = index;
+                                });
+                              },
+                              child: GestureDetector(
                               onTap: () {
                                 setState(() {
                                   _colorIndex = index;
                                 });
                               },
                               child: Container(
-                                width: 45,
-                                height: 45,
+                                width: WanxSpace.xxl + WanxSpace.lg,
+                                height: WanxSpace.xxl + WanxSpace.lg,
                                 decoration: BoxDecoration(
                                   color: scheme['background'],
                                   border: Border.all(
@@ -286,14 +307,16 @@ class _ExcerptShareBottomSheetState
                                             _backgroundColor ==
                                                 scheme['background'])
                                         ? Theme.of(context).colorScheme.primary
-                                        : Colors.grey,
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .outlineVariant,
                                     width: (_textColor == scheme['text'] &&
                                             _backgroundColor ==
                                                 scheme['background'])
-                                        ? 2
+                                        ? 3
                                         : 1,
                                   ),
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(WanxRadius.sm),
                                 ),
                                 child: Center(
                                   child: Text(
@@ -305,37 +328,52 @@ class _ExcerptShareBottomSheetState
                                   ),
                                 ),
                               ),
+                              ),
                             ),
                           );
                         },
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: WanxSpace.lg),
                     Text(
                       L10n.of(context).readingPageShareBackground,
                       style: _getTitleStyle(context),
                     ),
                     SizedBox(
-                      height: 60,
+                      height: WanxSpace.xxl * 2 - WanxSpace.xs,
                       child: ListView.builder(
                         scrollDirection: Axis.horizontal,
                         itemCount: _backgroundImages.length,
                         itemBuilder: (context, index) {
                           final bgImage = _backgroundImages[index];
                           return Padding(
-                            padding: const EdgeInsets.only(right: 8.0),
-                            child: GestureDetector(
+                            padding: const EdgeInsets.only(right: WanxSpace.sm),
+                            child: Semantics(
+                              button: true,
+                              selected: _backgroundImage == bgImage,
+                              label: bgImage == null
+                                  ? L10n.of(context)
+                                      .readingPageStyleNoBackgroundImage
+                                  : '${L10n.of(context).readingPageShareBackground} $index',
+                              onTap: () {
+                                setState(() {
+                                  _bgimgIndex = index;
+                                });
+                              },
+                              child: GestureDetector(
                               onTap: () {
                                 setState(() {
                                   _bgimgIndex = index;
                                 });
                               },
                               child: Container(
-                                width: 60,
-                                height: 60,
+                                width: WanxSpace.xxl * 2 - WanxSpace.xs,
+                                height: WanxSpace.xxl * 2 - WanxSpace.xs,
                                 decoration: BoxDecoration(
                                   color: bgImage == null
-                                      ? Colors.grey.withAlpha(100)
+                                      ? Theme.of(context)
+                                          .colorScheme
+                                          .surfaceContainerHighest
                                       : null,
                                   image: bgImage != null
                                       ? DecorationImage(
@@ -346,14 +384,20 @@ class _ExcerptShareBottomSheetState
                                   border: Border.all(
                                     color: _backgroundImage == bgImage
                                         ? Theme.of(context).colorScheme.primary
-                                        : Colors.grey,
-                                    width: _backgroundImage == bgImage ? 2 : 1,
+                                        : Theme.of(context)
+                                            .colorScheme
+                                            .outlineVariant,
+                                    width: _backgroundImage == bgImage ? 3 : 1,
                                   ),
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(WanxRadius.sm),
                                 ),
                                 child: bgImage == null
-                                    ? const Icon(Icons.block)
+                                    ? Icon(Icons.block,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant)
                                     : null,
+                              ),
                               ),
                             ),
                           );
@@ -365,8 +409,12 @@ class _ExcerptShareBottomSheetState
               ),
             ),
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          SafeArea(
+            top: false,
+            child: Wrap(
+            alignment: WrapAlignment.spaceEvenly,
+            spacing: WanxSpace.sm,
+            runSpacing: WanxSpace.sm,
             children: [
               IconAndText(
                 icon: const Icon(Icons.save_alt),
@@ -387,6 +435,7 @@ class _ExcerptShareBottomSheetState
                 },
               ),
             ],
+            ),
           ),
         ],
       ),
@@ -404,6 +453,7 @@ Future<void> showExcerptShareBottomSheet({
   await showModalBottomSheet(
     context: context,
     showDragHandle: true,
+    useSafeArea: true,
     isScrollControlled: true,
     builder: (context) => PointerInterceptor(
       child: ExcerptShareBottomSheet(

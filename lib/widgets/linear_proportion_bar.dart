@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'dart:math' as math;
 
@@ -9,8 +10,8 @@ class LinearProportionBar extends StatelessWidget {
   const LinearProportionBar({
     super.key,
     required this.segments,
-    this.height = 24.0,
-    this.borderRadius = const BorderRadius.all(Radius.circular(24.0)),
+    this.height = WanxSpace.xl,
+    this.borderRadius = const BorderRadius.all(Radius.circular(WanxRadius.pill)),
   });
 
   @override
@@ -18,7 +19,13 @@ class LinearProportionBar extends StatelessWidget {
     final bool allZero = segments.every((segment) => segment.proportion <= 0);
     final int defaultFlex = allZero ? 1 : 0;
 
-    return Container(
+    final summary = segments
+        .map((s) => '${(s.proportion * 100).round()}%')
+        .join(', ');
+    return Semantics(
+      label: summary,
+      child: ExcludeSemantics(
+        child: Container(
       height: height,
       decoration: BoxDecoration(
         borderRadius: borderRadius,
@@ -39,7 +46,11 @@ class LinearProportionBar extends StatelessWidget {
                           allZero
                               ? '0%'
                               : ' ${(segment.proportion * 100).round()}% ',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
+                            fontSize: WanxType.caption1,
+                            height: WanxType.leadingCaption,
                             color: segment.labelColor,
                             fontWeight: FontWeight.bold,
                           ),
@@ -49,6 +60,8 @@ class LinearProportionBar extends StatelessWidget {
               ),
             );
           }).toList(),
+        ),
+      ),
         ),
       ),
     );
@@ -65,6 +78,6 @@ class SegmentData {
     required this.proportion,
     required this.color,
     this.showLabel = false,
-    this.labelColor = Colors.white,
+    this.labelColor = WanxSemantic.labelDark,
   });
 }

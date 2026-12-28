@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 enum PageTurningType {
   none,
@@ -14,16 +15,21 @@ Widget getPageTurningDiagram(
   bool selected,
   Function() onTap,
 ) {
-  return GestureDetector(
+  final scheme = Theme.of(context).colorScheme;
+  return Semantics(
+    button: true,
+    selected: selected,
+    onTap: onTap,
+    child: GestureDetector(
     onTap: onTap,
     child: Container(
       width: 100,
-      padding: const EdgeInsets.all(10.0),
+      padding: const EdgeInsets.all(WanxSpace.md),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(WanxRadius.control),
         border: Border.all(
           color:
-              selected ? Theme.of(context).colorScheme.primary : Colors.black26,
+              selected ? scheme.primary : scheme.outlineVariant,
           width: 1,
         ),
       ),
@@ -33,15 +39,17 @@ Widget getPageTurningDiagram(
         ),
         itemBuilder: (context, index) {
           return Container(
+            // Zone coding by semantic tone + arrow/menu glyphs, so
+            // meaning is never colour alone (accessibility.md).
             color: types[index] == PageTurningType.next
-                ? Colors.red.withAlpha(100)
+                ? scheme.error.withAlpha(100)
                 : types[index] == PageTurningType.prev
-                    ? Colors.blue.withAlpha(100)
+                    ? scheme.primary.withAlpha(100)
                     : types[index] == PageTurningType.menu
-                        ? Colors.green.withAlpha(100)
+                        ? scheme.tertiary.withAlpha(100)
                         : types[index] == PageTurningType.none
-                            ? Colors.grey.withAlpha(100)
-                            : Colors.white,
+                            ? scheme.outlineVariant.withAlpha(100)
+                            : scheme.surface,
             child: Center(
               child: iconPosition.contains(index)
                   ? Icon(
@@ -52,7 +60,8 @@ Widget getPageTurningDiagram(
                               : index == iconPosition[2]
                                   ? Icons.menu
                                   : null,
-                      size: 10,
+                      size: WanxSpace.md,
+                      color: scheme.onSurface,
                     )
                   : null,
             ),
@@ -60,6 +69,7 @@ Widget getPageTurningDiagram(
         },
         itemCount: 9,
       ),
+    ),
     ),
   );
 }

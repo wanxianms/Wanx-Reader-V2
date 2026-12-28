@@ -2,6 +2,7 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:skeletonizer/skeletonizer.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 /// A wrapper widget that automatically handles AsyncValue states with Skeletonizer.
 ///
@@ -55,7 +56,10 @@ class AsyncSkeletonWrapper<T> extends StatelessWidget {
       data: (data) => builder(data, true),
       loading: () {
         if (!enabled) {
-          return const Center(child: CircularProgressIndicator());
+          return const Semantics(
+            liveRegion: true,
+            child: Center(child: CircularProgressIndicator()),
+          );
         }
 
         // Use custom skeleton if provided
@@ -75,29 +79,22 @@ class AsyncSkeletonWrapper<T> extends StatelessWidget {
           );
         } catch (e) {
           // Fallback to circular progress if mock generation fails
-          return const Center(child: CircularProgressIndicator());
+          return const Semantics(
+            liveRegion: true,
+            child: Center(child: CircularProgressIndicator()),
+          );
         }
       },
       error: (error, stackTrace) {
         if (errorBuilder != null) {
           return errorBuilder!(error, stackTrace);
         }
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.error_outline, size: 48, color: Colors.red),
-                const SizedBox(height: 8),
-                Text(
-                  'Error: $error',
-                  style: Theme.of(context).textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
-              ],
-            ),
-          ),
+        return WanxStateView(
+          icon: Icons.error_outline,
+          title: 'Error',
+          message: error.toString(),
+          tone: WanxTone.danger,
+          compact: true,
         );
       },
     );

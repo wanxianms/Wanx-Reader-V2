@@ -4,6 +4,7 @@ import 'package:anx_reader/models/book.dart';
 import 'package:anx_reader/providers/book_list.dart';
 import 'package:anx_reader/providers/tb_groups.dart';
 import 'package:anx_reader/widgets/bookshelf/book_item.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -75,18 +76,21 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                 Expanded(
                   child: TextField(
                     controller: _nameController,
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       border: OutlineInputBorder(),
+                      labelText: '文件夹名称',
                     ),
                     autofocus: true,
                   ),
                 ),
                 IconButton(
-                  icon: Icon(Icons.check),
+                  icon: const Icon(Icons.check),
+                  tooltip: '保存文件夹名称',
                   onPressed: _updateGroupName,
                 ),
                 IconButton(
-                  icon: Icon(Icons.close),
+                  icon: const Icon(Icons.close),
+                  tooltip: '取消编辑',
                   onPressed: () {
                     setState(() {
                       _nameController.text = currentGroupName;
@@ -113,10 +117,10 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: WanxSpace.sm),
                   Icon(
                     Icons.edit_outlined,
-                    size: 18,
+                    size: WanxIconSize.sm,
                     color: Theme.of(context).colorScheme.primary,
                   ),
                 ],
@@ -129,8 +133,8 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
             gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: Prefs().bookCoverWidth,
               childAspectRatio: 1 / 2.2,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
+              crossAxisSpacing: WanxSpace.md,
+              mainAxisSpacing: WanxSpace.md,
             ),
             itemCount: books.length,
             itemBuilder: (context, index) => Stack(
@@ -151,10 +155,11 @@ class _BookOpenedFolderState extends ConsumerState<BookOpenedFolder> {
                                 }
                                 setState(() {});
                               },
-                              icon: const Icon(
+                              tooltip: '将《${books[index].title}》移出文件夹',
+                              icon: Icon(
                                 Icons.remove_circle,
-                                size: 30,
-                                color: Colors.red,
+                                size: WanxIconSize.xl,
+                                color: Theme.of(context).colorScheme.error,
                               ),
                             ),
                           )

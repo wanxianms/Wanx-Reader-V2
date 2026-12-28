@@ -1,4 +1,5 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class DeleteConfirm extends StatefulWidget {
@@ -46,16 +47,24 @@ class _DeleteConfirmState extends State<DeleteConfirm> {
             });
           }
         },
-        style: isDelete
-            ? TextButton.styleFrom(
-                foregroundColor: Colors.red,
-              )
-            : null,
+        style: TextButton.styleFrom(
+          minimumSize:
+              const Size(kWanxMinTouchTarget, kWanxMinTouchTarget),
+          foregroundColor:
+              isDelete ? Theme.of(context).colorScheme.error : null,
+        ),
         child: Text(isDelete ? confirmText : deleteText),
       );
     } else {
       // Icon button mode with default icons
       return IconButton(
+        tooltip: isDelete
+            ? (widget.confirmText ?? L10n.of(context).commonConfirm)
+            : (widget.deleteText ?? L10n.of(context).commonDelete),
+        constraints: const BoxConstraints(
+          minWidth: kWanxMinTouchTarget,
+          minHeight: kWanxMinTouchTarget,
+        ),
         onPressed: () {
           if (isDelete) {
             widget.delete();
@@ -70,7 +79,8 @@ class _DeleteConfirmState extends State<DeleteConfirm> {
         },
         icon: isDelete
             ? (widget.confirmIcon ??
-                const Icon(Icons.check_circle_outline, color: Colors.red))
+                Icon(Icons.check_circle_outline,
+                    color: Theme.of(context).colorScheme.error))
             : (widget.deleteIcon ?? const Icon(Icons.delete_outline)),
       );
     }

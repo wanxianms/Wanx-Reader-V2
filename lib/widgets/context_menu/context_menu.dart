@@ -12,6 +12,7 @@ import 'package:pointer_interceptor/pointer_interceptor.dart';
 
 import 'package:anx_reader/dao/book_note.dart';
 import 'package:anx_reader/models/book_note.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 Future<void> showContextMenu(
     BuildContext context,
@@ -78,9 +79,9 @@ Future<void> showContextMenu(
     localToGlobal.dy + bottom * screenHeight,
   );
 
-  const double horizontalMargin = 16;
-  const double verticalMargin = 16;
-  const double gap = 12;
+  const double horizontalMargin = WanxSpace.page;
+  const double verticalMargin = WanxSpace.page;
+  const double gap = WanxSpace.md;
 
   final double maxMenuWidth =
       math.min(350, math.max(120, screenWidth - horizontalMargin * 2));
@@ -119,22 +120,26 @@ Future<void> showContextMenu(
     playerKey.restoreReaderFocus();
   }
 
+  final scheme = Theme.of(context).colorScheme;
   final decoration = BoxDecoration(
+    // E-ink is a forced light appearance; elsewhere the menu follows
+    // the ambient scheme so dark mode never gets a white slab.
     color: Prefs().eInkMode
-        ? Colors.white
-        : Theme.of(context).colorScheme.secondaryContainer,
-    borderRadius: BorderRadius.circular(10),
+        ? WanxSemantic.cellBackgroundLight
+        : scheme.secondaryContainer,
+    borderRadius: BorderRadius.circular(WanxRadius.control),
+    border: Border.all(color: scheme.outlineVariant),
     boxShadow: [
       if (!Prefs().eInkMode)
         BoxShadow(
-          color: Colors.black.withOpacity(0.1),
-          spreadRadius: 5,
-          blurRadius: 7,
+          color: scheme.shadow.withValues(alpha: 0.1),
+          spreadRadius: WanxSpace.xs,
+          blurRadius: WanxSpace.sm,
           offset: const Offset(0, 3),
         ),
       if (Prefs().eInkMode)
         const BoxShadow(
-          color: Colors.black,
+          color: WanxSemantic.labelLight,
           spreadRadius: 1,
           blurRadius: 0,
         ),
@@ -522,7 +527,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                     opacity: _waitingForFirstMeasurement ? 0 : 1,
                     child: Container(
                       key: _menuKey,
-                      color: Colors.transparent,
+                      color: Theme.of(context).colorScheme.surface.withAlpha(0),
                       constraints: _menuConstraints,
                       child: AxisFlex(
                         axis: flipAxis(widget.axis),
@@ -558,7 +563,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                             ],
                           ),
                           if (_showReaderNoteMenu) ...[
-                            const SizedBox.square(dimension: 10),
+                            const SizedBox.square(dimension: WanxSpace.md),
                             AxisFlex(
                               axis: widget.axis,
                               children: [
@@ -576,7 +581,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                             ),
                           ],
                           if (_showTranslationMenu) ...[
-                            const SizedBox.square(dimension: 10),
+                            const SizedBox.square(dimension: WanxSpace.md),
                             AxisFlex(
                               axis: widget.axis,
                               children: [
@@ -590,7 +595,7 @@ class _ContextMenuOverlayState extends State<_ContextMenuOverlay>
                             ),
                           ],
                           if (_showSearchMenu) ...[
-                            const SizedBox.square(dimension: 10),
+                            const SizedBox.square(dimension: WanxSpace.md),
                             AxisFlex(
                               axis: widget.axis,
                               children: [

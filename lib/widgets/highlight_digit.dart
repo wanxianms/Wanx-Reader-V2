@@ -7,15 +7,21 @@ Widget highlightDigit(BuildContext context, String str, TextStyle textStyle,
   if (digit.isEmpty) return Text(str, style: textStyle);
   final String afterDigit = str.split(RegExp(r'\d')).last;
 
-  return RichText(
-    text: TextSpan(
-      style: DefaultTextStyle.of(context).style,
-      children: <TextSpan>[
-        TextSpan(text: beforeDigit, style: textStyle),
-        TextSpan(text: digit, style: digitStyle),
-        TextSpan(text: afterDigit, style: textStyle),
-      ],
+  return Semantics(
+    label: str,
+    child: ExcludeSemantics(
+      child: RichText(
+        textScaler: MediaQuery.textScalerOf(context),
+        textAlign: TextAlign.center,
+        text: TextSpan(
+          style: DefaultTextStyle.of(context).style,
+          children: <TextSpan>[
+            TextSpan(text: beforeDigit, style: textStyle),
+            TextSpan(text: digit, style: digitStyle),
+            TextSpan(text: afterDigit, style: textStyle),
+          ],
+        ),
+      ),
     ),
-    textAlign: TextAlign.center,
   );
 }

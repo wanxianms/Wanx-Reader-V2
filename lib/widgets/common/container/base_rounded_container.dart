@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 abstract class BaseRoundedContainer extends StatelessWidget {
@@ -14,7 +15,12 @@ abstract class BaseRoundedContainer extends StatelessWidget {
     this.animationCurve = Curves.easeInOut,
   });
 
-  static const double _defaultRadius = 30;
+  static const double _defaultRadius = WanxRadius.glass;
+
+  /// Hairline compensation for the outside-aligned 1dp border: the
+  /// spacing scale (multiples of 4) has no 1dp step, and using
+  /// WanxSpace.xs here would visibly shift every container.
+  static const double _outsideStrokeCompensation = 1;
 
   final Widget child;
   final double? width;
@@ -36,7 +42,8 @@ abstract class BaseRoundedContainer extends StatelessWidget {
     return AnimatedContainer(
       duration: animationDuration,
       curve: animationCurve,
-      margin: margin?.add(const EdgeInsets.all(1)) ?? const EdgeInsets.all(1),
+      margin: margin?.add(const EdgeInsets.all(_outsideStrokeCompensation)) ??
+          const EdgeInsets.all(_outsideStrokeCompensation),
       width: width,
       height: height,
       constraints: constraints,

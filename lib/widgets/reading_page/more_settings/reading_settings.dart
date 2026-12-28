@@ -11,6 +11,7 @@ import 'package:anx_reader/page/settings_page/subpage/fonts.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:flutter/material.dart';
 import 'package:iconsx_plus/iconsx_plus.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ReadingMoreSettings extends StatefulWidget {
   const ReadingMoreSettings({super.key});
@@ -26,7 +27,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
   @override
   Widget build(BuildContext context) {
     Widget convertChinese() {
-      const iconStyle = TextStyle(fontSize: 16, fontWeight: FontWeight.bold);
+      const iconStyle = TextStyle(fontSize: WanxType.callout, fontWeight: FontWeight.bold);
       return StatefulBuilder(
         builder: (context, setState) {
           return Column(
@@ -74,12 +75,14 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               ),
               Row(
                 children: [
-                  const Icon(Icons.error_outline),
+                  Icon(Icons.error_outline,
+                      color: WanxTone.warning
+                          .foreground(Theme.of(context).colorScheme)),
+                  const SizedBox(width: WanxSpace.sm),
                   Expanded(
                     child: Text(
                       L10n.of(context).readingPageConvertChineseTips,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
                 ],
@@ -90,43 +93,6 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
       );
     }
 
-    // Widget bionicReading() {
-    //   return StatefulBuilder(
-    //     builder: (context, setState) => ListTile(
-    //       contentPadding: EdgeInsets.zero,
-    //       title: Text(L10n.of(context).readingPageBionicReading,
-    //           style: Theme.of(context).textTheme.titleMedium),
-    //       subtitle: GestureDetector(
-    //         child: Text(
-    //           textAlign: TextAlign.start,
-    //           L10n.of(context).readingPageBionicReadingTips,
-    //           style: const TextStyle(
-    //             fontSize: 12,
-    //             color: Color(0xFF666666),
-    //             decoration: TextDecoration.underline,
-    //           ),
-    //         ),
-    //         onTap: () {
-    //           launchUrl(
-    //             Uri.parse('https://github.com/wanxianms/Wanx-Reader-V2/issues/49'),
-    //             mode: LaunchMode.externalApplication,
-    //           );
-    //         },
-    //       ),
-    //       trailing: Switch(
-    //         value: Prefs().readingRules.bionicReading,
-    //         onChanged: (value) {
-    //           setState(() {
-    //             Prefs().readingRules =
-    //                 Prefs().readingRules.copyWith(bionicReading: value);
-    //             epubPlayerKey.currentState?
-    //                 .changeReadingRules(Prefs().readingRules);
-    //           });
-    //         },
-    //       ),
-    //     ),
-    //   );
-    // }
 
     Widget columnCount() {
       return StatefulBuilder(
@@ -186,7 +152,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               children: [
                 Text(L10n.of(context).readingPageColumnThreshold,
                     style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(width: 8),
+                const SizedBox(width: WanxSpace.sm),
                 Text(
                   '${Prefs().bookStyle.columnThreshold.toInt()}px',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -197,7 +163,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               Text(
                 L10n.of(context).readingPageColumnThresholdTip,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Colors.grey,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
               ),
             Slider(
@@ -206,6 +172,9 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               max: 1200,
               divisions: 40,
               label: '${Prefs().bookStyle.columnThreshold.toInt()}px',
+              semanticFormatterCallback: (value) =>
+                  '${L10n.of(context).readingPageColumnThreshold} '
+                  '${value.toInt()}px',
               onChanged: Prefs().bookStyle.maxColumnCount == 0
                   ? (value) {
                       setState(() {
@@ -285,7 +254,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall
-                      ?.copyWith(color: Colors.grey)),
+                      ?.copyWith(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant)),
             Row(
               children: [
                 Expanded(
@@ -345,8 +317,9 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(label, style: Theme.of(context).textTheme.bodySmall),
-          DropdownButton<ReadingInfoEnum>(
-            isDense: true,
+          Semantics(
+            label: label,
+            child: DropdownButton<ReadingInfoEnum>(
             isExpanded: true,
             value: currentValue,
             onChanged: (value) {
@@ -356,7 +329,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             },
             underline: Container(),
             dropdownColor: Theme.of(context).colorScheme.surfaceContainer,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(WanxRadius.sm),
             items: ReadingInfoEnum.values.map((info) {
               return DropdownMenuItem<ReadingInfoEnum>(
                 value: info,
@@ -366,6 +339,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 ),
               );
             }).toList(),
+            ),
           ),
         ],
       );
@@ -389,8 +363,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
           }) {
             return Row(
               children: [
-                SizedBox(
-                  width: 96,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(
+                      minWidth: WanxSpace.xxl * 3,
+                      maxWidth: WanxSpace.xxl * 4),
                   child: Text(label),
                 ),
                 Expanded(
@@ -400,6 +376,8 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                     max: max,
                     divisions: divisions,
                     label: value.toStringAsFixed(0),
+                    semanticFormatterCallback: (v) =>
+                        '$label ${v.toStringAsFixed(0)}',
                     onChanged: (newValue) {
                       setState(() {
                         onChanged(newValue);
@@ -424,7 +402,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                   title,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: WanxSpace.sm),
                 Row(
                   children: [
                     Expanded(
@@ -439,7 +417,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                         },
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: WanxSpace.sm),
                     Expanded(
                       child: buildInfoDropdown(
                         context,
@@ -452,7 +430,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                         },
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: WanxSpace.sm),
                     Expanded(
                       child: buildInfoDropdown(
                         context,
@@ -578,7 +556,7 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
             children: [
               Text(L10n.of(context).codeHighlightTheme,
                   style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
+              const SizedBox(height: WanxSpace.sm),
               // Quick toggle: Off / Light / Dark
               Row(
                 children: [
@@ -629,15 +607,15 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
               ),
               // Detailed theme selection (only show if not off)
               if (Prefs().codeHighlightTheme != CodeHighlightThemeEnum.off) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: WanxSpace.lg),
                 // Light themes section
                 if (Prefs().codeHighlightTheme.isLight) ...[
                   Text(L10n.of(context).codeHighlightLightThemes,
                       style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: WanxSpace.sm),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: WanxSpace.sm,
+                    runSpacing: WanxSpace.sm,
                     children: lightThemes.map((theme) {
                       final isSelected = Prefs().codeHighlightTheme == theme;
                       return ChoiceChip(
@@ -659,10 +637,10 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
                 if (Prefs().codeHighlightTheme.isDark) ...[
                   Text(L10n.of(context).codeHighlightDarkThemes,
                       style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: WanxSpace.sm),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: WanxSpace.sm,
+                    runSpacing: WanxSpace.sm,
                     children: darkThemes.map((theme) {
                       final isSelected = Prefs().codeHighlightTheme == theme;
                       return ChoiceChip(
@@ -688,22 +666,20 @@ class _ReadingMoreSettingsState extends State<ReadingMoreSettings> {
     }
 
     return Container(
-      padding: const EdgeInsets.all(18.0),
+      padding: const EdgeInsets.all(WanxSpace.xl20),
       child: Column(
         children: [
           downloadFonts(),
-          const Divider(height: 20),
+          const Divider(height: WanxSpace.xl20),
           writingMode(),
           translationMode(),
           columnCount(),
           columnThreshold(),
           convertChinese(),
-          const Divider(height: 15),
+          const Divider(height: WanxSpace.lg),
           codeHighlightTheme(),
-          const Divider(height: 15),
+          const Divider(height: WanxSpace.lg),
           readingInfo(),
-          // const Divider(height: 8),
-          // bionicReading(),
         ],
       ),
     );

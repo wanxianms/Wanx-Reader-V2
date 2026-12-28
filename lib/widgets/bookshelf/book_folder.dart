@@ -8,6 +8,7 @@ import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/bookshelf/book_item.dart';
 import 'package:anx_reader/widgets/bookshelf/book_opened_folder.dart';
 import 'package:anx_reader/widgets/common/container/outlined_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:provider/provider.dart';
@@ -116,7 +117,7 @@ class _BookFolderState extends ConsumerState<BookFolder> {
                     scale: 1 - (count * 0.08),
                     child: Container(
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(WanxRadius.control),
                         border: Border.all(
                           color: Theme.of(context).colorScheme.outlineVariant,
                           width: 1,
@@ -134,18 +135,18 @@ class _BookFolderState extends ConsumerState<BookFolder> {
         Widget buildGridPreview() {
           final previewBooks = widget.books.take(4).toList();
           return OutlinedContainer(
-            color: Colors.transparent,
+            color: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
             outlineColor: Theme.of(context).colorScheme.outlineVariant,
-            padding: const EdgeInsets.all(6),
-            radius: 10,
+            padding: const EdgeInsets.all(WanxSpace.sm),
+            radius: WanxRadius.control,
             child: GridView.builder(
               physics: const NeverScrollableScrollPhysics(),
               shrinkWrap: true,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
                 childAspectRatio: 1 / 1.6,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 6,
+                mainAxisSpacing: WanxSpace.lg,
+                crossAxisSpacing: WanxSpace.sm,
               ),
               itemCount: 4,
               itemBuilder: (context, index) {
@@ -183,14 +184,15 @@ class _BookFolderState extends ConsumerState<BookFolder> {
                       child: folderPreview,
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: WanxSpace.sm),
                   SizedBox(
                     // Match BookItem's 84 so folder/single cells align.
                     height: 84,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        Flexible(
+                          child: Text(
                           groupName,
                           style: Theme.of(context)
                               .textTheme
@@ -198,8 +200,9 @@ class _BookFolderState extends ConsumerState<BookFolder> {
                               ?.copyWith(fontWeight: FontWeight.w700),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                        const SizedBox(height: 2),
+                        const SizedBox(height: WanxSpace.xs),
                         Text(
                           '${widget.books.length} 本书',
                           style: Theme.of(context)
@@ -209,7 +212,7 @@ class _BookFolderState extends ConsumerState<BookFolder> {
                                   color: Theme.of(context)
                                       .colorScheme
                                       .onSurfaceVariant,
-                                  fontSize: 11),
+                                  fontSize: WanxType.caption2),
                         ),
                       ],
                     ),

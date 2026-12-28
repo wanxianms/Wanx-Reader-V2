@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 /// Defines a single dropdown item used by [AnxDropdownButton].
@@ -26,6 +27,7 @@ class AnxDropdownButton<T> extends StatelessWidget {
     this.decoration,
     this.textStyle,
     this.enabled = true,
+    this.semanticLabel,
   });
 
   final List<DropdownItem<T>> items;
@@ -36,11 +38,18 @@ class AnxDropdownButton<T> extends StatelessWidget {
   final BoxDecoration? decoration;
   final TextStyle? textStyle;
   final bool enabled;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    return DropdownButton<T>(
-      isDense: true,
+    return Semantics(
+      label: semanticLabel,
+      child: ConstrainedBox(
+        constraints:
+            const BoxConstraints(minHeight: kWanxMinTouchTarget),
+        child: DropdownButton<T>(
+      isDense: false,
+      itemHeight: kWanxMinTouchTarget,
       value: value,
       isExpanded: isExpanded,
       underline: const SizedBox.shrink(),
@@ -53,18 +62,23 @@ class AnxDropdownButton<T> extends StatelessWidget {
             children: [
               if (item.icon != null) ...[
                 item.icon!,
-                const SizedBox(width: 8),
+                const SizedBox(width: WanxSpace.sm),
               ],
-              Text(
-                item.label,
-                style: textStyle,
-                overflow: TextOverflow.ellipsis,
+              Flexible(
+                child: Text(
+                  item.label,
+                  style: textStyle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ],
           ),
         );
       }).toList(),
       onChanged: enabled ? onChanged : null,
+        ),
+      ),
     );
   }
 }

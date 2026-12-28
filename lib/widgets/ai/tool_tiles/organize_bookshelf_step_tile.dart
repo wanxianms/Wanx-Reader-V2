@@ -12,6 +12,7 @@ import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 typedef _GroupNameLookup = Map<int, String>;
 
@@ -110,12 +111,13 @@ class _OrganizeBookshelfStepTileState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final statusColor = ToolTileBase.statusColorFor(widget.step.status);
+    final tone = ToolTileBase.toneFor(widget.step.status);
 
     return ToolTileBase(
       title: widget.step.name,
       leadingIcon: Icons.auto_awesome_mosaic,
-      statusColor: statusColor,
+      tone: tone,
+      statusLabel: widget.step.status,
       initiallyExpanded: true,
       contentBuilder: (_) => _buildExpandedContent(theme),
     );
@@ -138,7 +140,7 @@ class _OrganizeBookshelfStepTileState
       children: [
         if (_plan!.summary != null)
           Padding(
-            padding: const EdgeInsets.only(bottom: 8.0),
+            padding: const EdgeInsets.only(bottom: WanxSpace.sm),
             child: Text(_plan!.summary!, style: theme.textTheme.bodyMedium),
           ),
         Container(
@@ -153,14 +155,14 @@ class _OrganizeBookshelfStepTileState
             ),
           ),
         ),
-        if (_plan!.groups.isNotEmpty) const SizedBox(height: 8),
+        if (_plan!.groups.isNotEmpty) const SizedBox(height: WanxSpace.sm),
         if (_plan!.ungroupedBooks.isNotEmpty) _buildUngroupedBlock(theme),
         if (_plan!.cleanupGroupIds.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.only(top: 8.0),
+            padding: const EdgeInsets.only(top: WanxSpace.sm),
             child: _buildCleanupSection(groupLookup, theme),
           ),
-        const SizedBox(height: 8),
+        const SizedBox(height: WanxSpace.sm),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
@@ -172,16 +174,16 @@ class _OrganizeBookshelfStepTileState
                           ClipboardData(text: widget.step.output!));
                       AnxToast.show(L10n.of(context).planCopied);
                     },
-              icon: const Icon(Icons.copy, size: 14),
+              icon: const Icon(Icons.copy, size: WanxIconSize.xs),
               label: Text(L10n.of(context).copyJson),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: WanxSpace.sm),
             FilledButton(
               onPressed: _canApplyPlan ? _applyPlan : null,
               child: _isApplying
                   ? SizedBox(
-                      height: 16,
-                      width: 16,
+                      height: WanxSpace.lg,
+                      width: WanxSpace.lg,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
                         valueColor: AlwaysStoppedAnimation<Color>(
@@ -224,9 +226,9 @@ class _OrganizeBookshelfStepTileState
     return FilledContainer(
       width: double.infinity,
       color: theme.colorScheme.surfaceContainer,
-      padding: const EdgeInsets.all(8),
-      margin: const EdgeInsets.only(bottom: 8),
-      radius: 10,
+      padding: const EdgeInsets.all(WanxSpace.sm),
+      margin: const EdgeInsets.only(bottom: WanxSpace.sm),
+      radius: WanxRadius.control,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -236,22 +238,22 @@ class _OrganizeBookshelfStepTileState
           ),
           if (chips.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 4.0),
+              padding: const EdgeInsets.only(top: WanxSpace.xs),
               child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
+                spacing: WanxSpace.sm,
+                runSpacing: WanxSpace.xs,
                 children: chips,
               ),
             ),
           if (group.books.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6.0),
+              padding: const EdgeInsets.only(top: WanxSpace.sm),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: group.books
                     .map(
                       (book) => Padding(
-                        padding: const EdgeInsets.only(bottom: 4.0),
+                        padding: const EdgeInsets.only(bottom: WanxSpace.xs),
                         child: Text(
                           '• ${book.title}${book.author != null ? ' — ${book.author}' : ''}',
                           style: theme.textTheme.bodySmall,
@@ -263,7 +265,7 @@ class _OrganizeBookshelfStepTileState
             ),
           if (group.books.isEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6.0),
+              padding: const EdgeInsets.only(top: WanxSpace.sm),
               child: Text(
                 L10n.of(context).noBooksAssignedInThisPlan,
                 style: theme.textTheme.bodySmall,
@@ -277,17 +279,17 @@ class _OrganizeBookshelfStepTileState
   Widget _buildUngroupedBlock(ThemeData theme) {
     return FilledContainer(
       color: theme.colorScheme.surface,
-      padding: const EdgeInsets.all(8),
-      radius: 10,
+      padding: const EdgeInsets.all(WanxSpace.sm),
+      radius: WanxRadius.control,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(L10n.of(context).booksToUngroup,
               style: theme.textTheme.titleSmall),
-          const SizedBox(height: 4),
+          const SizedBox(height: WanxSpace.xs),
           ..._plan!.ungroupedBooks.map(
             (book) => Padding(
-              padding: const EdgeInsets.only(bottom: 4.0),
+              padding: const EdgeInsets.only(bottom: WanxSpace.xs),
               child: Text(
                 '• ${book.title}${book.author != null ? ' — ${book.author}' : ''}',
                 style: theme.textTheme.bodySmall,
@@ -305,14 +307,14 @@ class _OrganizeBookshelfStepTileState
   ) {
     return FilledContainer(
       color: theme.colorScheme.surfaceContainer,
-      padding: const EdgeInsets.all(8),
-      radius: 10,
+      padding: const EdgeInsets.all(WanxSpace.sm),
+      radius: WanxRadius.control,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(L10n.of(context).groupsToRemove,
               style: theme.textTheme.titleSmall),
-          const SizedBox(height: 4),
+          const SizedBox(height: WanxSpace.xs),
           ..._plan!.cleanupGroupIds.map((id) {
             final name = lookup[id];
             return Text(
@@ -328,17 +330,7 @@ class _OrganizeBookshelfStepTileState
   }
 
   Widget _buildChip(ThemeData theme, String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        color: theme.colorScheme.secondaryContainer,
-      ),
-      child: Text(
-        text,
-        style: theme.textTheme.bodySmall,
-      ),
-    );
+    return WanxStatusChip(label: text, tone: WanxTone.info);
   }
 
   Future<void> _applyPlan() async {

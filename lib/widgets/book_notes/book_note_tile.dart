@@ -3,6 +3,7 @@ import 'package:anx_reader/models/book_note.dart';
 import 'package:anx_reader/utils/time_to_human.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class BookNoteTile extends StatelessWidget {
   const BookNoteTile({
@@ -12,7 +13,7 @@ class BookNoteTile extends StatelessWidget {
     this.onLongPress,
     this.trailing,
     this.backgroundColor,
-    this.margin = const EdgeInsets.only(bottom: 8),
+    this.margin = const EdgeInsets.only(bottom: WanxSpace.sm),
   });
 
   final BookNote note;
@@ -32,26 +33,36 @@ class BookNoteTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = Color(int.tryParse('0xaa${note.color}') ?? 0xaa555555);
-    final infoStyle = const TextStyle(
-      fontSize: 14,
-      color: Colors.grey,
+    // Highlight colour is user data (note.color); fall back to the
+    // themed secondary label when it cannot be parsed.
+    final parsedColor = int.tryParse('0xaa${note.color}');
+    final iconColor = parsedColor == null
+        ? Theme.of(context).colorScheme.onSurfaceVariant
+        : Color(parsedColor);
+    final infoStyle = TextStyle(
+      fontSize: WanxType.footnote,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
 
-    return GestureDetector(
+    return Semantics(
+      button: onTap != null,
+      label: '${note.chapter} ${note.content}',
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
       onSecondaryTap: onLongPress,
       behavior: HitTestBehavior.opaque,
       child: FilledContainer(
         color: backgroundColor,
-        padding: const EdgeInsets.all(8.0),
+        padding: const EdgeInsets.all(WanxSpace.sm),
         margin: margin,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: const EdgeInsets.only(left: 10, right: 10, top: 10),
+              padding: const EdgeInsets.only(left: WanxSpace.md, right: WanxSpace.md, top: WanxSpace.md),
               child: _buildIcon(iconColor),
             ),
             Expanded(
@@ -61,7 +72,7 @@ class BookNoteTile extends StatelessWidget {
                   Text(
                     note.content,
                     style: const TextStyle(
-                      fontSize: 16,
+                      fontSize: WanxType.callout,
                     ),
                   ),
                   if (note.readerNote != null && note.readerNote!.isNotEmpty)
@@ -69,7 +80,7 @@ class BookNoteTile extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const SizedBox(height: 4),
+                        const SizedBox(height: WanxSpace.xs),
                         IntrinsicHeight(
                           child: Row(
                             children: [
@@ -80,20 +91,22 @@ class BookNoteTile extends StatelessWidget {
                                 child: Text(
                                   note.readerNote!,
                                   style: infoStyle.copyWith(
-                                    color: Colors.grey.shade600,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
                                   ),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: WanxSpace.xs),
                       ],
                     ),
                   Divider(
-                    indent: 4,
-                    height: 3,
-                    color: Colors.grey.shade300,
+                    indent: WanxSpace.xs,
+                    height: WanxSpace.xs,
+                    color: Theme.of(context).colorScheme.outlineVariant,
                   ),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -117,6 +130,7 @@ class BookNoteTile extends StatelessWidget {
             if (trailing != null) trailing!,
           ],
         ),
+      ),
       ),
     );
   }

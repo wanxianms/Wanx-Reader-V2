@@ -1,3 +1,4 @@
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 /// Defines a single segment item used by [AnxSegmentedButton].
@@ -56,7 +57,7 @@ class AnxSegmentedButton<T> extends StatelessWidget {
                 softWrap: false,
                 style: segment.labelStyle,
                 maxLines: segment.maxLines ?? 1,
-                overflow: segment.overflow ?? TextOverflow.fade,
+                overflow: segment.overflow ?? TextOverflow.ellipsis,
               ),
               icon: segment.icon,
             ),
@@ -67,7 +68,13 @@ class AnxSegmentedButton<T> extends StatelessWidget {
       multiSelectionEnabled: multiSelectionEnabled,
       emptySelectionAllowed: emptySelectionAllowed,
       showSelectedIcon: showSelectedIcon,
-      style: style,
+      style: style?.minimumSize != null
+          ? style
+          : (style ?? const ButtonStyle()).copyWith(
+              minimumSize: const WidgetStatePropertyAll(
+                Size(kWanxMinTouchTarget, kWanxMinTouchTarget),
+              ),
+            ),
     );
   }
 }

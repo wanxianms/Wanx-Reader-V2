@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class SearchMenu extends StatefulWidget {
   const SearchMenu({
@@ -42,7 +43,7 @@ class _SearchMenuState extends State<SearchMenu> {
           height: widget.axis == Axis.vertical ? double.infinity : 350,
           width: widget.axis == Axis.vertical ? 300 : double.infinity,
           decoration: widget.decoration,
-          padding: const EdgeInsets.all(8),
+          padding: const EdgeInsets.all(WanxSpace.sm),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -52,18 +53,20 @@ class _SearchMenuState extends State<SearchMenu> {
                   Expanded(
                     child: Text(
                       '${L10n.of(context).contextMenuSearch}: ${widget.query}',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w500,
+                          ),
                       maxLines: 1,
                     ),
                   ),
                   IconButton(
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    icon: const Icon(Icons.refresh, size: 18),
+                    tooltip: L10n.of(context).commonRefresh,
+                    padding: const EdgeInsets.all(WanxSpace.sm),
+                    constraints: const BoxConstraints(
+                      minWidth: kWanxMinTouchTarget,
+                      minHeight: kWanxMinTouchTarget,
+                    ),
+                    icon: const Icon(Icons.refresh, size: WanxIconSize.sm),
                     onPressed: () {
                       _webViewController?.loadUrl(
                         urlRequest: URLRequest(url: WebUri(_url)),
@@ -72,10 +75,10 @@ class _SearchMenuState extends State<SearchMenu> {
                   ),
                 ],
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: WanxSpace.xs),
               Expanded(
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(WanxRadius.sm),
                   child: InAppWebView(
                     initialUrlRequest: URLRequest(url: WebUri(_url)),
                     initialSettings: InAppWebViewSettings(

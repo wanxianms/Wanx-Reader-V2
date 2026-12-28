@@ -112,6 +112,10 @@ class FittedText extends StatelessWidget {
       ),
     );
 
+    // Screen readers get the unscaled string even when FittedBox
+    // shrinks the glyphs visually.
+    child = Semantics(label: semanticsLabel ?? data, child: child);
+
     // Apply constraints if maxHeight or maxWidth is provided
     if (maxHeight != null || maxWidth != null) {
       child = ConstrainedBox(

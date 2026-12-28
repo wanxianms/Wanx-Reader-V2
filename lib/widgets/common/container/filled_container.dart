@@ -51,8 +51,8 @@ class FilledContainer extends BaseRoundedContainer {
 
     return buildShapeDecoration(
       color: effectiveColor,
-      borderSide: const BorderSide(
-          color: Colors.transparent,
+      borderSide: BorderSide(
+          color: Theme.of(context).colorScheme.surface.withAlpha(0),
           width: 1,
           strokeAlign: BorderSide.strokeAlignOutside),
       borderRadius: borderRadius,

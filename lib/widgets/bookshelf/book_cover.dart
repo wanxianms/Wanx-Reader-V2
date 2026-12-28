@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/models/book.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class BookCover extends StatelessWidget {
@@ -21,7 +22,7 @@ class BookCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double effectiveRadius = radius ?? 8;
+    final double effectiveRadius = radius ?? WanxRadius.sm;
     final BorderRadius borderRadius = BorderRadius.circular(effectiveRadius);
     final File file = File(book.coverFullPath);
 
@@ -43,8 +44,13 @@ class BookCover extends StatelessWidget {
           final coverWidth = constraints.maxWidth;
 
           // Calculate responsive sizes based on width
-          final titleFontSize = coverWidth * 0.12;
-          final authorFontSize = coverWidth * 0.08;
+          // Placeholder cover text: proportional to the cover,
+          // floored at the HIG caption sizes so it never drops
+          // below the 11pt minimum on small covers.
+          final titleFontSize =
+              math.max(WanxType.caption1, coverWidth * 0.12);
+          final authorFontSize =
+              math.max(WanxType.caption2, coverWidth * 0.08);
           final iconSize = coverWidth * 0.8;
           final padding = coverWidth * 0.08;
 
@@ -99,7 +105,7 @@ class BookCover extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: authorFontSize,
-                              fontWeight: FontWeight.w300,
+                              fontWeight: FontWeight.w400,
                               color: textColor,
                             ),
                           ),
