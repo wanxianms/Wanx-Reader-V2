@@ -244,7 +244,7 @@ class _SourceListPageState extends State<SourceListPage> {
                 for (final item in items.whereType<Map>())
                   if (item['type'] == 'text' || item['type'] == 'password')
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.only(bottom: WanxSpace.md),
                       child: TextFormField(
                         initialValue: saved['${item['name']}'] ?? '',
                         obscureText: item['type'] == 'password',
@@ -255,7 +255,7 @@ class _SourceListPageState extends State<SourceListPage> {
                     )
                   else if (item['type'] == 'select')
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.only(bottom: WanxSpace.md),
                       child: DropdownButtonFormField<String>(
                         // initialValue (value: is deprecated/removed in
                         // current Flutter); only seed it when it is one
@@ -282,7 +282,7 @@ class _SourceListPageState extends State<SourceListPage> {
                     )
                   else if (item['type'] == 'button')
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.only(bottom: WanxSpace.md),
                       child: OutlinedButton(
                         onPressed: () async {
                           final action = '${item['action'] ?? ''}';
@@ -423,7 +423,8 @@ class _SourceListPageState extends State<SourceListPage> {
                         itemCount: results.length,
                         itemBuilder: (_, i) => Padding(
                           padding:
-                              const EdgeInsets.symmetric(vertical: 2),
+                              const EdgeInsets.symmetric(
+                                  vertical: WanxSpace.xs),
                           child: Text(results[i]),
                         ),
                       ),
@@ -535,6 +536,36 @@ class _SourceListPageState extends State<SourceListPage> {
     _exitSelection();
   }
 
+  ButtonStyle _destructiveStyle(BuildContext context) =>
+      FilledButton.styleFrom(
+        backgroundColor: Theme.of(context).brightness == Brightness.dark
+            ? WanxSemantic.destructiveFillDark
+            : WanxSemantic.destructiveFillLight,
+        foregroundColor: WanxSemantic.labelDark,
+      );
+
+  Future<void> _deleteSource(BookSource s) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除书源'),
+        content: Text('确定删除「${s.bookSourceName}」吗？此操作不可恢复。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消')),
+          FilledButton(
+              style: _destructiveStyle(context),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('删除')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await bookSourceDao.deleteSource(s.bookSourceUrl);
+    await _reload();
+  }
+
   Future<void> _batchDelete() async {
     final targets = _selectedSources;
     if (targets.isEmpty) return;
@@ -548,6 +579,7 @@ class _SourceListPageState extends State<SourceListPage> {
               onPressed: () => Navigator.pop(context, false),
               child: const Text('取消')),
           FilledButton(
+              style: _destructiveStyle(context),
               onPressed: () => Navigator.pop(context, true),
               child: const Text('删除')),
         ],
@@ -567,8 +599,11 @@ class _SourceListPageState extends State<SourceListPage> {
     final allVisibleSelected = visible.isNotEmpty &&
         visible.every((s) => _selected.contains(s.bookSourceUrl));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          WanxSpace.page, 0, WanxSpace.page, WanxSpace.xs),
+      padding: const EdgeInsets.only(
+          left: WanxSpace.page,
+          right: WanxSpace.page,
+          bottom: WanxSpace.xs,
+      ),
       child: Wrap(
         spacing: WanxSpace.sm,
         runSpacing: WanxSpace.xs,
@@ -626,20 +661,35 @@ class _SourceListPageState extends State<SourceListPage> {
             label: '需登录', icon: Icons.login, tone: WanxTone.warning),
     ];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.xs, WanxSpace.page, WanxSpace.xs),
+      padding: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.xs,
+          right: WanxSpace.page,
+          bottom: WanxSpace.xs,
+      ),
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-              WanxSpace.md, WanxSpace.sm, WanxSpace.xs, WanxSpace.sm),
+          padding: const EdgeInsets.only(
+              left: WanxSpace.md,
+              top: WanxSpace.sm,
+              right: WanxSpace.xs,
+              bottom: WanxSpace.sm,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (_selectionMode)
-                Checkbox(
-                  value: _selected.contains(s.bookSourceUrl),
-                  onChanged: (_) => _toggleSelected(s),
+                Semantics(
+                  label: '选择 ${s.bookSourceName}',
+                  checked: _selected.contains(s.bookSourceUrl),
+                  onTap: () => _toggleSelected(s),
+                  child: ExcludeSemantics(
+                    child: Checkbox(
+                      value: _selected.contains(s.bookSourceUrl),
+                      onChanged: (_) => _toggleSelected(s),
+                    ),
+                  ),
                 ),
               Expanded(
                 child: Semantics(
@@ -664,7 +714,7 @@ class _SourceListPageState extends State<SourceListPage> {
                             Row(
                               children: [
                                 Icon(Icons.rss_feed,
-                                    size: 18,
+                                    size: WanxIconSize.sm,
                                     color: s.enabled
                                         ? theme.colorScheme.primary
                                         : theme.colorScheme.onSurfaceVariant),
@@ -685,7 +735,7 @@ class _SourceListPageState extends State<SourceListPage> {
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 2),
+                            const SizedBox(height: WanxSpace.xs),
                             Text(
                               s.bookSourceUrl,
                               maxLines: 1,
@@ -717,6 +767,7 @@ class _SourceListPageState extends State<SourceListPage> {
                 children: [
                   Semantics(
                     label: '${s.bookSourceName} 启用开关',
+                    toggled: s.enabled,
                     child: Switch(
                       value: s.enabled,
                       onChanged: (v) async {
@@ -741,8 +792,7 @@ class _SourceListPageState extends State<SourceListPage> {
                         case 'settings':
                           await _editLoginUi(s);
                         case 'delete':
-                          await bookSourceDao.deleteSource(s.bookSourceUrl);
-                          await _reload();
+                          await _deleteSource(s);
                       }
                     },
                     itemBuilder: (context) => [
@@ -780,11 +830,14 @@ class _SourceListPageState extends State<SourceListPage> {
                             contentPadding: EdgeInsets.zero,
                           ),
                         ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: 'delete',
                         child: ListTile(
-                          leading: Icon(Icons.delete_outline),
-                          title: Text('删除书源'),
+                          leading: Icon(Icons.delete_outline,
+                              color: theme.colorScheme.error),
+                          title: Text('删除书源',
+                              style:
+                                  TextStyle(color: theme.colorScheme.error)),
                           contentPadding: EdgeInsets.zero,
                         ),
                       ),
@@ -801,8 +854,12 @@ class _SourceListPageState extends State<SourceListPage> {
 
   Widget _importActions() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          WanxSpace.page, WanxSpace.md, WanxSpace.page, WanxSpace.xs),
+      padding: const EdgeInsets.only(
+          left: WanxSpace.page,
+          top: WanxSpace.md,
+          right: WanxSpace.page,
+          bottom: WanxSpace.xs,
+      ),
       child: Column(
         children: [
           Row(
@@ -896,8 +953,11 @@ class _SourceListPageState extends State<SourceListPage> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-              WanxSpace.page, WanxSpace.sm, WanxSpace.page, 0),
+          padding: const EdgeInsets.only(
+              left: WanxSpace.page,
+              top: WanxSpace.sm,
+              right: WanxSpace.page,
+          ),
           child: WanxSearchField(
             controller: _filterController,
             hintText: '筛选书源名称、地址或分组',
@@ -921,8 +981,11 @@ class _SourceListPageState extends State<SourceListPage> {
         Semantics(
           liveRegion: true,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-                WanxSpace.page, 0, WanxSpace.page, WanxSpace.xs),
+            padding: const EdgeInsets.only(
+                left: WanxSpace.page,
+                right: WanxSpace.page,
+                bottom: WanxSpace.xs,
+            ),
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(

@@ -4,6 +4,7 @@ import 'package:introduction_screen/introduction_screen.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 /// Onboarding screen for first-time users
 /// Shows introduction pages covering key features and settings
@@ -34,7 +35,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         alignment: Alignment.topRight,
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.only(top: 16, right: 16),
+            padding: const EdgeInsets.only(top: WanxSpace.lg, right: WanxSpace.lg),
             child: _buildSkipButton(),
           ),
         ),
@@ -55,30 +56,59 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       nextFlex: 0,
       showBottomPart: true,
       curve: Curves.fastLinearToSlowEaseIn,
-      controlsMargin: const EdgeInsets.all(16),
-      controlsPadding: const EdgeInsets.fromLTRB(8.0, 4.0, 8.0, 4.0),
+      controlsMargin: const EdgeInsets.all(WanxSpace.lg),
+      controlsPadding:
+          const EdgeInsets.symmetric(horizontal: WanxSpace.sm, vertical: WanxSpace.xs),
       dotsDecorator: DotsDecorator(
-        size: const Size(10.0, 10.0),
+        size: const Size(WanxSpace.md, WanxSpace.md),
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
-        activeSize: const Size(22.0, 10.0),
-        activeColor: Theme.of(context).colorScheme.primary,
+        activeSize: const Size(WanxSpace.xl, WanxSpace.md),
+        activeColor: WanxSemantic.accentText(Theme.of(context).brightness),
         activeShape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(25.0)),
+          borderRadius: BorderRadius.all(Radius.circular(WanxRadius.pill)),
         ),
       ),
-      next: Icon(
-        Icons.arrow_forward,
-        color: Theme.of(context).colorScheme.primary,
+      next: Tooltip(
+        message: L10n.of(context).onboardingNext,
+        child: Semantics(
+          button: true,
+          label: L10n.of(context).onboardingNext,
+          child: SizedBox(
+            width: kWanxMinTouchTarget,
+            height: kWanxMinTouchTarget,
+            child: Icon(
+              Icons.arrow_forward,
+              size: WanxIconSize.standard,
+              color:
+                  WanxSemantic.accentText(Theme.of(context).brightness),
+            ),
+          ),
+        ),
       ),
-      back: Icon(
-        Icons.arrow_back,
-        color: Theme.of(context).colorScheme.onSurface.withAlpha(150),
+      back: Tooltip(
+        message: L10n.of(context).onboardingBack,
+        child: Semantics(
+          button: true,
+          label: L10n.of(context).onboardingBack,
+          child: SizedBox(
+            width: kWanxMinTouchTarget,
+            height: kWanxMinTouchTarget,
+            child: Icon(
+              Icons.arrow_back,
+              size: WanxIconSize.standard,
+              color: WanxSemantic.secondaryLabel(
+                  Theme.of(context).brightness),
+            ),
+          ),
+        ),
       ),
       done: Text(
         L10n.of(context).onboardingDone,
         style: TextStyle(
+          fontSize: WanxType.callout,
+          height: WanxType.leadingCallout,
           fontWeight: FontWeight.w600,
-          color: Theme.of(context).colorScheme.primary,
+          color: WanxSemantic.accentText(Theme.of(context).brightness),
         ),
       ),
     );
@@ -87,10 +117,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget _buildSkipButton() {
     return TextButton(
       onPressed: _onIntroEnd,
+      style: TextButton.styleFrom(
+        minimumSize:
+            const Size(kWanxMinTouchTarget, kWanxMinTouchTarget),
+      ),
       child: Text(
         L10n.of(context).onboardingSkip,
         style: TextStyle(
-          color: Theme.of(context).colorScheme.onSurface.withAlpha(150),
+          color: WanxSemantic.secondaryLabel(Theme.of(context).brightness),
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -150,14 +184,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget _buildIconPage(IconData icon) {
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.primaryContainer.withAlpha(50),
+        color: Theme.of(context).colorScheme.primaryContainer,
         shape: BoxShape.circle,
       ),
-      padding: const EdgeInsets.all(40),
+      padding: const EdgeInsets.all(WanxSpace.xxl + WanxSpace.sm),
       child: Icon(
         icon,
-        size: 120,
-        color: Theme.of(context).colorScheme.primary,
+        size: WanxIconSize.illustration + WanxIconSize.illustration + WanxIconSize.xl,
+        color: Theme.of(context).colorScheme.onPrimaryContainer,
       ),
     );
   }
@@ -165,17 +199,20 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   PageDecoration _getPageDecoration() {
     return PageDecoration(
       titleTextStyle: TextStyle(
-        fontSize: 28.0,
+        fontSize: WanxType.title1,
+        height: WanxType.leadingTitle1,
         fontWeight: FontWeight.w700,
         color: Theme.of(context).colorScheme.onSurface,
       ),
       bodyTextStyle: TextStyle(
-        fontSize: 19.0,
-        color: Theme.of(context).colorScheme.onSurface.withAlpha(200),
+        fontSize: WanxType.title3,
+        height: WanxType.leadingTitle3,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
-      bodyPadding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 16.0),
+      bodyPadding: const EdgeInsets.only(
+        left: WanxSpace.page, right: WanxSpace.page, bottom: WanxSpace.lg),
       pageColor: Theme.of(context).scaffoldBackgroundColor,
-      imagePadding: const EdgeInsets.symmetric(vertical: 40.0),
+      imagePadding: const EdgeInsets.symmetric(vertical: WanxSpace.xxl + WanxSpace.sm),
     );
   }
 
@@ -194,31 +231,37 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               Icon(
                 Icons.language,
-                color: Theme.of(context).colorScheme.primary,
-                size: 20,
+                color: WanxSemantic.accentText(Theme.of(context).brightness),
+                size: WanxIconSize.md,
               ),
-              const SizedBox(width: 8),
-              Text(
-                L10n.of(context).settingsAppearanceLanguage,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurface,
+              const SizedBox(width: WanxSpace.sm),
+              Expanded(
+                child: Text(
+                  L10n.of(context).settingsAppearanceLanguage,
+                  style: TextStyle(
+                    fontSize: WanxType.callout,
+                    height: WanxType.leadingCallout,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: WanxSpace.md),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.md, vertical: WanxSpace.xs),
             decoration: BoxDecoration(
               border: Border.all(
                 color: Theme.of(context).colorScheme.outline.withAlpha(100),
               ),
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(WanxRadius.sm),
             ),
-            child: DropdownButton<String>(
+            child: Semantics(
+              label: L10n.of(context).settingsAppearanceLanguage,
+              child: DropdownButton<String>(
               isExpanded: true,
+              itemHeight: kWanxMinTouchTarget,
               underline: const SizedBox(),
               value: languageOptions.any(
                       (option) => option.values.first == currentLanguageTag)
@@ -237,9 +280,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 final languageCode = option.values.first;
                 return DropdownMenuItem<String>(
                   value: languageCode,
-                  child: Text(displayName),
+                  child: Text(displayName,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
                 );
               }).toList(),
+              ),
             ),
           ),
         ],
@@ -247,6 +292,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     }
 
     Widget buildThemeColorSelector() {
+      // User-selectable theme palette (content data, not semantic UI
+      // colour): each value must keep matching the ARGB persisted via
+      // Prefs.saveThemeToPrefs, so these 12 swatches stay literal.
       final List<Color> themeColors = [
         Colors.purple,
         Colors.indigo,
@@ -271,76 +319,120 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               Icon(
                 Icons.palette,
-                color: Theme.of(context).colorScheme.primary,
-                size: 20,
+                color: WanxSemantic.accentText(Theme.of(context).brightness),
+                size: WanxIconSize.md,
               ),
-              const SizedBox(width: 8),
-              Text(
-                L10n.of(context).settingsAppearanceThemeColor,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: Theme.of(context).colorScheme.onSurface,
+              const SizedBox(width: WanxSpace.sm),
+              Expanded(
+                child: Text(
+                  L10n.of(context).settingsAppearanceThemeColor,
+                  style: TextStyle(
+                    fontSize: WanxType.callout,
+                    height: WanxType.leadingCallout,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 6,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: 1,
-            ),
-            itemCount: themeColors.length,
-            itemBuilder: (context, index) {
-              final color = themeColors[index];
-              final isSelected =
-                  color.toARGB32() == currentThemeColor.toARGB32();
-
-              return GestureDetector(
-                onTap: () {
-                  setState(() {
-                    Prefs().saveThemeToPrefs(color.toARGB32());
-                  });
-                },
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isSelected
-                          ? Theme.of(context).colorScheme.onSurface
-                          : Colors.transparent,
-                      width: 2,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withAlpha(30),
-                        blurRadius: 2,
-                        offset: const Offset(0, 1),
-                      ),
-                      if (isSelected)
-                        BoxShadow(
-                          color: color.withAlpha(100),
-                          blurRadius: 8,
-                          spreadRadius: 1,
-                        ),
-                    ],
-                  ),
-                  child: isSelected
-                      ? Icon(
-                          Icons.check,
-                          color: color.computeLuminance() > 0.5
-                              ? Colors.black
-                              : Colors.white,
-                          size: 20,
-                        )
-                      : null,
+          const SizedBox(height: WanxSpace.md),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // Keep every swatch at least 48dp: fewer columns on
+              // narrow screens instead of shrinking the hit region.
+              final columns = constraints.maxWidth >=
+                      kWanxMinTouchTarget * 6 + WanxSpace.sm * 5
+                  ? 6
+                  : constraints.maxWidth >=
+                          kWanxMinTouchTarget * 4 + WanxSpace.sm * 3
+                      ? 4
+                      : 3;
+              return GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisSpacing: WanxSpace.sm,
+                  crossAxisSpacing: WanxSpace.sm,
+                  childAspectRatio: 1,
                 ),
+                itemCount: themeColors.length,
+                itemBuilder: (context, index) {
+                  final color = themeColors[index];
+                  final isSelected =
+                      color.toARGB32() == currentThemeColor.toARGB32();
+                  final label =
+                      '${L10n.of(context).settingsAppearanceThemeColor} ${index + 1}';
+                  return Semantics(
+                    button: true,
+                    selected: isSelected,
+                    label: label,
+                    child: Tooltip(
+                      message: label,
+                      child: Material(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surface
+                            .withAlpha(0),
+                        shape: const CircleBorder(),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            setState(() {
+                              Prefs().saveThemeToPrefs(color.toARGB32());
+                            });
+                          },
+                          child: Container(
+                            constraints: const BoxConstraints(
+                              minWidth: kWanxMinTouchTarget,
+                              minHeight: kWanxMinTouchTarget,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isSelected
+                                    ? Theme.of(context).colorScheme.onSurface
+                                    : Theme.of(context)
+                                        .colorScheme
+                                        .surface
+                                        .withAlpha(0),
+                                width: 2,
+                              ),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .shadow
+                                      .withAlpha(30),
+                                  blurRadius: 2,
+                                  offset: const Offset(0, 1),
+                                ),
+                                if (isSelected)
+                                  BoxShadow(
+                                    color: color.withAlpha(100),
+                                    blurRadius: WanxSpace.sm,
+                                    spreadRadius: 1,
+                                  ),
+                              ],
+                            ),
+                            child: isSelected
+                                ? Icon(
+                                    Icons.check,
+                                    color: color.computeLuminance() > 0.5
+                                        ? WanxSemantic.labelLight
+                                        : WanxSemantic.labelDark,
+                                    size: WanxIconSize.md,
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
               );
             },
           ),
@@ -356,55 +448,51 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               Column(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(WanxSpace.lg),
                     decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .primaryContainer
-                          .withAlpha(50),
+                      color: Theme.of(context).colorScheme.primaryContainer,
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
                       Icons.palette_outlined,
-                      size: 48,
-                      color: Theme.of(context).colorScheme.primary,
+                      size: WanxIconSize.illustration,
+                      color:
+                          Theme.of(context).colorScheme.onPrimaryContainer,
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: WanxSpace.lg),
                   Text(
                     L10n.of(context).settingsAppearance,
                     style: TextStyle(
-                      fontSize: 24,
+                      fontSize: WanxType.title2,
                       fontWeight: FontWeight.w700,
                       color: Theme.of(context).colorScheme.onSurface,
                     ),
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: WanxSpace.sm),
                   Text(
                     L10n.of(context).customizeYourExperience,
                     style: TextStyle(
-                      fontSize: 16,
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withAlpha(150),
+                      fontSize: WanxType.callout,
+                      color: WanxSemantic.secondaryLabel(
+                          Theme.of(context).brightness),
                     ),
                     textAlign: TextAlign.center,
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: WanxSpace.xl),
               buildLanguageSelector(),
-              const SizedBox(height: 12),
+              const SizedBox(height: WanxSpace.md),
               Row(
                 children: [
                   Icon(
                     Icons.contrast,
-                    color: Theme.of(context).colorScheme.primary,
-                    size: 20,
+                    color: WanxSemantic.accentText(Theme.of(context).brightness),
+                    size: WanxIconSize.md,
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: WanxSpace.sm),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -412,7 +500,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         Text(
                           L10n.of(context).eInkMode,
                           style: TextStyle(
-                            fontSize: 16,
+                            fontSize: WanxType.callout,
                             fontWeight: FontWeight.w600,
                             color: Theme.of(context).colorScheme.onSurface,
                           ),
@@ -420,17 +508,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         Text(
                           L10n.of(context).optimizedForEInkDisplays,
                           style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withAlpha(150),
+                            fontSize: WanxType.caption1,
+                            color: WanxSemantic.secondaryLabel(
+                              Theme.of(context).brightness),
                           ),
                         ),
                       ],
                     ),
                   ),
-                  Switch(
+                  Semantics(
+                    label: L10n.of(context).eInkMode,
+                    toggled: prefs.eInkMode,
+                    child: Switch(
                     value: prefs.eInkMode,
                     onChanged: (value) {
                       setState(() {
@@ -440,48 +529,45 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         prefs.eInkMode = value;
                       });
                     },
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: WanxSpace.xl),
               buildThemeColorSelector(),
-              const SizedBox(height: 24),
+              const SizedBox(height: WanxSpace.xl),
               Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(WanxSpace.lg),
                 decoration: BoxDecoration(
-                  color: Theme.of(context)
-                      .colorScheme
-                      .surfaceContainerHighest
-                      .withAlpha(50),
-                  borderRadius: BorderRadius.circular(12),
+                  color: WanxTone.info.background(Theme.of(context).colorScheme),
+                  borderRadius: BorderRadius.circular(WanxRadius.md),
                   border: Border.all(
-                    color: Theme.of(context).colorScheme.outline.withAlpha(50),
+                    color: Theme.of(context).colorScheme.outlineVariant,
                   ),
                 ),
                 child: Row(
                   children: [
                     Icon(
                       Icons.info_outline,
-                      color: Theme.of(context).colorScheme.primary,
-                      size: 18,
+                      color: WanxTone.info
+                          .foreground(Theme.of(context).colorScheme),
+                      size: WanxIconSize.sm,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: WanxSpace.sm),
                     Expanded(
                       child: Text(
                         L10n.of(context).moreDisplayOptionsTip,
                         style: TextStyle(
-                          fontSize: 13,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSurface
-                              .withAlpha(150),
+                          fontSize: WanxType.footnote,
+                          color: WanxTone.info
+                              .foreground(Theme.of(context).colorScheme),
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: WanxSpace.lg),
             ],
           ),
         );
@@ -496,39 +582,37 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         Text(
           bodyText,
           style: TextStyle(
-            fontSize: 19.0,
-            color: Theme.of(context).colorScheme.onSurface.withAlpha(200),
+            fontSize: WanxType.title3,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
           textAlign: TextAlign.center,
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: WanxSpace.xxl),
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(WanxSpace.lg),
           decoration: BoxDecoration(
-            color: Theme.of(context)
-                .colorScheme
-                .surfaceContainerHighest
-                .withAlpha(50),
-            borderRadius: BorderRadius.circular(12),
+            color: WanxTone.info.background(Theme.of(context).colorScheme),
+            borderRadius: BorderRadius.circular(WanxRadius.md),
             border: Border.all(
-              color: Theme.of(context).colorScheme.outline.withAlpha(50),
+              color: Theme.of(context).colorScheme.outlineVariant,
             ),
           ),
           child: Row(
             children: [
               Icon(
                 Icons.info_outline,
-                color: Theme.of(context).colorScheme.primary,
-                size: 18,
+                color: WanxTone.info
+                    .foreground(Theme.of(context).colorScheme),
+                size: WanxIconSize.sm,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: WanxSpace.sm),
               Expanded(
                 child: Text(
                   tipText,
                   style: TextStyle(
-                    fontSize: 13,
-                    color:
-                        Theme.of(context).colorScheme.onSurface.withAlpha(150),
+                    fontSize: WanxType.footnote,
+                    color: WanxTone.info
+                        .foreground(Theme.of(context).colorScheme),
                   ),
                 ),
               ),

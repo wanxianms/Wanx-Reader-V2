@@ -10,6 +10,7 @@ import 'package:anx_reader/utils/error_handler.dart';
 import 'package:anx_reader/widgets/book_notes/book_note_tile.dart';
 import 'package:anx_reader/widgets/bookshelf/book_item.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -69,28 +70,36 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       forceMaterialTransparency: true,
       titleSpacing: 0,
       title: Padding(
-        padding: const EdgeInsets.only(right: 8.0),
-        child: TextField(
-          controller: _controller,
-          focusNode: _focusNode,
-          decoration: InputDecoration(
-            hintText: L10n.of(context).searchBooksOrNotes,
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: _controller.text.isEmpty
-                ? null
-                : IconButton(
-                    icon: const Icon(Icons.clear),
-                    onPressed: _clearQuery,
-                  ),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(32)),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-          ),
+        padding: const EdgeInsets.only(right: WanxSpace.sm),
+        child: Semantics(
+          textField: true,
+          label: L10n.of(context).searchBooksOrNotes,
+          child: TextField(
+            controller: _controller,
+            focusNode: _focusNode,
+            decoration: InputDecoration(
+              hintText: L10n.of(context).searchBooksOrNotes,
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _controller.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      tooltip: MaterialLocalizations.of(context)
+                          .deleteButtonTooltip,
+                      onPressed: _clearQuery,
+                    ),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(WanxRadius.pill)),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: WanxSpace.md),
+            ),
           textInputAction: TextInputAction.search,
           onChanged: _onQueryChanged,
-          onSubmitted: (value) {
-            _debounce?.cancel();
-            ref.read(searchQueryProvider.notifier).state = value;
-          },
+            onSubmitted: (value) {
+              _debounce?.cancel();
+              ref.read(searchQueryProvider.notifier).state = value;
+            },
+          ),
         ),
       ),
     );
@@ -100,17 +109,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       body: asyncResult.when(
         data: (result) {
           if (query.trim().isEmpty) {
-            return Center(
-              child: Text(
-                L10n.of(context).startTypingToSearch,
-              ),
+            return WanxStateView(
+              icon: Icons.search,
+              title: L10n.of(context).startTypingToSearch,
             );
           }
           return SingleChildScrollView(
             child: Padding(
-              padding: const EdgeInsets.all(16.0),
+              padding: const EdgeInsets.all(WanxSpace.page),
               child: Column(
-                spacing: 24,
+                spacing: WanxSpace.xl,
                 children: [
                   _SearchResult(
                       title: L10n.of(context).books,
@@ -125,7 +133,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           );
         },
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => Semantics(
+          liveRegion: true,
+          label: L10n.of(context).searchBooksOrNotes,
+          child: const Center(
+            child: ExcludeSemantics(child: CircularProgressIndicator()),
+          ),
+        ),
         error: (error, stack) {
           return errorHandler(error);
         },
@@ -157,15 +171,38 @@ class _SearchResult extends ConsumerWidget {
               .titleLarge!
               .copyWith(fontWeight: FontWeight.bold),
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: WanxSpace.sm),
         FilledContainer(
           width: double.infinity,
-          padding: const EdgeInsets.all(12.0),
+          padding: const EdgeInsets.all(WanxSpace.md),
           child: empty
               ? Center(
-                  child: Text(
-                    L10n.of(context).nothingHere,
-                    style: Theme.of(context).textTheme.bodyMedium,
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(vertical: WanxSpace.sm),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.search_off,
+                            size: WanxIconSize.md,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant),
+                        const SizedBox(width: WanxSpace.sm),
+                        Flexible(
+                          child: Text(
+                            L10n.of(context).nothingHere,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : child,
@@ -195,8 +232,8 @@ class _SearchBookResult extends ConsumerWidget {
         scrollDirection: Axis.horizontal,
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: manyFactor,
-          mainAxisSpacing: 16,
-          crossAxisSpacing: 16,
+          mainAxisSpacing: WanxSpace.lg,
+          crossAxisSpacing: WanxSpace.lg,
           childAspectRatio: 2.1 / 1,
         ),
         itemBuilder: (context, index) {
@@ -205,7 +242,7 @@ class _SearchBookResult extends ConsumerWidget {
         },
         itemCount: books.length,
         physics: const BouncingScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.only(bottom: WanxSpace.sm),
       ),
     );
   }
@@ -218,7 +255,7 @@ class _SearchNoteResult extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Column(spacing: 18, children: [
+    return Column(spacing: WanxSpace.lg, children: [
       ...group.map((item) => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -226,15 +263,15 @@ class _SearchNoteResult extends ConsumerWidget {
                 item.book.title,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
-              SizedBox(height: 4),
+              SizedBox(height: WanxSpace.xs),
               FilledContainer(
-                  radius: 16,
+                  radius: WanxRadius.lg,
                   color: Theme.of(context).scaffoldBackgroundColor,
                   child: Column(
                     children: [
                       ...item.notes.map(
                         (note) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.only(bottom: WanxSpace.md),
                           child: BookNoteTile(
                             backgroundColor:
                                 Theme.of(context).scaffoldBackgroundColor,

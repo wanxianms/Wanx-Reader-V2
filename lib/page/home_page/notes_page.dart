@@ -6,9 +6,9 @@ import 'package:anx_reader/providers/notes_statistics.dart';
 import 'package:anx_reader/utils/date/convert_seconds.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/highlight_digit.dart';
 import 'package:anx_reader/widgets/tips/notes_tips.dart';
-import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -69,7 +69,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
     final notesStats = ref.watch(notesStatisticsProvider);
 
     TextStyle digitStyle = const TextStyle(
-      fontSize: 24,
+      fontSize: WanxType.title2,
       fontWeight: FontWeight.bold,
     );
     TextStyle textStyle =
@@ -80,7 +80,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
         return SafeArea(
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.all(10.0),
+            padding: const EdgeInsets.all(WanxSpace.md),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               highlightDigit(
@@ -99,8 +99,18 @@ class _NotesPageState extends ConsumerState<NotesPage> {
           ),
         );
       },
-      loading: () => const CircularProgressIndicator(),
-      error: (error, stack) => Text('Error: $error'),
+      loading: () => const WanxStateView(
+        icon: Icons.hourglass_top_outlined,
+        title: '正在加载笔记统计…',
+        compact: true,
+      ),
+      error: (error, stack) => WanxStateView(
+        icon: Icons.error_outline,
+        title: '笔记统计加载失败',
+        message: '$error',
+        tone: WanxTone.danger,
+        compact: true,
+      ),
     );
   }
 
@@ -113,7 +123,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
             ? const Expanded(child: Center(child: NotesTips()))
             : Expanded(
                 child: ListView.builder(
-                    padding: EdgeInsets.only(bottom: 80),
+                    padding: EdgeInsets.only(bottom: WanxSpace.xxl + WanxSpace.xxl + WanxSpace.lg),
                     controller: _scrollController,
                     itemCount: data.length,
                     itemBuilder: (context, index) {
@@ -126,8 +136,20 @@ class _NotesPageState extends ConsumerState<NotesPage> {
                     }),
               );
       },
-      loading: () => const CircularProgressIndicator(),
-      error: (error, stack) => Text('Error: $error'),
+      loading: () => const Expanded(
+        child: WanxStateView(
+          icon: Icons.hourglass_top_outlined,
+          title: '正在加载笔记…',
+        ),
+      ),
+      error: (error, stack) => Expanded(
+        child: WanxStateView(
+          icon: Icons.error_outline,
+          title: '笔记加载失败',
+          message: '$error',
+          tone: WanxTone.danger,
+        ),
+      ),
     );
   }
 
@@ -142,7 +164,7 @@ class _NotesPageState extends ConsumerState<NotesPage> {
       fontWeight: FontWeight.bold,
     );
     TextStyle textStyle = const TextStyle(
-      fontSize: 20,
+      fontSize: WanxType.title3,
     );
     TextStyle titleStyle = const TextStyle(
       overflow: TextOverflow.ellipsis,
@@ -150,12 +172,11 @@ class _NotesPageState extends ConsumerState<NotesPage> {
       fontFamily: 'SourceHanSerif',
       fontWeight: FontWeight.bold,
     );
-    TextStyle readingTimeStyle = const TextStyle(
+    TextStyle readingTimeStyle = TextStyle(
       fontSize: WanxType.subhead,
-      color: Colors.grey,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
-    return GestureDetector(
-      onTap: () {
+    void openNotes() {
         if (isMobile) {
           Navigator.push(
             context,
@@ -171,10 +192,18 @@ class _NotesPageState extends ConsumerState<NotesPage> {
               .read(notesPageCurrentBookProvider.notifier)
               .setData(book, numberOfNotes);
         }
-      },
-      child: FilledContainer(
-        margin: const EdgeInsets.only(top: 8, left: 15, right: 15),
-        padding: const EdgeInsets.all(8.0),
+    }
+
+    return Semantics(
+      button: true,
+      label: '${book.title}，$numberOfNotes 条笔记',
+      onTap: openNotes,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: openNotes,
+          child: FilledContainer(
+        margin: const EdgeInsets.only(top: WanxSpace.sm, left: WanxSpace.lg, right: WanxSpace.lg),
+        padding: const EdgeInsets.all(WanxSpace.sm),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -189,23 +218,23 @@ class _NotesPageState extends ConsumerState<NotesPage> {
                     textStyle,
                     digitStyle,
                   ),
-                  const SizedBox(height: 8),
-                  Text(book.title, style: titleStyle),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: WanxSpace.sm),
+                  Text(book.title, style: titleStyle, maxLines: 2),
+                  const SizedBox(height: WanxSpace.xl20),
                   // Reading time
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        Icon(Icons.access_time, size: 16, color: Colors.grey),
-                        const SizedBox(width: 4),
+                        Icon(Icons.access_time, size: WanxIconSize.xs, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        const SizedBox(width: WanxSpace.xs),
                         Text(
                           convertSeconds(readingTime),
                           style: readingTimeStyle,
                         ),
                         Text(" | ", style: readingTimeStyle),
-                        Icon(Icons.bar_chart, size: 16, color: Colors.grey),
-                        const SizedBox(width: 4),
+                        Icon(Icons.bar_chart, size: WanxIconSize.xs, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                        const SizedBox(width: WanxSpace.xs),
                         Text(
                           '${(book.readingPercentage * 100).toStringAsFixed(1)}%',
                           style: readingTimeStyle,
@@ -225,10 +254,12 @@ class _NotesPageState extends ConsumerState<NotesPage> {
                 book: book,
                 height: 130,
                 width: 90,
-                radius: 20,
+                radius: WanxRadius.xl,
               ),
             ),
           ],
+        ),
+          ),
         ),
       ),
     );
@@ -247,8 +278,16 @@ class NotesDetail extends ConsumerWidget {
                 book: current.book,
                 numberOfNotes: current.numberOfNotes);
           },
-          loading: () => const CircularProgressIndicator(),
-          error: (error, stack) => NotesTips(),
+          loading: () => const WanxStateView(
+            icon: Icons.hourglass_top_outlined,
+            title: '正在加载笔记…',
+          ),
+          error: (error, stack) => WanxStateView(
+            icon: Icons.error_outline,
+            title: '笔记加载失败',
+            message: '$error',
+            tone: WanxTone.danger,
+          ),
         );
   }
 }

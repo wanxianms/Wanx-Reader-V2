@@ -1,4 +1,5 @@
 import 'package:anx_reader/service/vibration_service.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class VibrationTestPage extends StatefulWidget {
@@ -47,24 +48,28 @@ class _VibrationTestPageState extends State<VibrationTestPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(WanxSpace.lg),
         children: [
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(WanxSpace.lg),
               child: _loading || caps == null
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const WanxStateView(
+                      icon: Icons.hourglass_top_outlined,
+                      title: '正在检测振动能力…',
+                      compact: true,
+                    )
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
                           'Capabilities',
                           style: TextStyle(
-                            fontSize: 18,
+                            fontSize: WanxType.headline,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: WanxSpace.md),
                         _buildCapabilityRow('Has Vibrator', caps.hasVibrator),
                         _buildCapabilityRow(
                             'Has Amplitude Control', caps.hasAmplitudeControl),
@@ -78,18 +83,18 @@ class _VibrationTestPageState extends State<VibrationTestPage> {
                     ),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: WanxSpace.xl),
           const Text(
             'Vibration Types',
             style: TextStyle(
-              fontSize: 18,
+              fontSize: WanxType.headline,
               fontWeight: FontWeight.bold,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: WanxSpace.md),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: WanxSpace.sm,
+            runSpacing: WanxSpace.sm,
             children: VibrationType.values.map(
               (type) {
                 return OutlinedButton(
@@ -108,7 +113,7 @@ class _VibrationTestPageState extends State<VibrationTestPage> {
 
   Widget _buildCapabilityRow(String label, bool supported) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: WanxSpace.xs),
       child: Row(
         children: [
           Icon(
@@ -116,10 +121,11 @@ class _VibrationTestPageState extends State<VibrationTestPage> {
             color: supported
                 ? Theme.of(context).colorScheme.primary
                 : Theme.of(context).colorScheme.error,
-            size: 20,
+            size: WanxIconSize.md,
           ),
-          const SizedBox(width: 8),
-          Text(label),
+          const SizedBox(width: WanxSpace.sm),
+          Expanded(child: Text(label)),
+          Text(supported ? '支持' : '不支持'),
         ],
       ),
     );

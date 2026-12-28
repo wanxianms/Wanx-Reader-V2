@@ -24,10 +24,10 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/bookshelf/book_bottom_sheet.dart';
 import 'package:anx_reader/widgets/bookshelf/book_folder.dart';
 import 'package:anx_reader/widgets/bookshelf/import_sheet.dart';
-import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/bookshelf/sync_button.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/tag_chip.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/tips/bookshelf_tips.dart';
@@ -306,8 +306,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
         final boxMaxWidth = max(MediaQuery.of(context).size.width * 0.8, 500.0);
 
         await showMenu<int>(
-          color: Colors.transparent,
-          shadowColor: Colors.transparent,
+          color: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
+          shadowColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
           context: context,
           position: position,
           constraints: BoxConstraints(maxHeight: 360, maxWidth: boxMaxWidth),
@@ -321,13 +321,13 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                   constraints:
                       BoxConstraints(maxHeight: 340, maxWidth: boxMaxWidth),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      const EdgeInsets.symmetric(horizontal: WanxSpace.md, vertical: WanxSpace.md),
                   child: StatefulBuilder(
                     builder: (context, setStateMenu) {
                       return SingleChildScrollView(
                         child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                          spacing: WanxSpace.sm,
+                          runSpacing: WanxSpace.sm,
                           children: [
                             if (tags.isEmpty)
                               Text(
@@ -404,7 +404,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
           // Display "no tag" chip
           if (selectedTags.contains(kNoTagFilterId)) {
             chips.add(Padding(
-              padding: const EdgeInsets.only(left: 8),
+              padding: const EdgeInsets.only(left: WanxSpace.sm),
               child: TagChip(
                 label: L10n.of(context).noTagFilter,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -426,7 +426,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
               .map((id) => tagMap[id])
               .whereType<Tag>()
               .map((tag) => Padding(
-                    padding: const EdgeInsets.only(left: 8),
+                    padding: const EdgeInsets.only(left: WanxSpace.sm),
                     child: TagChip(
                       label: tag.name,
                       color: tag.color,
@@ -447,10 +447,10 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
 
       return Container(
         height: kWanxMinTouchTarget,
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 5),
+        padding: const EdgeInsets.only(left: WanxSpace.md, right: WanxSpace.md, bottom: WanxSpace.xs),
         child: Row(
           children: [
-            const SizedBox(width: 8),
+            const SizedBox(width: WanxSpace.sm),
             Expanded(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -464,7 +464,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
             ),
             IconButton(
               key: _tagButtonKey,
-              icon: const Icon(EvaIcons.pricetags_outline, size: 22),
+              icon: const Icon(EvaIcons.pricetags_outline, size: WanxIconSize.md),
               tooltip: L10n.of(context).bookshelfFilterTagsTooltip,
               onPressed: showTagMenu,
             ),
@@ -582,7 +582,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                                             .colorScheme
                                             .primary
                                             .withAlpha(40)
-                                        : Colors.transparent,
+                                        : Theme.of(context).colorScheme.surface.withValues(alpha: 0),
                                     alignment: Alignment.topRight,
                                     child: Icon(
                                       selected
@@ -609,7 +609,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                             HintBanner(
                                 icon: const Icon(Icons.copy),
                                 hintKey: HintKey.dragAndDropToCreateFolder,
-                                margin: EdgeInsets.fromLTRB(20, 0, 20, 5),
+                                margin: const EdgeInsets.only(left: WanxSpace.xl20, right: WanxSpace.xl20, bottom: WanxSpace.xs),
                                 child: Text(L10n.of(context)
                                     .dragAndDropToCreateFolderHint)),
                             Expanded(
@@ -617,7 +617,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                                 key: _gridViewKey,
                                 controller: _scrollController,
                                 padding:
-                                    const EdgeInsets.fromLTRB(20, 12, 20, 80),
+                                    const EdgeInsets.fromLTRB(WanxSpace.xl20, WanxSpace.md, WanxSpace.xl20, WanxSpace.xxl + WanxSpace.xxl + WanxSpace.lg),
                                 gridDelegate:
                                     SliverGridDelegateWithFixedCrossAxisCount(
                                   // Guard: a narrow window / large cover
@@ -627,8 +627,8 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                                       constraints.maxWidth ~/
                                           Prefs().bookCoverWidth),
                                   childAspectRatio: 1 / 2.35,
-                                  mainAxisSpacing: 30,
-                                  crossAxisSpacing: 20,
+                                  mainAxisSpacing: WanxSpace.xxl,
+                                  crossAxisSpacing: WanxSpace.xl20,
                                 ),
                                 children: children,
                               ),
@@ -693,7 +693,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                         children: [
                           Icon(
                             EvaIcons.arrowhead_down_outline,
-                            size: 48,
+                            size: WanxIconSize.illustration,
                             color: Theme.of(context).colorScheme.onSurface,
                           ),
                           Text(
@@ -714,7 +714,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
     PreferredSizeWidget appBar = AppBar(
       forceMaterialTransparency: true,
       title: Container(
-          height: 34,
+          height: kWanxMinTouchTarget,
           constraints: const BoxConstraints(maxWidth: 400),
           child: Semantics(
             button: true,
@@ -736,18 +736,21 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
               );
             },
             child: FilledContainer(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: WanxSpace.md),
               color: Theme.of(context).colorScheme.surface.withAlpha(80),
               child: Row(
                 children: [
                   Icon(Icons.search, color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  SizedBox(width: 8),
+                  SizedBox(width: WanxSpace.sm),
                   Expanded(
                     child: Text(L10n.of(context).searchBooksOrNotes,
                         style: Theme.of(context)
                             .textTheme
                             .bodyMedium
-                            ?.copyWith(color: Theme.of(context).hintColor),
+                            ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant),
                         overflow: TextOverflow.ellipsis),
                   )
                 ],
@@ -785,13 +788,27 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                 items: [
                   for (var sortField in SortFieldEnum.values)
                     PopupMenuItem(
-                        child: Text(
-                          sortField.getL10n(context),
-                          style: TextStyle(
-                            color: sortField == Prefs().sortField
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context).colorScheme.onSurface,
-                          ),
+                        child: Row(
+                          children: [
+                            if (sortField == Prefs().sortField)
+                              Icon(Icons.check,
+                                  size: WanxIconSize.sm,
+                                  color:
+                                      Theme.of(context).colorScheme.primary)
+                            else
+                              const SizedBox(width: WanxIconSize.sm),
+                            const SizedBox(width: WanxSpace.sm),
+                            Expanded(
+                              child: Text(
+                                sortField.getL10n(context),
+                                style: TextStyle(
+                                  color: sortField == Prefs().sortField
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context).colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         onTap: () {
                           Prefs().sortField = sortField;
@@ -846,7 +863,7 @@ class BookshelfPageState extends ConsumerState<BookshelfPage>
                 ),
               ),
         child: Scaffold(
-          backgroundColor: Colors.transparent,
+          backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
           appBar: appBar,
           body: body,
           bottomNavigationBar: _selecting

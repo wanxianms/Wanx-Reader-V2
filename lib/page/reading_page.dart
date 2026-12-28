@@ -562,10 +562,20 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       final prompt = generatePromptSummaryThePreviousContent(previousContent);
       SmartDialog.show(
         builder: (context) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(WanxRadius.xl),
+          ),
           title: Text(L10n.of(context).readingPageSummaryPreviousContent),
           content: AiStream(
             prompt: prompt,
           ),
+          actions: [
+            TextButton(
+              onPressed: () => SmartDialog.dismiss(),
+              child: Text(MaterialLocalizations.of(context)
+                  .closeButtonTooltip),
+            ),
+          ],
         ),
         onDismiss: () {
           cancelActiveAiRequest();
@@ -603,6 +613,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
           });
         },
         icon: const Icon(Icons.close),
+        tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
       ),
     ];
   }
@@ -689,7 +700,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
       showModalBottomSheet(
           context: navigatorKey.currentContext!,
           isScrollControlled: true,
-          showDragHandle: false,
+          showDragHandle: true,
           clipBehavior: Clip.hardEdge,
           builder: (context) => PointerInterceptor(
                 child: ConstrainedBox(
@@ -697,7 +708,7 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                     maxHeight: MediaQuery.of(context).size.height * 0.8,
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 8.0),
+                    padding: const EdgeInsets.only(top: WanxSpace.sm),
                     child: AiChatStream(
                       key: aiChatKey,
                       initialMessage: content,
@@ -848,7 +859,12 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                   onVerticalDragUpdate: (details) {},
                   onVerticalDragEnd: (details) {},
                   child: Container(
-                    color: Colors.black.withAlpha(30),
+                    // Scrim over the book page (semantic, both
+                    // appearances) so the toolbar layer reads as modal.
+                    color: Theme.of(context)
+                        .colorScheme
+                        .scrim
+                        .withAlpha(30),
                   )),
             ),
             Column(
@@ -857,6 +873,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                   title: Text(_book.title, overflow: TextOverflow.ellipsis),
                   leading: IconButton(
                     icon: const Icon(Icons.arrow_back),
+                    tooltip:
+                        MaterialLocalizations.of(context).backButtonTooltip,
                     onPressed: () {
                       // close reading page
                       Navigator.pop(context);
@@ -937,24 +955,33 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                                   children: [
                                     IconButton(
                                       icon: const Icon(Icons.toc),
+                                      tooltip:
+                                          L10n.of(context).readingContents,
                                       onPressed: tocHandler,
                                     ),
                                     IconButton(
                                       icon: const Icon(EvaIcons.edit),
+                                      tooltip: L10n.of(context).navBarNotes,
                                       onPressed: noteHandler,
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.data_usage),
+                                      tooltip:
+                                          L10n.of(context).bookshelfProgress,
                                       onPressed: progressHandler,
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.color_lens),
+                                      tooltip:
+                                          L10n.of(context).readingPageStyle,
                                       onPressed: () {
                                         styleHandler(setState);
                                       },
                                     ),
                                     IconButton(
                                       icon: const Icon(EvaIcons.headphones),
+                                      tooltip:
+                                          L10n.of(context).settingsNarrateVoice,
                                       onPressed: ttsHandler,
                                     ),
                                   ],
@@ -1117,11 +1144,11 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                             child: Prefs().aiPanelPosition ==
                                     AiPanelPositionEnum.right
                                 ? VerticalDivider(
-                                    width: 2,
+                                    width: WanxSpace.xs / 2,
                                     thickness: 1,
                                   )
                                 : Divider(
-                                    height: 2,
+                                    height: WanxSpace.xs / 2,
                                     thickness: 1,
                                   ),
                           ),
@@ -1147,8 +1174,8 @@ class ReadingPageState extends ConsumerState<ReadingPage>
                   // its State (expanded flag) is never destroyed mid-session.
                   if (bottomBarOffstage)
                     const Positioned(
-                      right: 16,
-                      bottom: 24,
+                      right: WanxSpace.lg,
+                      bottom: WanxSpace.xl,
                       child: TtsFab(),
                     ),
                 ],

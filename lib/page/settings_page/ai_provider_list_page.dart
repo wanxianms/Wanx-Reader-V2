@@ -2,6 +2,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/page/settings_page/ai_provider_detail_page.dart';
 import 'package:anx_reader/providers/ai_providers.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -27,7 +28,15 @@ class AiProviderListPage extends ConsumerWidget {
           ),
         ],
       ),
-      body: ListView.builder(
+      body: providers.isEmpty
+          ? WanxStateView(
+              icon: Icons.smart_toy_outlined,
+              title: l10n.settingsAiProviders,
+              message: l10n.settingsAiProviderNoValidKeys,
+              primaryLabel: l10n.settingsAiProvidersAdd,
+              onPrimary: () => _addProvider(context, ref),
+            )
+          : ListView.builder(
         itemCount: providers.length,
         itemBuilder: (context, index) {
           final provider = providers[index];
@@ -36,7 +45,8 @@ class AiProviderListPage extends ConsumerWidget {
 
           return ListTile(
             leading: _buildProviderLogo(provider),
-            title: Text(provider.title),
+            title: Text(provider.title,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -62,7 +72,7 @@ class AiProviderListPage extends ConsumerWidget {
                   Chip(
                     label: Text(l10n.settingsAiProviderDefault),
                     labelStyle: TextTheme.of(context).labelSmall,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
                   )
                 else
                   TextButton(
@@ -73,14 +83,17 @@ class AiProviderListPage extends ConsumerWidget {
                     },
                     child: Text(l10n.settingsAiProviderSetDefault),
                   ),
-                const SizedBox(width: 8),
-                Switch(
+                const SizedBox(width: WanxSpace.sm),
+                Semantics(
+                  label: '启用 ${provider.title}',
+                  child: Switch(
                   value: provider.enabled,
                   onChanged: (value) {
                     ref
                         .read(aiProvidersProvider.notifier)
                         .toggleProvider(provider.id, value);
                   },
+                  ),
                 ),
               ],
             ),
@@ -104,12 +117,14 @@ class AiProviderListPage extends ConsumerWidget {
 
   Widget _buildProviderLogo(AiProvider provider) {
     if (provider.logoAsset != null) {
-      return Image.asset(
+      return ExcludeSemantics(
+        child: Image.asset(
         provider.logoAsset!,
-        width: 32,
-        height: 32,
+        width: WanxIconSize.xl,
+        height: WanxIconSize.xl,
         errorBuilder: (context, error, stackTrace) =>
             _buildFallbackAvatar(provider),
+        ),
       );
     }
     return _buildFallbackAvatar(provider);

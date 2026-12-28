@@ -2,6 +2,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/utils/env_var.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/settings_title.dart';
 import 'package:anx_reader/widgets/settings/simple_dialog.dart';
 import 'package:anx_reader/widgets/settings/theme_mode.dart';
@@ -64,7 +65,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
           tiles: [
             const CustomSettingsTile(
                 child: Padding(
-              padding: EdgeInsets.fromLTRB(20, 8, 20, 8),
+              padding: EdgeInsets.fromLTRB(WanxSpace.xl20, WanxSpace.sm, WanxSpace.xl20, WanxSpace.sm),
               child: ChangeThemeMode(),
             )),
             SettingsTile.navigation(
@@ -160,6 +161,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
                     Text(Prefs().bookCoverWidth.toStringAsFixed(0)),
                     Expanded(
                       child: Slider(
+                        label: Prefs().bookCoverWidth.toStringAsFixed(0),
                         value: Prefs().bookCoverWidth,
                         onChanged: (value) {
                           setState(() {
@@ -178,7 +180,7 @@ class _AppearanceSettingState extends State<AppearanceSetting> {
                   child: ListTile(
                 title: Text(L10n.of(context).settingsBookshelfFolderStyle),
                 subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.only(top: WanxSpace.sm),
                   child: AnxSegmentedButton<BookshelfFolderStyle>(
                     segments: [
                       SegmentButtonItem(
@@ -279,10 +281,15 @@ void showLanguagePickerDialog(BuildContext context) {
   final title = L10n.of(context).settingsAppearanceLanguage;
   final saveToPrefs = Prefs().saveLocaleToPrefs;
 
+  final currentValue = Prefs().locale == null
+      ? languageOptions[0].values.first
+      : '${Prefs().locale!.languageCode}'
+          '${Prefs().locale!.countryCode != null ? '-${Prefs().locale!.countryCode}' : ''}';
   final children = languageOptions.map((e) {
     final key = e.keys.first;
     final value = e[key]!;
-    return dialogOption(key, value, saveToPrefs);
+    return dialogOption(key, value, saveToPrefs,
+        selected: value == currentValue);
   }).toList();
   showSimpleDialog(title, saveToPrefs, children);
 }

@@ -7,6 +7,7 @@
 import 'dart:convert';
 
 import 'package:anx_reader/book_source/book_source.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -286,7 +287,8 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
                 width: double.infinity,
                 color: Theme.of(context).colorScheme.secondaryContainer,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    const EdgeInsets.symmetric(
+                        horizontal: WanxSpace.page, vertical: WanxSpace.md),
                 child: Text(widget.hint,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: Theme.of(context)
@@ -294,10 +296,21 @@ class _SourceLoginPageState extends State<SourceLoginPage> {
                             .onSecondaryContainer)),
               ),
             if (_progress < 1)
-              LinearProgressIndicator(value: _progress == 0 ? null : _progress),
+              Semantics(
+                label: '登录页面加载进度',
+                value: '${(_progress * 100).round()}%',
+                child: ExcludeSemantics(
+                  child: LinearProgressIndicator(
+                      value: _progress == 0 ? null : _progress),
+                ),
+              ),
             Expanded(
               child: !_ready
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const WanxStateView(
+                      icon: Icons.hourglass_top_outlined,
+                      title: '正在准备登录页面…',
+                      message: '正在恢复该书源的登录状态，马上就好。',
+                    )
                   : InAppWebView(
                       initialUrlRequest:
                           URLRequest(url: WebUri(widget.url)),

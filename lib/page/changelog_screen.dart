@@ -131,13 +131,17 @@ class _ChangelogScreenState extends State<ChangelogScreen> {
         actions: [],
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? Semantics(
+              liveRegion: true,
+              label: L10n.of(context).whatsNew,
+              child: const Center(child: CircularProgressIndicator()),
+            )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(WanxSpace.lg),
                   color: Theme.of(context).colorScheme.surface,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -147,24 +151,29 @@ class _ChangelogScreenState extends State<ChangelogScreen> {
                           Icon(
                             Icons.update,
                             color: Theme.of(context).colorScheme.primary,
-                            size: 24,
+                            size: WanxIconSize.standard,
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            L10n.of(context).updateFromVersion(lastVersion),
-                            style: TextStyle(
-                              fontSize: WanxType.callout,
-                              fontWeight: FontWeight.w500,
-                              color: Theme.of(context).colorScheme.onSurface,
+                          const SizedBox(width: WanxSpace.sm),
+                          Expanded(
+                            child: Text(
+                              L10n.of(context).updateFromVersion(lastVersion),
+                              style: TextStyle(
+                                fontSize: WanxType.callout,
+                                height: WanxType.leadingCallout,
+                                fontWeight: FontWeight.w500,
+                                color:
+                                    Theme.of(context).colorScheme.onSurface,
+                              ),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: WanxSpace.xs),
                       Text(
                         L10n.of(context).welcomeToVersion(currentVersion),
                         style: TextStyle(
-                          fontSize: 20,
+                          fontSize: WanxType.title3,
+                          height: WanxType.leadingTitle3,
                           fontWeight: FontWeight.bold,
                           color: Theme.of(context).colorScheme.onSurface,
                         ),
@@ -174,16 +183,23 @@ class _ChangelogScreenState extends State<ChangelogScreen> {
                 ),
                 Expanded(
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(WanxSpace.lg),
                     child: StyledMarkdown(data: _changelogContent),
                   ),
                 ),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  child: FilledButton(
-                    onPressed: _onComplete,
-                    child: Text(L10n.of(context).commonOk),
+                SafeArea(
+                  top: false,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(WanxSpace.page),
+                    child: FilledButton(
+                      onPressed: _onComplete,
+                      style: FilledButton.styleFrom(
+                        minimumSize:
+                            const Size.fromHeight(kWanxMinTouchTarget),
+                      ),
+                      child: Text(L10n.of(context).commonOk),
+                    ),
                   ),
                 ),
               ],

@@ -12,6 +12,7 @@ import 'package:anx_reader/service/network/http_proxy_overrides.dart';
 import 'package:anx_reader/service/sync/sync_client_factory.dart';
 import 'package:anx_reader/utils/app_version.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:anx_reader/widgets/settings/settings_title.dart';
@@ -93,12 +94,13 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Icon(Icons.fingerprint),
-                    SizedBox(width: 8),
-                    Column(
+                    SizedBox(width: WanxSpace.sm),
+                    Expanded(
+                      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(L10n.of(context).md5Statistics),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: WanxSpace.xs),
                         Text(
                           L10n.of(context).md5TotalBooks(_md5Stats!.totalBooks),
                           style: Theme.of(context).textTheme.bodySmall,
@@ -124,6 +126,7 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
+                      ),
                     ),
                   ],
                 ),
@@ -134,9 +137,12 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(L10n.of(context).md5Calculating),
-                    const SizedBox(height: 8),
-                    LinearProgressIndicator(value: _progress),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: WanxSpace.sm),
+                    WanxProgressBar(
+                      value: _progress,
+                      semanticLabel: L10n.of(context).md5Calculating,
+                    ),
+                    const SizedBox(height: WanxSpace.xs),
                     Text(
                       '${(_progress * 100).toStringAsFixed(1)}% - $_currentFile',
                       style: Theme.of(context).textTheme.bodySmall,
@@ -196,11 +202,15 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
             SettingsTile.navigation(
               title: Text(L10n.of(context).settingsAdvancedHttpProxyConfig),
               leading: const Icon(Icons.http),
-              value: Text(Prefs().httpProxyHost.isEmpty
-                  ? L10n.of(context).settingsAdvancedHttpProxyNotConfigured
-                  : Prefs().httpProxyEnabled
-                      ? '${Prefs().httpProxyHost}:${Prefs().httpProxyPort} (Test: ${Prefs().httpProxyTestUrl})'
-                      : '${Prefs().httpProxyHost}:${Prefs().httpProxyPort}'),
+              value: Text(
+                  Prefs().httpProxyHost.isEmpty
+                      ? L10n.of(context)
+                          .settingsAdvancedHttpProxyNotConfigured
+                      : Prefs().httpProxyEnabled
+                          ? '${Prefs().httpProxyHost}:${Prefs().httpProxyPort} (Test: ${Prefs().httpProxyTestUrl})'
+                          : '${Prefs().httpProxyHost}:${Prefs().httpProxyPort}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis),
               onPressed: _showHttpProxyDialog,
             ),
           ],
@@ -260,34 +270,36 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(L10n.of(context).md5CalculateConfirmTitle),
-        content: Column(
+        content: SingleChildScrollView(
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(L10n.of(context).md5CalculateConfirmContent),
-            const SizedBox(height: 8),
+            const SizedBox(height: WanxSpace.sm),
             if (_md5Stats!.localFilesWithoutMd5 < _md5Stats!.booksWithoutMd5)
               Container(
-                padding: const EdgeInsets.all(8),
+                padding: const EdgeInsets.all(WanxSpace.sm),
                 decoration: BoxDecoration(
                   color: Theme.of(context).colorScheme.primary.withAlpha(30),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(WanxRadius.sm),
                 ),
                 child: Row(
                   children: [
                     Icon(Icons.info_outline,
-                        color: Theme.of(context).colorScheme.primary, size: 16),
-                    const SizedBox(width: 8),
+                        color: Theme.of(context).colorScheme.primary, size: WanxIconSize.xs),
+                    const SizedBox(width: WanxSpace.sm),
                     Expanded(
                       child: Text(
                         L10n.of(context).md5MissingFilesTip,
-                        style: const TextStyle(fontSize: 12),
+                        style: const TextStyle(fontSize: WanxType.caption1),
                       ),
                     ),
                   ],
                 ),
               ),
           ],
+          ),
         ),
         actions: [
           TextButton(
@@ -336,7 +348,8 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
           context: context,
           builder: (context) => AlertDialog(
             title: Text(L10n.of(context).md5CalculationComplete),
-            content: Column(
+            content: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -347,17 +360,19 @@ class _AdvancedSettingState extends State<AdvancedSetting> {
                 Text(
                     L10n.of(context).md5CalculationResultFailed(result.failed)),
                 if (result.missingFiles.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: WanxSpace.sm),
                   Text(
                     L10n.of(context).md5MissingFiles,
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  ...result.missingFiles.take(5).map((file) => Text('• $file')),
+                  ...result.missingFiles.take(5).map((file) => Text('• $file',
+                        maxLines: 1, overflow: TextOverflow.ellipsis)),
                   if (result.missingFiles.length > 5)
                     Text(L10n.of(context)
                         .md5AndMore(result.missingFiles.length - 5)),
                 ],
               ],
+              ),
             ),
             actions: [
               TextButton(
@@ -471,7 +486,8 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text(L10n.of(context).settingsAdvancedHttpProxyConfig),
-      content: Column(
+      content: SingleChildScrollView(
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
@@ -482,7 +498,7 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
               hintText: L10n.of(context).settingsAdvancedHttpProxyHostHint,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: WanxSpace.md),
           TextField(
             controller: portController,
             keyboardType: TextInputType.number,
@@ -493,7 +509,7 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
               hintText: L10n.of(context).settingsAdvancedHttpProxyPortHint,
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: WanxSpace.md),
           TextField(
             controller: testUrlController,
             decoration: InputDecoration(
@@ -502,6 +518,7 @@ class _HttpProxyDialogState extends State<_HttpProxyDialog> {
             ),
           ),
         ],
+        ),
       ),
       actions: [
         TextButton(

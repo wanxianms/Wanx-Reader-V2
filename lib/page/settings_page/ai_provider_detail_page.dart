@@ -9,6 +9,7 @@ import 'package:anx_reader/widgets/ai/ai_stream.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -92,7 +93,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         ],
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(WanxSpace.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -104,12 +105,12 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 border: const OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: WanxSpace.lg),
 
             // Protocol Type
             Text(l10n.settingsAiProviderProtocol,
                 style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
+            const SizedBox(height: WanxSpace.sm),
             AnxSegmentedButton<AiProtocol>(
               selected: {_selectedProtocol},
               segments: [
@@ -133,7 +134,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 });
               },
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: WanxSpace.lg),
 
             // API URL
             TextField(
@@ -146,7 +147,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                     : null,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: WanxSpace.lg),
 
             // Model
             Row(
@@ -161,7 +162,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                   ),
                 ),
                 if (_selectedProtocol == AiProtocol.openai) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: WanxSpace.sm),
                   AnxButton(
                     key: _fetchButtonKey,
                     onPressed: _isFetchingModels ? null : _fetchModels,
@@ -171,17 +172,19 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 ],
               ],
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: WanxSpace.xl),
 
             _buildAdvancedSettingsCard(context),
-            const SizedBox(height: 16),
+            const SizedBox(height: WanxSpace.lg),
 
             // API Keys Section
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(l10n.settingsAiProviderApiKeys,
-                    style: Theme.of(context).textTheme.titleMedium),
+                Expanded(
+                  child: Text(l10n.settingsAiProviderApiKeys,
+                      style: Theme.of(context).textTheme.titleMedium),
+                ),
                 IconButton(
                   icon: const Icon(Icons.add),
                   onPressed: _addApiKey,
@@ -189,33 +192,35 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: WanxSpace.sm),
 
             if (_apiKeys.isEmpty)
               FilledContainer(
-                margin: const EdgeInsets.symmetric(vertical: 8),
+                margin: const EdgeInsets.symmetric(vertical: WanxSpace.sm),
                 child: Padding(
                   padding:
-                      const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
+                      const EdgeInsets.symmetric(vertical: WanxSpace.sm, horizontal: WanxSpace.lg),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Icon(
                         Icons.key_off_outlined,
-                        color: Theme.of(context)
-                            .colorScheme
-                            .onSurface
-                            .withAlpha(120),
+                        color:
+                            Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
-                      Text(
-                        l10n.settingsAiProviderNoValidKeys,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurface
-                                  .withAlpha(150),
-                            ),
-                        textAlign: TextAlign.center,
+                      Expanded(
+                        child: Text(
+                          l10n.settingsAiProviderNoValidKeys,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                          textAlign: TextAlign.center,
+                        ),
                       ),
                       AnxButton.icon(
                         onPressed: _addApiKey,
@@ -233,7 +238,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 return _buildApiKeyTile(apiKey, index);
               }),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: WanxSpace.xl),
 
             // Test Connection Button (at bottom)
             if (provider != null)
@@ -257,8 +262,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     final accent = colorScheme.secondary;
     return FilledContainer(
       child: ExpansionTile(
-        tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        childrenPadding: const EdgeInsets.all(16),
+        tilePadding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg, vertical: WanxSpace.xs),
+        childrenPadding: const EdgeInsets.all(WanxSpace.lg),
         shape: const Border(),
         collapsedShape: const Border(),
         iconColor: accent,
@@ -266,19 +271,19 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         title: Row(
           children: [
             Container(
-              width: 34,
-              height: 34,
+              width: WanxIconSize.xl,
+              height: WanxIconSize.xl,
               decoration: BoxDecoration(
                 color: accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(WanxRadius.md),
               ),
               child: Icon(
                 Icons.tune_rounded,
-                size: 18,
+                size: WanxIconSize.sm,
                 color: accent,
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: WanxSpace.md),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -296,6 +301,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         ),
         children: [
           DropdownButtonFormField<AiReasoningEffort>(
+            isExpanded: true,
             initialValue: _reasoningEffort,
             decoration: InputDecoration(
               labelText: l10n.settingsAiProviderReasoningEffort,
@@ -327,16 +333,16 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
               });
             },
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: WanxSpace.md),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(
                 Icons.info_outline_rounded,
-                size: 16,
+                size: WanxIconSize.xs,
                 color: colorScheme.onSurfaceVariant,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: WanxSpace.sm),
               Expanded(
                 child: Text(
                   l10n.settingsAiProviderReasoningEffortHelp,
@@ -358,9 +364,9 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     bool obscureKey = true;
 
     return FilledContainer(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: WanxSpace.sm),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(WanxSpace.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -374,7 +380,10 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
-                Switch(
+                Semantics(
+                  label:
+                      '启用 API Key ${apiKey.label?.isNotEmpty == true ? apiKey.label : index + 1}',
+                  child: Switch(
                   value: apiKey.enabled,
                   onChanged: (value) {
                     setState(() {
@@ -388,6 +397,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                       _isModified = true;
                     });
                   },
+                  ),
                 ),
                 IconButton(
                   icon: const Icon(Icons.delete_outline),
@@ -396,7 +406,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: WanxSpace.sm),
             StatefulBuilder(
               builder: (context, setModalState) {
                 return TextFormField(
@@ -405,6 +415,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                   decoration: InputDecoration(
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
+                      tooltip: obscureKey ? '显示 API Key' : '隐藏 API Key',
                       icon: Icon(
                           obscureKey ? Icons.visibility_off : Icons.visibility),
                       onPressed: () {
@@ -450,7 +461,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
                 border: const OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: WanxSpace.lg),
             TextField(
               controller: keyController,
               decoration: const InputDecoration(
@@ -530,7 +541,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     final enabledKeys = _apiKeys.where((k) => k.enabled && k.key.isNotEmpty);
     if (enabledKeys.isEmpty || _urlController.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.settingsAiProviderNoValidKeys)),
+        SnackBar(behavior: SnackBarBehavior.floating, content: Text(l10n.settingsAiProviderNoValidKeys)),
       );
       return;
     }
@@ -548,7 +559,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
 
       if (models.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.settingsAiProviderNoModelsFound)),
+          SnackBar(behavior: SnackBarBehavior.floating, content: Text(l10n.settingsAiProviderNoModelsFound)),
         );
         return;
       }
@@ -590,6 +601,8 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         setState(() => _isFetchingModels = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
+            behavior: SnackBarBehavior.floating,
+            showCloseIcon: true,
             content:
                 Text(l10n.settingsAiProviderFetchModelsFailed(e.toString())),
           ),
@@ -603,7 +616,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
 
     if (_nameController.text.isEmpty || _urlController.text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.commonFailed)),
+        SnackBar(behavior: SnackBarBehavior.floating, content: Text(l10n.commonFailed)),
       );
       return;
     }
@@ -651,7 +664,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
         _modelController.text.trim().isEmpty ||
         enabledKeys.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(l10n.settingsAiProviderNoValidKeys)),
+        SnackBar(behavior: SnackBarBehavior.floating, content: Text(l10n.settingsAiProviderNoValidKeys)),
       );
       return;
     }
@@ -660,7 +673,7 @@ class _AiProviderDetailPageState extends ConsumerState<AiProviderDetailPage> {
     if (_isModified) {
       if (_nameController.text.isEmpty || _urlController.text.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(l10n.commonFailed)),
+          SnackBar(behavior: SnackBarBehavior.floating, content: Text(l10n.commonFailed)),
         );
         return;
       }

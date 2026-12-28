@@ -10,6 +10,7 @@ import 'package:anx_reader/providers/user_prompts.dart';
 import 'package:anx_reader/service/ai/tools/ai_tool_registry.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/anx_segmented_button.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
@@ -105,14 +106,16 @@ class _AISettingsState extends ConsumerState<AISettings> {
 
                 return AlertDialog(
                   title: Text(L10n.of(context).commonEdit),
-                  content: Column(
+                  content: SingleChildScrollView(
+                    child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextField(
                         maxLines: 10,
                         controller: controller,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
+                        decoration: InputDecoration(
+                          labelText: prompts[index]["title"],
+                          border: const OutlineInputBorder(),
                         ),
                       ),
                       Wrap(
@@ -145,6 +148,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
                         ],
                       )
                     ],
+                    ),
                   ),
                   actions: [
                     TextButton(
@@ -155,6 +159,10 @@ class _AISettingsState extends ConsumerState<AISettings> {
                         );
                       },
                       child: Text(L10n.of(context).commonReset),
+                    ),
+                    TextButton(
+                      onPressed: () => SmartDialog.dismiss(),
+                      child: Text(L10n.of(context).commonCancel),
                     ),
                     TextButton(
                       onPressed: () {
@@ -276,14 +284,18 @@ class _AISettingsState extends ConsumerState<AISettings> {
               title: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(L10n.of(context).settingsAiCacheSize),
-                  Text(
+                  Expanded(
+                      child: Text(L10n.of(context).settingsAiCacheSize)),
+                  Flexible(
+                    child: Text(
                     L10n.of(context).settingsAiCacheCurrentSize(ref
                         .watch(aiCacheCountProvider)
                         .when(
                             data: (value) => value,
                             loading: () => 0,
                             error: (error, stack) => 0)),
+                      textAlign: TextAlign.end,
+                    ),
                   ),
                 ],
               ),
@@ -351,7 +363,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
     final l10n = L10n.of(context);
     return CustomSettingsTile(
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(WanxSpace.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -359,7 +371,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
               l10n.settingsAiChatDisplayMode,
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: WanxSpace.md),
             Row(
               children: [
                 Expanded(
@@ -368,17 +380,17 @@ class _AISettingsState extends ConsumerState<AISettings> {
                       SegmentButtonItem(
                         value: AiChatDisplayMode.adaptive,
                         label: l10n.settingsAiChatDisplayModeAdaptive,
-                        icon: const Icon(Icons.auto_awesome, size: 18),
+                        icon: const Icon(Icons.auto_awesome, size: WanxIconSize.sm),
                       ),
                       SegmentButtonItem(
                         value: AiChatDisplayMode.split,
                         label: l10n.settingsAiChatDisplayModeSplit,
-                        icon: const Icon(Icons.splitscreen, size: 18),
+                        icon: const Icon(Icons.splitscreen, size: WanxIconSize.sm),
                       ),
                       SegmentButtonItem(
                         value: AiChatDisplayMode.popup,
                         label: l10n.settingsAiChatDisplayModePopup,
-                        icon: const Icon(Icons.open_in_new, size: 18),
+                        icon: const Icon(Icons.open_in_new, size: WanxIconSize.sm),
                       ),
                     ],
                     selected: {Prefs().aiChatDisplayMode},
@@ -403,7 +415,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
     final l10n = L10n.of(context);
     return CustomSettingsTile(
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(WanxSpace.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -411,7 +423,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
               l10n.settingsAiPanelPosition,
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: WanxSpace.md),
             Row(
               children: [
                 Expanded(
@@ -420,12 +432,12 @@ class _AISettingsState extends ConsumerState<AISettings> {
                       SegmentButtonItem(
                         value: AiPanelPositionEnum.bottom,
                         label: l10n.settingsAiPanelPositionBottom,
-                        icon: const Icon(Icons.vertical_align_bottom, size: 18),
+                        icon: const Icon(Icons.vertical_align_bottom, size: WanxIconSize.sm),
                       ),
                       SegmentButtonItem(
                         value: AiPanelPositionEnum.right,
                         label: l10n.settingsAiPanelPositionRight,
-                        icon: const Icon(Icons.border_right, size: 18),
+                        icon: const Icon(Icons.border_right, size: WanxIconSize.sm),
                       ),
                     ],
                     selected: {Prefs().aiPanelPosition},
@@ -456,7 +468,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
         children: [
           // Top button and hint
           Padding(
-            padding: const EdgeInsets.all(8.0),
+            padding: const EdgeInsets.all(WanxSpace.sm),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -467,17 +479,17 @@ class _AISettingsState extends ConsumerState<AISettings> {
                     child: Text(L10n.of(context).settingsAiUserPromptsAdd),
                   ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: WanxSpace.sm),
                 Row(
                   children: [
-                    const Icon(Icons.info_outline,
-                        size: 16, color: Colors.grey),
-                    const SizedBox(width: 4),
+                    Icon(Icons.info_outline,
+                        size: WanxIconSize.xs, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                    const SizedBox(width: WanxSpace.xs),
                     Expanded(
                       child: Text(
                         L10n.of(context).settingsAiUserPromptsHint,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: WanxType.caption1,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
@@ -490,14 +502,10 @@ class _AISettingsState extends ConsumerState<AISettings> {
 
           // Prompts list
           if (userPrompts.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Center(
-                child: Text(
-                  L10n.of(context).settingsAiUserPromptsEmpty,
-                  style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
-                ),
-              ),
+            WanxStateView(
+              icon: Icons.chat_bubble_outline,
+              title: L10n.of(context).settingsAiUserPromptsEmpty,
+              compact: true,
             )
           else
             ListView.builder(
@@ -540,15 +548,17 @@ class _AISettingsState extends ConsumerState<AISettings> {
     );
 
     return AnimatedSize(
-      duration: const Duration(milliseconds: 200),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
       curve: Curves.easeInOut,
       alignment: Alignment.topCenter,
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        padding: const EdgeInsets.all(8),
+        margin: const EdgeInsets.symmetric(horizontal: WanxSpace.sm, vertical: WanxSpace.xs),
+        padding: const EdgeInsets.all(WanxSpace.sm),
         decoration: BoxDecoration(
-          border: Border.all(color: Colors.grey.withAlpha(100)),
-          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(WanxRadius.sm),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -556,18 +566,21 @@ class _AISettingsState extends ConsumerState<AISettings> {
             // Title row: Switch + Name + Action buttons
             Row(
               children: [
-                Switch(
+                Semantics(
+                  label: '启用提示词 ${prompt.name}',
+                  child: Switch(
                   value: prompt.enabled,
                   onChanged: (_) {
                     notifier.toggleEnabled(prompt.id);
                   },
+                  ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: WanxSpace.sm),
                 Expanded(
                   child: Text(
                     prompt.name,
                     style: const TextStyle(
-                      fontSize: 16,
+                      fontSize: WanxType.callout,
                       fontWeight: FontWeight.w500,
                     ),
                     maxLines: 1,
@@ -588,25 +601,27 @@ class _AISettingsState extends ConsumerState<AISettings> {
 
                 // Move up button
                 IconButton(
-                  icon: const Icon(Icons.arrow_upward, size: 20),
+                  icon: const Icon(Icons.arrow_upward, size: WanxIconSize.md),
                   onPressed: index > 0
                       ? () => notifier.movePrompt(prompt.id, true)
                       : null,
+                  tooltip: '上移提示词 ${prompt.name}',
                 ),
 
                 // Move down button
                 IconButton(
-                  icon: const Icon(Icons.arrow_downward, size: 20),
+                  icon: const Icon(Icons.arrow_downward, size: WanxIconSize.md),
                   onPressed: index < totalCount - 1
                       ? () => notifier.movePrompt(prompt.id, false)
                       : null,
+                  tooltip: '下移提示词 ${prompt.name}',
                 ),
               ],
             ),
 
             // Expanded edit area
             if (isExpanded) ...[
-              const Divider(height: 16),
+              const Divider(height: WanxSpace.lg),
               _buildEditForm(prompt),
             ],
           ],
@@ -632,7 +647,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
           ),
           maxLength: 50,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: WanxSpace.md),
 
         // Content input
         TextField(
@@ -646,11 +661,11 @@ class _AISettingsState extends ConsumerState<AISettings> {
           minLines: 5,
           maxLength: 2000,
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: WanxSpace.md),
 
         // Action buttons
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        Wrap(
+          alignment: WrapAlignment.end,
           children: [
             // Delete button (uses default L10n text)
             DeleteConfirm(
@@ -716,7 +731,7 @@ class _AISettingsState extends ConsumerState<AISettings> {
                 ),
                 maxLength: 50,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: WanxSpace.md),
               TextField(
                 controller: contentController,
                 decoration: InputDecoration(
@@ -798,19 +813,20 @@ class _AiRpmTileState extends State<_AiRpmTile> {
       title: Text(l10n.settingsAiRpm),
       subtitle: Text(
         l10n.settingsAiRpmTip,
-        style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+        style: TextStyle(fontSize: WanxType.caption1, color: Theme.of(context).colorScheme.onSurfaceVariant),
       ),
       trailing: SizedBox(
-        width: 80,
+        width: WanxSpace.xxl + WanxSpace.xl + WanxSpace.xl,
         child: TextField(
           controller: _controller,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           textAlign: TextAlign.center,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
+            labelText: l10n.settingsAiRpm,
             hintText: '0',
             border: OutlineInputBorder(),
-            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            contentPadding: EdgeInsets.symmetric(horizontal: WanxSpace.sm, vertical: WanxSpace.sm),
             isDense: true,
           ),
           onChanged: (value) {

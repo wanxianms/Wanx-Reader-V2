@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:anx_reader/book_source/book_source.dart';
 import 'package:anx_reader/page/book_source/book_source_scope.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class _Field {
@@ -241,7 +242,7 @@ class _SourceEditPageState extends State<SourceEditPage> {
 
   Widget _fieldWidget(_Field f) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: WanxSpace.md),
       child: TextField(
         controller: _controllers[f.path.join('.')],
         minLines: 1,
@@ -281,7 +282,7 @@ class _SourceEditPageState extends State<SourceEditPage> {
           children: [
             for (final entry in _tabs.entries)
               ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(WanxSpace.page),
                 children: [
                   if (entry.key == '基本') ...[
                     DropdownButtonFormField<int>(
@@ -302,7 +303,7 @@ class _SourceEditPageState extends State<SourceEditPage> {
                       ],
                       onChanged: (v) => setState(() => _type = v ?? 0),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: WanxSpace.sm),
                     for (final b in _basicBools)
                       SwitchListTile(
                         title: Text(b.label),
@@ -310,7 +311,7 @@ class _SourceEditPageState extends State<SourceEditPage> {
                         onChanged: (v) =>
                             setState(() => _bools[b.key] = v),
                       ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: WanxSpace.sm),
                   ],
                   for (final f in entry.value) _fieldWidget(f),
                 ],

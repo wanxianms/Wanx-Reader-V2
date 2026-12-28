@@ -4,6 +4,7 @@ import 'package:anx_reader/page/settings_page/more_settings_page.dart';
 import 'package:anx_reader/providers/iap.dart';
 import 'package:anx_reader/service/iap/iap_service.dart';
 import 'package:anx_reader/utils/env_var.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/about.dart';
 import 'package:anx_reader/widgets/settings/theme_mode.dart';
 import 'package:anx_reader/widgets/settings/webdav_switch.dart';
@@ -28,13 +29,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       body: SingleChildScrollView(
         controller: _scrollController,
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 80),
+          padding: const EdgeInsets.only(bottom: WanxSpace.xxl + WanxSpace.xxl + WanxSpace.lg),
           child: Column(
             children: [
-              GestureDetector(
-                onTap: () {},
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(0, 60, 0, 20),
+              Padding(
+                  padding: const EdgeInsets.only(top: WanxSpace.xxl + WanxSpace.xl + WanxSpace.xs, bottom: WanxSpace.xl20),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Container(
@@ -42,23 +41,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       child: Text(
                         'Wanx',
                         style: TextStyle(
-                          fontSize: 100,
+                          fontSize: WanxType.largeTitle * 3,
                           fontWeight: FontWeight.bold,
                           color: Theme.of(context).colorScheme.primary,
                         ),
                       ),
                     ),
                   ),
-                ),
               ),
               const Divider(),
               const Padding(
-                padding: EdgeInsets.fromLTRB(20, 8, 10, 8),
+                padding: EdgeInsets.fromLTRB(WanxSpace.xl20, WanxSpace.sm, WanxSpace.md, WanxSpace.sm),
                 child: ChangeThemeMode(),
               ),
               const Divider(),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
                 child: webdavSwitch(context, setState, ref),
               ),
               const Divider(),

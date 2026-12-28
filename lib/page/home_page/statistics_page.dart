@@ -11,12 +11,12 @@ import 'package:anx_reader/utils/date/week_of_year.dart';
 import 'package:anx_reader/widgets/bookshelf/book_cover.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/container/outlined_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/hint/hint_banner.dart';
 import 'package:anx_reader/widgets/statistic/statistic_card.dart';
 import 'package:anx_reader/widgets/statistic/statistics_dashboard_title.dart';
 import 'package:anx_reader/widgets/statistic/statistics_dashboard.dart';
 import 'package:anx_reader/widgets/tips/statistic_tips.dart';
-import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
@@ -63,7 +63,7 @@ class _StatisticPageState extends State<StatisticPage> {
       body: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
           child: Column(
             children: [
               StatisticsDashboardTitle(),
@@ -84,7 +84,7 @@ class _StatisticPageState extends State<StatisticPage> {
                               ),
                             ),
                           ),
-                          const SizedBox(width: 20),
+                          const SizedBox(width: WanxSpace.xl20),
                           Expanded(
                             child: ListView(
                               controller: _scrollController,
@@ -101,12 +101,12 @@ class _StatisticPageState extends State<StatisticPage> {
                         children: [
                           Expanded(
                             child: ListView(
-                                padding: const EdgeInsets.only(bottom: 80),
+                                padding: const EdgeInsets.only(bottom: WanxSpace.xxl + WanxSpace.xxl + WanxSpace.lg),
                                 controller: _scrollController,
                                 children: const [
                                   StatisticsDashboard(),
                                   StatisticCard(),
-                                  SizedBox(height: 20),
+                                  SizedBox(height: WanxSpace.xl20),
                                   DateBooks(),
                                 ]),
                           ),
@@ -133,7 +133,7 @@ class DateBooks extends ConsumerStatefulWidget {
 
 class _DateBooksState extends ConsumerState<DateBooks> {
   final TextStyle titleStyle = const TextStyle(
-    fontSize: 30,
+    fontSize: WanxType.title1,
     fontFamily: 'SourceHanSerif',
     fontWeight: FontWeight.bold,
     overflow: TextOverflow.ellipsis,
@@ -157,12 +157,11 @@ class _DateBooksState extends ConsumerState<DateBooks> {
       return StatefulBuilder(builder: (context, localSetState) {
         if (deleteBookIds.contains(bookId)) {
           return OutlinedContainer(
-            margin: const EdgeInsets.only(bottom: 10),
-            height: 146,
-            padding: const EdgeInsets.all(8.0),
+            margin: const EdgeInsets.only(bottom: WanxSpace.md),
+            padding: const EdgeInsets.all(WanxSpace.sm),
             child: Column(
               children: [
-                const SizedBox(height: 20),
+                const SizedBox(height: WanxSpace.xl20),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -171,12 +170,12 @@ class _DateBooksState extends ConsumerState<DateBooks> {
                       children: [
                         Icon(
                           Icons.delete,
-                          size: 30,
+                          size: WanxIconSize.xl,
                         ),
                         Text(
                           L10n.of(context).statisticDeletedRecords,
                           style: TextStyle(
-                              fontSize: 20, fontWeight: FontWeight.bold),
+                              fontSize: WanxType.title3, fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
@@ -189,12 +188,15 @@ class _DateBooksState extends ConsumerState<DateBooks> {
                         child: Text(L10n.of(context).commonUndo)),
                   ],
                 ),
-                const Spacer(),
+                const SizedBox(height: WanxSpace.md),
                 const Divider(),
                 Row(
                   children: [
-                    Icon(Icons.info_outline, size: 18),
-                    Text(L10n.of(context).statisticDeletedRecordsTips),
+                    Icon(Icons.info_outline, size: WanxIconSize.sm),
+                    const SizedBox(width: WanxSpace.xs),
+                    Expanded(
+                        child:
+                            Text(L10n.of(context).statisticDeletedRecordsTips)),
                   ],
                 ),
               ],
@@ -241,17 +243,17 @@ class _DateBooksState extends ConsumerState<DateBooks> {
         return Column(
           children: [
             Padding(
-              padding: const EdgeInsets.only(left: 10, top: 10, right: 10),
+              padding: const EdgeInsets.only(left: WanxSpace.md, top: WanxSpace.md, right: WanxSpace.md),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: titleStyle),
+                  Expanded(child: Text(title, style: titleStyle)),
                 ],
               ),
             ),
             if (books.isEmpty)
               const Padding(
-                padding: EdgeInsets.only(top: 50),
+                padding: EdgeInsets.only(top: WanxSpace.xxl + WanxSpace.lg + WanxSpace.xs),
                 child: StatisticsTips(),
               )
             else
@@ -260,7 +262,7 @@ class _DateBooksState extends ConsumerState<DateBooks> {
                   HintBanner(
                     icon: const Icon(Icons.swipe_left),
                     hintKey: HintKey.statisticsSwipeToDelete,
-                    margin: const EdgeInsets.only(bottom: 10),
+                    margin: const EdgeInsets.only(bottom: WanxSpace.md),
                     child: Text(L10n.of(context).statisticsSwipeToDeleteHint),
                   ),
                   ...books.map((bookMap) {
@@ -279,11 +281,17 @@ class _DateBooksState extends ConsumerState<DateBooks> {
           ],
         );
       },
-      loading: () => const Center(
-        child: CircularProgressIndicator(),
+      loading: () => const WanxStateView(
+        icon: Icons.hourglass_top_outlined,
+        title: '正在加载统计…',
+        compact: true,
       ),
-      error: (error, stack) => Center(
-        child: Text('Error: $error'),
+      error: (error, stack) => WanxStateView(
+        icon: Icons.error_outline,
+        title: '统计加载失败',
+        message: '$error',
+        tone: WanxTone.danger,
+        compact: true,
       ),
     );
   }
@@ -296,14 +304,9 @@ class BookStatisticItem extends StatelessWidget {
   final int bookId;
   final int readingTime;
   final TextStyle bookTitleStyle = const TextStyle(
-    fontSize: 20,
+    fontSize: WanxType.title3,
     fontFamily: 'SourceHanSerif',
     fontWeight: FontWeight.bold,
-    overflow: TextOverflow.ellipsis,
-  );
-  final TextStyle bookAuthorStyle = const TextStyle(
-    fontSize: WanxType.caption1,
-    color: Colors.grey,
     overflow: TextOverflow.ellipsis,
   );
   final TextStyle bookReadingTimeStyle = const TextStyle(
@@ -313,20 +316,42 @@ class BookStatisticItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final TextStyle bookAuthorStyle = TextStyle(
+      fontSize: WanxType.caption1,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      overflow: TextOverflow.ellipsis,
+    );
     return FutureBuilder<Book>(
       future: bookDao.selectBookById(bookId),
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.done) {
-          return GestureDetector(
-            onTap: () {
-              Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (context) => BookDetail(book: snapshot.data!)));
-            },
-            child: FilledContainer(
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.all(8.0),
+        if (snapshot.hasError) {
+          return const WanxStateView(
+            icon: Icons.error_outline,
+            title: '书籍加载失败',
+            tone: WanxTone.danger,
+            compact: true,
+          );
+        }
+        if (snapshot.connectionState == ConnectionState.done &&
+            snapshot.hasData) {
+          void openBook() {
+            Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (context) => BookDetail(book: snapshot.data!)));
+          }
+
+          return Semantics(
+            button: true,
+            label:
+                '${snapshot.data!.title}，${snapshot.data!.author}，阅读进度 ${(snapshot.data!.readingPercentage * 100).round()}%',
+            onTap: openBook,
+            child: ExcludeSemantics(
+              child: GestureDetector(
+                onTap: openBook,
+                child: FilledContainer(
+              margin: const EdgeInsets.only(bottom: WanxSpace.md),
+              padding: const EdgeInsets.all(WanxSpace.sm),
               child: Row(
                 children: [
                   Hero(
@@ -335,21 +360,22 @@ class BookStatisticItem extends StatelessWidget {
                         book: snapshot.data!,
                         height: 130,
                         width: 90,
-                        radius: 20,
+                        radius: WanxRadius.xl,
                       )),
-                  const SizedBox(width: 15),
+                  const SizedBox(width: WanxSpace.lg),
                   Flexible(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(snapshot.data!.title, style: bookTitleStyle),
-                          const SizedBox(height: 10),
+                          Text(snapshot.data!.title,
+                              style: bookTitleStyle, maxLines: 2),
+                          const SizedBox(height: WanxSpace.md),
                           Row(
                             children: [
                               Expanded(
                                 flex: 3,
                                 child: Text(snapshot.data!.author,
-                                    style: bookAuthorStyle),
+                                    style: bookAuthorStyle, maxLines: 1),
                               ),
                               Text(
                                   // getReadingTime(context),
@@ -358,18 +384,19 @@ class BookStatisticItem extends StatelessWidget {
                                   style: bookReadingTimeStyle),
                             ],
                           ),
-                          const SizedBox(height: 20),
+                          const SizedBox(height: WanxSpace.xl20),
                           Row(
                             children: [
                               Expanded(
-                                child: LinearProgressIndicator(
-                                  value: snapshot.data!.readingPercentage,
-                                  backgroundColor: Colors.grey[300],
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                      Theme.of(context).colorScheme.primary),
+                                child: WanxProgressBar(
+                                  value: snapshot.data!.readingPercentage
+                                      .clamp(0, 1)
+                                      .toDouble(),
+                                  semanticLabel:
+                                      '阅读进度 ${(snapshot.data!.readingPercentage * 100).toInt()}%',
                                 ),
                               ),
-                              const SizedBox(width: 10),
+                              const SizedBox(width: WanxSpace.md),
                               Text(
                                   '${(snapshot.data!.readingPercentage * 100).toInt()} %'),
                             ],
@@ -378,10 +405,16 @@ class BookStatisticItem extends StatelessWidget {
                   ),
                 ],
               ),
+                ),
+              ),
             ),
           );
         } else {
-          return const CircularProgressIndicator();
+          return const WanxStateView(
+            icon: Icons.hourglass_top_outlined,
+            title: '正在加载书籍…',
+            compact: true,
+          );
         }
       },
     );

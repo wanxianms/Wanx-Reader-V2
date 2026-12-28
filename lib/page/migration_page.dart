@@ -1,5 +1,6 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/utils/get_path/macos_migration.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class MigrationPage extends StatefulWidget {
@@ -83,10 +84,11 @@ class _MigrationPageState extends State<MigrationPage> {
   Widget build(BuildContext context) {
     final l10n = L10n.of(context);
 
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32.0),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(WanxSpace.xxl),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -96,14 +98,14 @@ class _MigrationPageState extends State<MigrationPage> {
                     : _hasFailed
                         ? Icons.error_outline
                         : Icons.folder_copy_outlined,
-                size: 64,
+                size: WanxIconSize.illustration,
                 color: _isComplete
-                    ? Colors.green
+                    ? WanxTone.success.foreground(scheme)
                     : _hasFailed
-                        ? Colors.red
-                        : Theme.of(context).colorScheme.primary,
+                        ? scheme.error
+                        : scheme.primary,
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: WanxSpace.xl),
               Text(
                 _isComplete
                     ? l10n.migrationComplete
@@ -113,7 +115,7 @@ class _MigrationPageState extends State<MigrationPage> {
                 style: Theme.of(context).textTheme.headlineSmall,
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: WanxSpace.lg),
               if (!_isComplete && !_hasFailed) ...[
                 Text(
                   l10n.migrationDoNotClose,
@@ -122,18 +124,19 @@ class _MigrationPageState extends State<MigrationPage> {
                       ),
                   textAlign: TextAlign.center,
                 ),
-                const SizedBox(height: 32),
-                LinearProgressIndicator(
+                const SizedBox(height: WanxSpace.xxl),
+                WanxProgressBar(
                   value: _total > 0 ? _progress / _total : null,
+                  semanticLabel: l10n.migrationInProgress,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: WanxSpace.lg),
                 Text(
                   _currentItem.isNotEmpty
                       ? '${l10n.migrationCurrentItem}: $_currentItem'
                       : l10n.migrationPreparing,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: WanxSpace.sm),
                 Text(
                   '$_progress / $_total',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -142,11 +145,11 @@ class _MigrationPageState extends State<MigrationPage> {
                 ),
               ],
               if (_hasFailed && _errorMessage != null) ...[
-                const SizedBox(height: 16),
+                const SizedBox(height: WanxSpace.lg),
                 Text(
                   _errorMessage!,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Colors.red,
+                        color: scheme.error,
                       ),
                   textAlign: TextAlign.center,
                 ),

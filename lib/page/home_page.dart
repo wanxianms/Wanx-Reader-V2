@@ -278,24 +278,39 @@ class _HomePageState extends ConsumerState<HomePage> {
                 SafeArea(
                   bottom: false,
                   child: FilledContainer(
-                    margin: const EdgeInsets.all(16),
+                    margin: const EdgeInsets.all(WanxSpace.lg),
                     color: ElevationOverlay.applySurfaceTint(
                       Theme.of(context).colorScheme.surface,
                       Theme.of(context).colorScheme.primary,
                       3,
                     ),
-                    radius: 20,
+                    radius: WanxRadius.xl,
                     child: SafeArea(
                       child: NavigationRail(
-                        leading: InkWell(
-                          onTap: () => openAboutDialog(),
-                          child: Padding(
-                            padding: const EdgeInsets.only(right: 2.0),
-                            child: Image.asset(
-                              width: 32,
-                              height: 32,
-                              'assets/icon/Anx-logo-tined.png',
-                              color: Theme.of(context).colorScheme.secondary,
+                        leading: Tooltip(
+                          message: L10n.of(context).appAbout,
+                          child: Semantics(
+                            button: true,
+                            label: L10n.of(context).appAbout,
+                            onTap: () => openAboutDialog(),
+                            child: ExcludeSemantics(
+                              child: InkWell(
+                                onTap: () => openAboutDialog(),
+                                child: SizedBox(
+                                  width: kWanxMinTouchTarget,
+                                  height: kWanxMinTouchTarget,
+                                  child: Center(
+                                    child: Image.asset(
+                                      width: WanxIconSize.xl,
+                                      height: WanxIconSize.xl,
+                                      'assets/icon/Anx-logo-tined.png',
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .secondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -306,7 +321,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                             onBottomTap(index, true),
                         destinations: railBarItems,
                         labelType: NavigationRailLabelType.all,
-                        backgroundColor: Colors.transparent,
+                        backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
                         // elevation: 0,
                       ),
                     ),
@@ -338,12 +353,12 @@ class _HomePageState extends ConsumerState<HomePage> {
               hideOnScroll: Prefs().autoHideBottomBar,
               scrollOpposite: false,
               curve: Curves.easeIn,
-              barColor: Colors.transparent,
+              barColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
               iconDecoration: BoxDecoration(
                 color: Prefs().autoHideBottomBar
                     ? Theme.of(context).colorScheme.primary
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(500),
+                    : Theme.of(context).colorScheme.surface.withValues(alpha: 0),
+                borderRadius: BorderRadius.circular(WanxRadius.pill),
               ),
               child: AnimatedSlide(
                 offset: Offset(0, _bottomBarShrunk ? 0.72 : 0),
@@ -363,7 +378,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                   borderRadius: BorderRadius.circular(WanxRadius.glass),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withAlpha(46),
+                      color: Theme.of(context).colorScheme.shadow.withValues(alpha: 0.18),
                       blurRadius: 24,
                       offset: const Offset(0, 8),
                     ),
@@ -403,8 +418,8 @@ class _HomePageState extends ConsumerState<HomePage> {
                     child: BottomNavigationBar(
                       selectedFontSize: WanxType.caption2,
                       unselectedFontSize: WanxType.caption2,
-                      selectedItemColor:
-                          Theme.of(context).colorScheme.primary,
+                      selectedItemColor: WanxSemantic.accentText(
+                          Theme.of(context).brightness),
                       unselectedItemColor:
                           Theme.of(context).colorScheme.onSurfaceVariant,
                       enableFeedback: true,
@@ -414,7 +429,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                       currentIndex: currentIndex,
                       onTap: (int index) => onBottomTap(index, false),
                       items: bottomBarItems,
-                      backgroundColor: Colors.transparent,
+                      backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
                       elevation: 0,
                       // height: 64,
                     ),

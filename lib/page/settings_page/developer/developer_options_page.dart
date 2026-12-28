@@ -1,6 +1,7 @@
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/page/settings_page/developer/vibration_test_page.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader_ui/preview.dart' as lab;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -19,7 +20,7 @@ class DeveloperOptionsPage extends StatelessWidget {
         builder: (context, _) {
           final enabled = Prefs().developerOptionsEnabled;
           return ListView(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: const EdgeInsets.symmetric(vertical: WanxSpace.sm),
             children: [
               SwitchListTile(
                 title: const Text('Enable Developer Options'),
