@@ -9,6 +9,7 @@ import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/utils/get_path/storage_migration.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/delete_confirm.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
@@ -55,8 +56,10 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
       storageMigrationStartup = StorageMigrationStartup.none;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(L10n.of(context).storageMigrationFailed),
+          content: Text(L10n.of(context).storageMigrationFailed,
+              style: TextStyle(color: Theme.of(context).colorScheme.onError)),
           backgroundColor: Theme.of(context).colorScheme.error,
+          behavior: SnackBarBehavior.floating,
         ),
       );
     }
@@ -78,8 +81,10 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(L10n.of(context).storagePathNotEmpty),
+            content: Text(L10n.of(context).storagePathNotEmpty,
+              style: TextStyle(color: Theme.of(context).colorScheme.onError)),
             backgroundColor: Theme.of(context).colorScheme.error,
+          behavior: SnackBarBehavior.floating,
           ),
         );
       }
@@ -94,8 +99,10 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(L10n.of(context).storagePathNoPermission),
+            content: Text(L10n.of(context).storagePathNoPermission,
+              style: TextStyle(color: Theme.of(context).colorScheme.onError)),
             backgroundColor: Theme.of(context).colorScheme.error,
+          behavior: SnackBarBehavior.floating,
           ),
         );
       }
@@ -133,6 +140,8 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
               : L10n.of(context).storageMigrationFailed,
         ),
         backgroundColor: scheduled ? null : Theme.of(context).colorScheme.error,
+        behavior: SnackBarBehavior.floating,
+        showCloseIcon: true,
       ),
     );
   }
@@ -157,7 +166,14 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
 
     Widget fileSizeTriling(String? size) {
       if (size == null) {
-        return const CircularProgressIndicator.adaptive();
+        return const Semantics(
+          label: '正在计算大小',
+          child: SizedBox(
+            width: WanxIconSize.md,
+            height: WanxIconSize.md,
+            child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+          ),
+        );
       }
       return Text(
         size,
@@ -167,7 +183,14 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
 
     Widget cacheSizeTriling(String? size) {
       if (size == null) {
-        return const CircularProgressIndicator.adaptive();
+        return const Semantics(
+          label: '正在计算大小',
+          child: SizedBox(
+            width: WanxIconSize.md,
+            height: WanxIconSize.md,
+            child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+          ),
+        );
       }
       return ElevatedButton(
         onPressed: () async {
@@ -212,7 +235,7 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                           storageInfoAsync.value?.dataFilesSizeStr),
                     ),
                     Padding(
-                      padding: const EdgeInsets.only(left: 20.0),
+                      padding: const EdgeInsets.only(left: WanxSpace.xl20),
                       child: Column(
                         children: [
                           ListTile(
@@ -270,6 +293,7 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                       ),
                       trailing: IconButton(
                         icon: const Icon(Icons.close),
+                        tooltip: '取消选择路径',
                         onPressed: () {
                           setState(() {
                             _selectedNewPath = null;
@@ -280,7 +304,7 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                   ],
                   // Action buttons
                   Padding(
-                    padding: const EdgeInsets.all(16.0),
+                    padding: const EdgeInsets.all(WanxSpace.lg),
                     child: Row(
                       children: [
                         if (_selectedNewPath == null)
@@ -300,7 +324,7 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                               child: Text(L10n.of(context).storageMigrateData),
                             ),
                           ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: WanxSpace.sm),
                         if (Prefs().customStoragePath != null &&
                             !_isDefaultLocation &&
                             !hasPendingStorageMigration &&
@@ -315,7 +339,7 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                   ),
                   if (hasPendingStorageMigration)
                     Padding(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(WanxSpace.lg),
                       child: Text(L10n.of(context).storageMigrationScheduled),
                     ),
                 ],
@@ -330,10 +354,11 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
           tiles: [
             CustomSettingsTile(
               child: Padding(
-                padding: const EdgeInsets.all(16.0),
+                padding: const EdgeInsets.all(WanxSpace.lg),
                 child: Column(
                   children: [
                     TabBar(
+                      isScrollable: true,
                       controller: _tabController,
                       tabs: [
                         Tab(
@@ -348,11 +373,13 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                       ],
                     ),
                     SizedBox(
-                      height: MediaQuery.of(context).size.height -
-                          MediaQuery.of(context).padding.top -
-                          MediaQuery.of(context).padding.bottom -
-                          kToolbarHeight -
-                          140,
+                      height: max(
+                          240.0,
+                          MediaQuery.of(context).size.height -
+                              MediaQuery.of(context).padding.top -
+                              MediaQuery.of(context).padding.bottom -
+                              kToolbarHeight -
+                              140),
                       child: TabBarView(
                         controller: _tabController,
                         children: [
@@ -367,10 +394,17 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                               showDelete: false,
                               ref: ref,
                             ),
-                            loading: () => const Center(
-                                child: CircularProgressIndicator.adaptive()),
-                            error: (_, __) => Center(
-                                child: Text(L10n.of(context).commonError)),
+                            loading: () => const WanxStateView(
+                              icon: Icons.hourglass_top_outlined,
+                              title: '正在加载文件…',
+                              compact: true,
+                            ),
+                            error: (_, __) => WanxStateView(
+                              icon: Icons.error_outline,
+                              title: L10n.of(context).commonError,
+                              tone: WanxTone.danger,
+                              compact: true,
+                            ),
                           ),
                           // Covers tab
                           storageInfoAsync.when(
@@ -383,10 +417,17 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                               showDelete: false,
                               ref: ref,
                             ),
-                            loading: () => const Center(
-                                child: CircularProgressIndicator.adaptive()),
-                            error: (_, __) => Center(
-                                child: Text(L10n.of(context).commonError)),
+                            loading: () => const WanxStateView(
+                              icon: Icons.hourglass_top_outlined,
+                              title: '正在加载文件…',
+                              compact: true,
+                            ),
+                            error: (_, __) => WanxStateView(
+                              icon: Icons.error_outline,
+                              title: L10n.of(context).commonError,
+                              tone: WanxTone.danger,
+                              compact: true,
+                            ),
                           ),
                           // Fonts tab
                           storageInfoAsync.when(
@@ -399,10 +440,17 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
                               showDelete: true,
                               ref: ref,
                             ),
-                            loading: () => const Center(
-                                child: CircularProgressIndicator.adaptive()),
-                            error: (_, __) => Center(
-                                child: Text(L10n.of(context).commonError)),
+                            loading: () => const WanxStateView(
+                              icon: Icons.hourglass_top_outlined,
+                              title: '正在加载文件…',
+                              compact: true,
+                            ),
+                            error: (_, __) => WanxStateView(
+                              icon: Icons.error_outline,
+                              title: L10n.of(context).commonError,
+                              tone: WanxTone.danger,
+                              compact: true,
+                            ),
                           ),
                         ],
                       ),
@@ -461,13 +509,23 @@ class DataFilesDetailTab extends StatelessWidget {
             builder: (context, snapshot) {
               if (snapshot.hasData) {
                 final files = snapshot.data!;
+                if (files.isEmpty) {
+                  return WanxStateView(
+                    icon: Icons.folder_open_outlined,
+                    title: '$title暂无文件',
+                    compact: true,
+                  );
+                }
                 files.sort((a, b) => b.lengthSync().compareTo(a.lengthSync()));
                 return ListView.builder(
                   itemCount: files.length,
                   itemBuilder: (context, index) {
                     final file = files[index];
                     return ListTile(
-                      title: Text(file.path.split(Platform.pathSeparator).last),
+                      title: Text(
+                          file.path.split(Platform.pathSeparator).last,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis),
                       subtitle: showDelete ? fileSizeWidget(file) : null,
                       trailing: showDelete
                           ? file.path.endsWith('SourceHanSerifSC-Regular.otf')
@@ -487,7 +545,20 @@ class DataFilesDetailTab extends StatelessWidget {
                   },
                 );
               }
-              return const Center(child: CircularProgressIndicator.adaptive());
+              if (snapshot.hasError) {
+                return WanxStateView(
+                  icon: Icons.error_outline,
+                  title: '$title加载失败',
+                  message: '${snapshot.error}',
+                  tone: WanxTone.danger,
+                  compact: true,
+                );
+              }
+              return const WanxStateView(
+                icon: Icons.hourglass_top_outlined,
+                title: '正在加载文件…',
+                compact: true,
+              );
             },
           ),
         ),

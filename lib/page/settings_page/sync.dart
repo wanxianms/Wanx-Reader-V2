@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:anx_reader/enums/sync_protocol.dart';
@@ -54,17 +55,20 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
             SettingsTile.navigation(
                 title: Text(L10n.of(context).settingsSyncWebdav),
                 leading: const Icon(Icons.cloud),
-                value: Text(Prefs().getSyncInfo(SyncProtocol.webdav)['url'] ??
-                    'Not set'),
+                value: Text(
+                    Prefs().getSyncInfo(SyncProtocol.webdav)['url'] ??
+                        'Not set',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis),
                 // enabled: Prefs().webdavStatus,
                 onPressed: (context) async {
                   showWebdavDialog(context);
                 }),
             CustomSettingsTile(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(40, 0, 20, 10),
-                child: GestureDetector(
-                  onTap: () async {
+                padding: const EdgeInsets.only(left: WanxSpace.xxl + WanxSpace.sm, right: WanxSpace.xl20, bottom: WanxSpace.md),
+                child: TextButton(
+                  onPressed: () async {
                     if (!await launchUrl(
                         Uri.parse('https://github.com/wanxianms/Wanx-Reader-V2'),
                         mode: LaunchMode.externalApplication)) {
@@ -74,9 +78,10 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
                   child: Text(
                     L10n.of(context).settingsNarrateClickForHelp,
                     style: TextStyle(
-                      color: Theme.of(context).primaryColor,
+                      color: WanxSemantic.accentText(
+                          Theme.of(context).brightness),
                       decoration: TextDecoration.underline,
-                      fontSize: 14,
+                      fontSize: WanxType.subhead,
                     ),
                   ),
                 ),
@@ -152,9 +157,11 @@ class _SyncSettingState extends ConsumerState<SyncSetting> {
       SmartDialog.show(
         builder: (BuildContext context) => SimpleDialog(
           title: Center(child: Text(title)),
-          children: const [
-            Center(
-              child: CircularProgressIndicator(),
+          children: [
+            WanxStateView(
+              icon: Icons.hourglass_top_outlined,
+              title: title,
+              compact: true,
             ),
           ],
         ),
@@ -323,11 +330,20 @@ void showWebdavDialog(BuildContext context) {
       TextEditingController(text: webdavInfo['password']);
   Widget buildTextField(String labelText, TextEditingController controller) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: WanxSpace.md),
       child: TextField(
         obscureText: labelText == L10n.of(context).settingsSyncWebdavPassword
             ? true
             : false,
+        keyboardType: labelText == L10n.of(context).settingsSyncWebdavUrl
+            ? TextInputType.url
+            : TextInputType.text,
+        autofillHints: labelText ==
+                L10n.of(context).settingsSyncWebdavPassword
+            ? const [AutofillHints.password]
+            : labelText == L10n.of(context).settingsSyncWebdavUsername
+                ? const [AutofillHints.username]
+                : const [AutofillHints.url],
         controller: controller,
         decoration: InputDecoration(
           border: const OutlineInputBorder(),
@@ -342,12 +358,12 @@ void showWebdavDialog(BuildContext context) {
     builder: (context) {
       return SimpleDialog(
         title: Text(title),
-        contentPadding: const EdgeInsets.all(20),
+        contentPadding: const EdgeInsets.all(WanxSpace.xl20),
         children: [
           buildTextField(
               L10n.of(context).settingsSyncWebdavUrl, webdavUrlController),
           Padding(
-            padding: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.only(bottom: WanxSpace.md),
             child: Text(
               L10n.of(context).settingsSyncWebdavUrlHint,
               style: Theme.of(context).textTheme.bodySmall,
@@ -357,8 +373,8 @@ void showWebdavDialog(BuildContext context) {
               webdavUsernameController),
           buildTextField(L10n.of(context).settingsSyncWebdavPassword,
               webdavPasswordController),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          Wrap(
+            alignment: WrapAlignment.end,
             children: [
               TextButton.icon(
                 onPressed: () => SyncTestHelper.handleFullTestConnection(

@@ -4,6 +4,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/translate/index.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/service_config_form.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
@@ -20,14 +21,12 @@ class TranslateSetting extends StatefulWidget {
 
 class _TranslateSettingState extends State<TranslateSetting> {
   Widget autoTranslateSelection() {
-    return ListTile(
+    return SwitchListTile(
       contentPadding: EdgeInsets.zero,
-      trailing: Switch(
-        value: Prefs().autoTranslateSelection,
-        onChanged: (bool value) => setState(() {
-          Prefs().autoTranslateSelection = value;
-        }),
-      ),
+      value: Prefs().autoTranslateSelection,
+      onChanged: (bool value) => setState(() {
+        Prefs().autoTranslateSelection = value;
+      }),
       title: Text(L10n.of(context).readingPageAutoTranslateSelection),
     );
   }
@@ -41,11 +40,11 @@ class _TranslateSettingState extends State<TranslateSetting> {
           tiles: [
             CustomSettingsTile(
               child: FilledContainer(
-                margin: const EdgeInsets.all(2.0),
-                color: Theme.of(context).cardColor,
-                radius: 28,
+                margin: const EdgeInsets.all(WanxSpace.xs),
+                color: Theme.of(context).colorScheme.surfaceContainer,
+                radius: WanxRadius.sheet,
                 child: Padding(
-                  padding: EdgeInsets.all(8.0),
+                  padding: EdgeInsets.all(WanxSpace.sm),
                   child: Column(
                     children: [
                       TranslationConfig(
@@ -53,13 +52,13 @@ class _TranslateSettingState extends State<TranslateSetting> {
                       ),
                       Row(
                         children: [
-                          Icon(Icons.info_outline, color: Colors.blue),
-                          SizedBox(width: 8),
+                          Icon(Icons.info_outline, color: WanxTone.info.foreground(Theme.of(context).colorScheme)),
+                          SizedBox(width: WanxSpace.sm),
                           Expanded(
                             child: Text(
                               L10n.of(context).underlineTranslationTip,
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: WanxType.caption1,
                                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                               ),
                             ),
@@ -73,7 +72,7 @@ class _TranslateSettingState extends State<TranslateSetting> {
             ),
             CustomSettingsTile(
               child: Padding(
-                padding: const EdgeInsets.all(8.0),
+                padding: const EdgeInsets.all(WanxSpace.sm),
                 child: autoTranslateSelection(),
               ),
             ),
@@ -84,11 +83,11 @@ class _TranslateSettingState extends State<TranslateSetting> {
           tiles: [
             CustomSettingsTile(
               child: FilledContainer(
-                margin: const EdgeInsets.all(2.0),
-                color: Theme.of(context).cardColor,
-                radius: 28,
+                margin: const EdgeInsets.all(WanxSpace.xs),
+                color: Theme.of(context).colorScheme.surfaceContainer,
+                radius: WanxRadius.sheet,
                 child: Padding(
-                  padding: EdgeInsets.all(8.0),
+                  padding: EdgeInsets.all(WanxSpace.sm),
                   child: Column(
                     children: [
                       FullTextTranslationConfig(
@@ -96,13 +95,13 @@ class _TranslateSettingState extends State<TranslateSetting> {
                       ),
                       Row(
                         children: [
-                          Icon(Icons.info_outline, color: Colors.orange),
-                          SizedBox(width: 8),
+                          Icon(Icons.info_outline, color: WanxTone.warning.foreground(Theme.of(context).colorScheme)),
+                          SizedBox(width: WanxSpace.sm),
                           Expanded(
                             child: Text(
                               L10n.of(context).fullTextTranslationTip,
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: WanxType.caption1,
                                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                               ),
                             ),
@@ -136,7 +135,7 @@ class TranslationConfig extends StatelessWidget {
   final VoidCallback setState;
 
   static const currentServiceTextStyle = TextStyle(
-    fontSize: 18,
+    fontSize: WanxType.headline,
     fontWeight: FontWeight.bold,
   );
 
@@ -213,7 +212,7 @@ class FullTextTranslationConfig extends StatelessWidget {
   final VoidCallback setState;
 
   static const currentServiceTextStyle = TextStyle(
-    fontSize: 18,
+    fontSize: WanxType.headline,
     fontWeight: FontWeight.bold,
   );
 
@@ -293,8 +292,14 @@ class TranslateServicePicker extends StatelessWidget {
       itemCount: TranslateService.activeValues.length,
       itemBuilder: (context, index) {
         final service = TranslateService.activeValues.elementAt(index);
+        final selected = Prefs().translateService == service;
         return ListTile(
+          selected: selected,
           title: Text(service.getLabel(context)),
+          trailing: selected
+              ? Icon(Icons.check,
+                  color: Theme.of(context).colorScheme.primary)
+              : null,
           onTap: () {
             Prefs().translateService = service;
             Navigator.pop(context);
@@ -316,7 +321,12 @@ class FullTextTranslateServicePicker extends StatelessWidget {
     return ListView.builder(
       itemCount: services.length,
       itemBuilder: (context, index) => ListTile(
+        selected: Prefs().fullTextTranslateService == services[index],
         title: Text(services[index].getLabel(context)),
+        trailing: Prefs().fullTextTranslateService == services[index]
+            ? Icon(Icons.check,
+                color: Theme.of(context).colorScheme.primary)
+            : null,
         onTap: () {
           Prefs().fullTextTranslateService = services[index];
           Navigator.pop(context);
@@ -337,7 +347,19 @@ class TranslateLangPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView.builder(
       itemCount: LangListEnum.values.length,
-      itemBuilder: (context, index) => ListTile(
+      itemBuilder: (context, index) {
+        final current = isWebView
+            ? (isFrom
+                ? Prefs().fullTextTranslateFrom
+                : Prefs().fullTextTranslateTo)
+            : (isFrom ? Prefs().translateFrom : Prefs().translateTo);
+        final selected = current == LangListEnum.values[index];
+        return ListTile(
+        selected: selected,
+        trailing: selected
+            ? Icon(Icons.check,
+                color: Theme.of(context).colorScheme.primary)
+            : null,
         title: Text(LangListEnum.values[index].getNative(context)),
         subtitle: Text(LangListEnum.values[index].name[0].toUpperCase() +
             LangListEnum.values[index].name.substring(1)),
@@ -357,7 +379,8 @@ class TranslateLangPicker extends StatelessWidget {
           }
           Navigator.pop(context);
         },
-      ),
+        );
+      },
     );
   }
 }
@@ -375,7 +398,7 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
   bool isExpanded = false;
   static const testText = "Hello, world!";
   static const languageTextStyle = TextStyle(
-    fontSize: 16,
+    fontSize: WanxType.callout,
     fontWeight: FontWeight.bold,
   );
 
@@ -398,6 +421,8 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
         text,
         style: languageTextStyle,
         textAlign: TextAlign.center,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
       ),
     );
   }
@@ -416,11 +441,11 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
     final configItems = getTranslateServiceConfigItems(context, widget.service);
 
     return Card(
-      margin: const EdgeInsets.all(10),
+      margin: const EdgeInsets.all(WanxSpace.md),
       color: isExpanded
           ? Theme.of(context).colorScheme.secondaryContainer
-          : Colors.transparent,
-      shadowColor: Colors.transparent,
+          : Theme.of(context).colorScheme.surface.withValues(alpha: 0),
+      shadowColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -434,12 +459,14 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
             },
           ),
           AnimatedSize(
-            duration: const Duration(milliseconds: 200),
-            curve: Curves.bounceInOut,
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
             alignment: Alignment.topCenter,
             child: isExpanded
                 ? Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(WanxSpace.lg),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -465,7 +492,8 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
                                     title: const Center(
                                       child: Icon(Icons.check_circle),
                                     ),
-                                    content: Column(
+                                    content: SingleChildScrollView(
+                                      child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Row(
@@ -491,7 +519,16 @@ class _TranslateSettingItemState extends State<TranslateSettingItem> {
                                         translateText(testText,
                                             service: widget.service),
                                       ],
+                                      ),
                                     ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.of(context).pop(),
+                                        child:
+                                            Text(L10n.of(context).commonOk),
+                                      ),
+                                    ],
                                   ),
                                 );
                               },

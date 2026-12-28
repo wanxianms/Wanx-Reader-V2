@@ -64,6 +64,7 @@ class _SubMoreSettingsState extends State<SubMoreSettings> {
           appBar: AppBar(
             leading: IconButton(
               icon: const Icon(Icons.arrow_back),
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
               onPressed: () {
                 Navigator.pop(context);
               },

@@ -11,6 +11,7 @@ import 'package:anx_reader/utils/get_current_language_code.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/service_config_form.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
@@ -85,7 +86,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
             title: Row(
               children: [
                 Icon(Icons.error, color: errorColor),
-                const SizedBox(width: 8),
+                const SizedBox(width: WanxSpace.sm),
                 Text(L10n.of(dialogContext).commonError),
               ],
             ),
@@ -133,7 +134,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
 
     _highlightAnimation = ColorTween(
       begin: Theme.of(context).colorScheme.primaryContainer.withAlpha(100),
-      end: Colors.transparent,
+      end: Theme.of(context).colorScheme.surface.withValues(alpha: 0),
     ).animate(_highlightAnimationController)
       ..addStatusListener((status) {
         if (status == AnimationStatus.completed) {
@@ -343,7 +344,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
 
     return ListView(
       controller: _scrollController,
-      padding: const EdgeInsets.only(bottom: 50.0), // Add padding for bottom
+      padding: const EdgeInsets.only(bottom: WanxSpace.xxl + WanxSpace.lg + WanxSpace.xs), // Add padding for bottom
       children: [
         SettingsSection(
           title: Text(L10n.of(context).settingsNarrateTtsService),
@@ -373,7 +374,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
           tiles: [
             CustomSettingsTile(
               child: Padding(
-                padding: const EdgeInsets.all(8.0),
+                padding: const EdgeInsets.all(WanxSpace.sm),
                 child: _showVoiceList
                     ? Column(
                         children: [..._buildVoiceListContent()],
@@ -424,8 +425,9 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
 
   Widget _buildServiceSelection(String currentServiceId) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+      padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg, vertical: WanxSpace.sm),
       child: DropdownButtonFormField<String>(
+        isExpanded: true,
         initialValue: currentServiceId,
         decoration: InputDecoration(
           labelText: L10n.of(context).settingsNarrateTtsService,
@@ -434,16 +436,20 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
         items: [
           DropdownMenuItem(
               value: 'system',
-              child: Text(L10n.of(context).settingsNarrateSystemTts)),
+              child: Text(L10n.of(context).settingsNarrateSystemTts,
+              maxLines: 1, overflow: TextOverflow.ellipsis)),
           DropdownMenuItem(
               value: 'aliyun',
-              child: Text(L10n.of(context).settingsNarrateAliyunTts)),
+              child: Text(L10n.of(context).settingsNarrateAliyunTts,
+              maxLines: 1, overflow: TextOverflow.ellipsis)),
           DropdownMenuItem(
               value: 'azure',
-              child: Text(L10n.of(context).settingsNarrateAzureTts)),
+              child: Text(L10n.of(context).settingsNarrateAzureTts,
+              maxLines: 1, overflow: TextOverflow.ellipsis)),
           DropdownMenuItem(
               value: 'openai',
-              child: Text(L10n.of(context).settingsNarrateOpenAiTts)),
+              child: Text(L10n.of(context).settingsNarrateOpenAiTts,
+              maxLines: 1, overflow: TextOverflow.ellipsis)),
         ],
         onChanged: (value) async {
           if (value != null && value != currentServiceId) {
@@ -475,7 +481,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
     final config = ref.watch(onlineTtsConfigProvider(serviceId));
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 16.0),
+      padding: const EdgeInsets.fromLTRB(WanxSpace.lg, WanxSpace.sm, WanxSpace.lg, WanxSpace.lg),
       child: ServiceConfigForm(
         configItems: configItems,
         initialConfig: config,
@@ -507,13 +513,13 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
 
         return [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
             child: TextField(
               controller: _testTextController,
               decoration: InputDecoration(
                 labelText: L10n.of(context).settingsNarrateTestText,
                 suffixIcon: Padding(
-                  padding: const EdgeInsets.all(5.0),
+                  padding: const EdgeInsets.all(WanxSpace.xs),
                   child: AnxButton.icon(
                     type: AnxButtonType.text,
                     isLoading: _mainTestLoading,
@@ -528,24 +534,44 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
             ),
           ),
           _buildCurrentModelSection(),
-          Divider(thickness: 4, color: Theme.of(context).colorScheme.surface),
+          Divider(
+              thickness: WanxSpace.xs,
+              color: Theme.of(context).colorScheme.surfaceContainerHighest),
           ..._buildVoiceModelList(),
         ];
       },
-      loading: () => [const Center(child: CircularProgressIndicator())],
-      error: (err, stack) => [Center(child: Text('Error: $err'))],
+      loading: () => [
+        const WanxStateView(
+          icon: Icons.hourglass_top_outlined,
+          title: '正在加载语音模型…',
+          compact: true,
+        )
+      ],
+      error: (err, stack) => [
+        WanxStateView(
+          icon: Icons.error_outline,
+          title: '语音模型加载失败',
+          message: '$err',
+          tone: WanxTone.danger,
+          compact: true,
+        )
+      ],
     );
   }
 
   Widget _buildCurrentModelSection() {
     // Reuse existing UI logic
     return Padding(
-      padding: const EdgeInsets.all(16.0),
+      padding: const EdgeInsets.all(WanxSpace.lg),
       child: FilledContainer(
-        child: InkWell(
+        child: Semantics(
+          button: true,
+          label:
+              '当前语音模型 ${_getCurrentModelDisplayName()}，点按查看',
+          child: InkWell(
           onTap: _scrollToSelectedModel,
           child: Padding(
-            padding: const EdgeInsets.all(16.0),
+            padding: const EdgeInsets.all(WanxSpace.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -554,10 +580,10 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                   children: [
                     Text(
                       L10n.of(context).settingsNarrateVoiceModelCurrentModel,
-                      style: const TextStyle(
-                        fontSize: 16,
+                      style: TextStyle(
+                        fontSize: WanxType.callout,
                         fontWeight: FontWeight.bold,
-                        color: Colors.grey,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
                     Icon(
@@ -566,20 +592,20 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: WanxSpace.md),
                 Row(
                   children: [
                     CircleAvatar(
                       backgroundColor:
                           Theme.of(context).colorScheme.primaryContainer,
-                      radius: 24,
+                      radius: WanxIconSize.standard,
                       child: Icon(
                         _getGenderIcon(_getCurrentModelGender()),
                         color: Theme.of(context).colorScheme.onPrimaryContainer,
-                        size: 24,
+                        size: WanxIconSize.standard,
                       ),
                     ),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: WanxSpace.lg),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -587,15 +613,15 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                           Text(
                             _getCurrentModelDisplayName(),
                             style: const TextStyle(
-                              fontSize: 20,
+                              fontSize: WanxType.title3,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: WanxSpace.xs),
                           Text(
                             _getCurrentModelLanguageName(),
                             style: TextStyle(
-                              fontSize: 14,
+                              fontSize: WanxType.subhead,
                               color: Theme.of(context).colorScheme.onSurfaceVariant,
                             ),
                           ),
@@ -604,26 +630,27 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: WanxSpace.sm),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     Text(
                       L10n.of(context).settingsNarrateVoiceModelClickToView,
                       style: TextStyle(
-                        fontSize: 14,
+                        fontSize: WanxType.subhead,
                         color: Theme.of(context).colorScheme.primary,
                       ),
                     ),
                     Icon(
                       Icons.arrow_downward,
-                      size: 16,
+                      size: WanxIconSize.xs,
                       color: Theme.of(context).colorScheme.primary,
                     ),
                   ],
                 ),
               ],
             ),
+          ),
           ),
         ),
       ),
@@ -655,14 +682,14 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
         Column(
           children: [
             FilledContainer(
-              radius: 5,
+              radius: WanxRadius.sm,
               key: key,
               child: ListTile(
                 title: Text(
                   languageName,
                   style: TextStyle(
                     fontWeight: FontWeight.bold,
-                    fontSize: 16,
+                    fontSize: WanxType.callout,
                     color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
@@ -701,7 +728,7 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                     return Container(
                       color: isHighlighted
                           ? _highlightAnimation.value
-                          : Colors.transparent,
+                          : Theme.of(context).colorScheme.surface.withValues(alpha: 0),
                       child: child,
                     );
                   },
@@ -714,21 +741,25 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
                         color: Theme.of(context).colorScheme.onPrimaryContainer,
                       ),
                     ),
-                    title: Text(
+                    title: Semantics(
+                      selected: isSelected,
+                      child: Text(
                       displayName,
                       style: TextStyle(
                         fontWeight:
                             isSelected ? FontWeight.bold : FontWeight.normal,
                       ),
+                      ),
                     ),
                     subtitle: Text(subtitle),
                     trailing: isSelected
                         ? Icon(Icons.check,
-                            color: Theme.of(context).primaryColor)
+                            color: WanxSemantic.accentText(
+                                Theme.of(context).brightness))
                         : null,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
+                      Wrap(
+                        alignment: WrapAlignment.end,
                         children: [
                           AnxButton.icon(
                             type: AnxButtonType.text,
@@ -754,15 +785,23 @@ class _NarrateSettingsState extends ConsumerState<NarrateSettings>
               }),
             if (language != sortedEntries.last)
               Divider(
-                height: 1,
-                thickness: 4,
-                color: Theme.of(context).colorScheme.surface,
+                height: WanxSpace.xs,
+                thickness: WanxSpace.xs,
+                color:
+                    Theme.of(context).colorScheme.surfaceContainerHighest,
               ),
           ],
         ),
       );
     }
 
+    if (voiceModelList.isEmpty) {
+      voiceModelList.add(const WanxStateView(
+        icon: Icons.record_voice_over_outlined,
+        title: '暂无可用语音模型',
+        compact: true,
+      ));
+    }
     return voiceModelList;
   }
 }

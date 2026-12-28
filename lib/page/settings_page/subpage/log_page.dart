@@ -5,6 +5,7 @@ import 'package:anx_reader/utils/save_file_to_download.dart';
 import 'package:anx_reader/utils/get_path/log_file.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/log/common.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -47,18 +48,25 @@ class _LogPageState extends State<LogPage> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: L10n.of(context).commonRefresh,
             onPressed: () {
               initData();
             },
           ),
           IconButton(
               onPressed: () => showMoreAction(context),
+              tooltip: L10n.of(context).more,
               icon: const Icon(Icons.more_vert)),
         ],
       ),
-      body: ListView(
-        children: [for (final log in logs) logItem(log, context)],
-      ),
+      body: logs.isEmpty
+          ? const WanxStateView(
+              icon: Icons.article_outlined,
+              title: '暂无日志',
+            )
+          : ListView(
+              children: [for (final log in logs) logItem(log, context)],
+            ),
     );
   }
 
@@ -73,18 +81,29 @@ class _LogPageState extends State<LogPage> {
       ),
       items: [
         PopupMenuItem(
-          child: ListTile(
-            leading: const Icon(Icons.delete),
-            title: Text(L10n.of(context).settingsAdvancedLogClearLog),
-            onTap: () => clearLog(),
+          onTap: () => clearLog(),
+          child: Row(
+            children: [
+              const Icon(Icons.delete),
+              const SizedBox(width: WanxSpace.md),
+              Expanded(
+                  child:
+                      Text(L10n.of(context).settingsAdvancedLogClearLog)),
+            ],
           ),
         ),
         PopupMenuItem(
-            child: ListTile(
-          leading: const Icon(Icons.file_upload_outlined),
-          title: Text(L10n.of(context).settingsAdvancedLogExportLog),
           onTap: () => exportLog(),
-        ))
+          child: Row(
+            children: [
+              const Icon(Icons.file_upload_outlined),
+              const SizedBox(width: WanxSpace.md),
+              Expanded(
+                  child:
+                      Text(L10n.of(context).settingsAdvancedLogExportLog)),
+            ],
+          ),
+        )
       ],
     );
   }
@@ -123,24 +142,24 @@ Widget logItem(String logStr, BuildContext context) {
   final log = AnxLog.parse(logStr);
   return SelectionArea(
       child: Container(
-    padding: const EdgeInsets.all(20),
+    padding: const EdgeInsets.all(WanxSpace.xl20),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          padding: const EdgeInsets.fromLTRB(8, 1, 8, 1),
+          padding: const EdgeInsets.fromLTRB(WanxSpace.sm, WanxSpace.xs, WanxSpace.sm, WanxSpace.xs),
           decoration: BoxDecoration(
             color: log.color,
-            borderRadius: BorderRadius.circular(100),
+            borderRadius: BorderRadius.circular(WanxRadius.pill),
           ),
           child: Text(log.level.name,
               style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 14,
+                  color: WanxSemantic.labelDark,
+                  fontSize: WanxType.subhead,
                   fontWeight: FontWeight.bold)),
         ),
         Text(log.time.toString()),
-        const SizedBox(height: 5),
+        const SizedBox(height: WanxSpace.xs),
         Text(log.message),
         Row(
           children: [

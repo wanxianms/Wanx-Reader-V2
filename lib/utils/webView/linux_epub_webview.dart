@@ -192,7 +192,13 @@ class _LinuxEpubWebViewState extends State<LinuxEpubWebView> {
     super.initState();
     _controller = LinuxEpubWebViewController(
       cef.WebviewManager().createWebView(
-        loading: const Center(child: CircularProgressIndicator()),
+        loading: Center(
+          child: Semantics(
+            liveRegion: true,
+            label: 'Loading',
+            child: ExcludeSemantics(child: CircularProgressIndicator()),
+          ),
+        ),
         injectUserScripts: cef.InjectUserScripts()
           ..add(
             cef.UserScript(

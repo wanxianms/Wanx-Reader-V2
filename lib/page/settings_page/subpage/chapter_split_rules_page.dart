@@ -3,6 +3,7 @@ import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/models/chapter_split_presets.dart';
 import 'package:anx_reader/models/chapter_split_rule.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class ChapterSplitRulesPage extends StatefulWidget {
@@ -129,7 +130,7 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg, vertical: WanxSpace.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -137,7 +138,7 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
             title,
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: WanxSpace.md),
           ...rules.map((entry) => _buildRuleTile(
                 entry: entry,
                 allowActions: allowActions,
@@ -156,19 +157,22 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
     final isSelected = _selectedRuleId == rule.id;
 
     return FilledContainer(
-      margin: const EdgeInsets.only(bottom: 12),
+      margin: const EdgeInsets.only(bottom: WanxSpace.md),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: WanxSpace.md, vertical: WanxSpace.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Radio<String>(
+                Semantics(
+                  label: '选择分章规则 ${rule.name}',
+                  child: Radio<String>(
                   value: rule.id,
                   groupValue: _selectedRuleId,
                   onChanged: (_) => _onSelectRule(rule.id),
+                  ),
                 ),
                 Expanded(
                   child: Column(
@@ -178,7 +182,7 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
                         rule.name,
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: WanxSpace.xs),
                       SelectableText(
                         rule.pattern,
                         style: Theme.of(context)
@@ -188,13 +192,13 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
                       ),
                       if (!evaluation.isValid)
                         Padding(
-                          padding: const EdgeInsets.only(top: 6),
+                          padding: const EdgeInsets.only(top: WanxSpace.sm),
                           child: Text(
                             evaluation.errorMessage ??
                                 L10n.of(context).invalidPattern,
                             style: TextStyle(
                               color: Theme.of(context).colorScheme.error,
-                              fontSize: 12,
+                              fontSize: WanxType.caption1,
                             ),
                           ),
                         ),
@@ -218,19 +222,23 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
                   ),
               ],
             ),
-            const Divider(height: 20),
+            const Divider(height: WanxSpace.xl20),
             Text(
               L10n.of(context).samples,
               style: Theme.of(context).textTheme.labelMedium,
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: WanxSpace.sm),
             ...evaluation.sampleMatches.map(
               (sample) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(vertical: WanxSpace.xs),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
+                    Semantics(
+                      label: evaluation.isValid
+                          ? (sample.isMatch ? '匹配' : '不匹配')
+                          : '规则无效',
+                      child: Icon(
                       evaluation.isValid
                           ? (sample.isMatch
                               ? Icons.check_circle_outline
@@ -238,12 +246,13 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
                           : Icons.error_outline,
                       color: evaluation.isValid
                           ? (sample.isMatch
-                              ? Colors.green
+                              ? WanxTone.success.foreground(Theme.of(context).colorScheme)
                               : Theme.of(context).colorScheme.error)
                           : Theme.of(context).colorScheme.error,
-                      size: 20,
+                      size: WanxIconSize.md,
+                      ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: WanxSpace.sm),
                     Expanded(
                       child: Text(
                         sample.sample,
@@ -258,7 +267,7 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
               Text(L10n.of(context).noSamplesProvided),
             if (isSelected)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.only(top: WanxSpace.sm),
                 child: Text(
                   L10n.of(context).currentlyInUse,
                   style: Theme.of(context)
@@ -291,16 +300,16 @@ class _ChapterSplitRulesPageState extends State<ChapterSplitRulesPage> {
             rules: _customRules,
             allowActions: true,
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: WanxSpace.xl),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: WanxSpace.lg),
             child: OutlinedButton.icon(
               onPressed: _onAddRule,
               icon: const Icon(Icons.add_circle_outline),
               label: Text(L10n.of(context).addCustomRule),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: WanxSpace.xl),
         ],
       ),
     );
@@ -472,7 +481,7 @@ class _ChapterSplitRuleEditorPageState
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(WanxSpace.lg),
         children: [
           TextField(
             controller: _nameController,
@@ -480,7 +489,7 @@ class _ChapterSplitRuleEditorPageState
               labelText: L10n.of(context).ruleName,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: WanxSpace.lg),
           TextField(
             controller: _patternController,
             decoration: InputDecoration(
@@ -493,31 +502,22 @@ class _ChapterSplitRuleEditorPageState
             maxLines: 3,
             minLines: 1,
           ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: CheckboxListTile(
-                  value: _caseSensitive,
-                  onChanged: _onToggleCaseSensitive,
-                  title: Text(L10n.of(context).caseSensitive),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: CheckboxListTile(
-                  value: _multiLine,
-                  onChanged: _onToggleMultiLine,
-                  title: Text(L10n.of(context).multiLine),
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-            ],
+          const SizedBox(height: WanxSpace.lg),
+          CheckboxListTile(
+            value: _caseSensitive,
+            onChanged: _onToggleCaseSensitive,
+            title: Text(L10n.of(context).caseSensitive),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
           ),
-          const SizedBox(height: 16),
+          CheckboxListTile(
+            value: _multiLine,
+            onChanged: _onToggleMultiLine,
+            title: Text(L10n.of(context).multiLine),
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+          ),
+          const SizedBox(height: WanxSpace.lg),
           TextField(
             controller: _samplesController,
             decoration: InputDecoration(
@@ -527,7 +527,7 @@ class _ChapterSplitRuleEditorPageState
             minLines: 5,
             maxLines: 10,
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: WanxSpace.xl),
           if (evaluation != null)
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -536,10 +536,10 @@ class _ChapterSplitRuleEditorPageState
                   L10n.of(context).testResults,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: WanxSpace.md),
                 ...evaluation.sampleMatches.map(
                   (sample) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    padding: const EdgeInsets.symmetric(vertical: WanxSpace.xs),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -551,12 +551,12 @@ class _ChapterSplitRuleEditorPageState
                               : Icons.error_outline,
                           color: evaluation.isValid
                               ? (sample.isMatch
-                                  ? Colors.green
+                                  ? WanxTone.success.foreground(Theme.of(context).colorScheme)
                                   : Theme.of(context).colorScheme.error)
                               : Theme.of(context).colorScheme.error,
-                          size: 20,
+                          size: WanxIconSize.md,
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: WanxSpace.sm),
                         Expanded(
                           child: Text(sample.sample),
                         ),

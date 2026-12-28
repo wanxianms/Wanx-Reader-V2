@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/utils/log/string_to_level.dart';
 import 'package:anx_reader/utils/get_path/log_file.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
@@ -26,11 +27,17 @@ class AnxLog {
 
   AnxLog(this.level, this.time, this.message);
 
-  get color => level == Level.SEVERE
-      ? Colors.red
+  /// Badge fill behind white bold level text in the log page.
+  /// Old Material red/orange/grey gave white text only
+  /// 3.68/2.16/2.68:1; these fills give 4.55/7.27/6.96:1 in both
+  /// appearances (dark amber is WanxTone.warning's light
+  /// foreground, reused as a fill). Level is also written as text,
+  /// so status is never colour-only.
+  Color get color => level == Level.SEVERE
+      ? WanxSemantic.destructiveFillLight
       : level == Level.WARNING
-          ? Colors.orange
-          : Colors.grey;
+          ? const Color(0xFF7A4D00)
+          : WanxSemantic.secondaryLabelLight;
 
   static AnxLog parse(String log) {
     try {

@@ -1,4 +1,5 @@
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -20,8 +21,10 @@ class FontsSettingPage extends ConsumerWidget {
       body: fontList.when(
         data: (fonts) {
           if (fonts.isEmpty) {
-            return const Center(
-              child: CircularProgressIndicator(),
+            return WanxStateView(
+              icon: Icons.font_download_outlined,
+              title: L10n.of(context).downloadFonts,
+              message: '暂无可下载字体',
             );
           }
 
@@ -30,40 +33,51 @@ class FontsSettingPage extends ConsumerWidget {
             itemBuilder: (context, index) {
               final font = fonts[index];
               return FilledContainer(
-                margin: const EdgeInsets.all(8.0),
+                margin: const EdgeInsets.all(WanxSpace.sm),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (font.preview.isNotEmpty)
-                      CachedNetworkImage(
+                      Semantics(
+                        label: '${font.name} 字体预览',
+                        image: true,
+                        child: CachedNetworkImage(
                         color: Theme.of(context).colorScheme.onSurface,
                         imageUrl: 'https://fonts.anxcye.com/${font.preview}',
                         width: MediaQuery.of(context).size.width,
                         fit: BoxFit.cover,
-                        placeholder: (context, url) => const Center(
-                          child: CircularProgressIndicator(),
+                        placeholder: (context, url) => const WanxStateView(
+                          icon: Icons.hourglass_top_outlined,
+                          title: '正在加载字体预览…',
+                          compact: true,
                         ),
                         errorWidget: (context, url, error) =>
-                            const Icon(Icons.error),
+                            const WanxStateView(
+                          icon: Icons.broken_image_outlined,
+                          title: '字体预览加载失败',
+                          tone: WanxTone.danger,
+                          compact: true,
+                        ),
+                        ),
                       ),
                     const Divider(),
                     Padding(
-                      padding: const EdgeInsets.all(16.0),
+                      padding: const EdgeInsets.all(WanxSpace.lg),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             font.name,
                             style: const TextStyle(
-                              fontSize: 18,
+                              fontSize: WanxType.headline,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: WanxSpace.sm),
                           Text(font.desc),
-                          const SizedBox(height: 8),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
+                          const SizedBox(height: WanxSpace.sm),
+                          Wrap(
+                            alignment: WrapAlignment.end,
                             children: [
                               TextButton.icon(
                                 onPressed: () {
@@ -76,7 +90,7 @@ class FontsSettingPage extends ConsumerWidget {
                                 label: Text(
                                   L10n.of(context).fontOfficialWebsite,
                                   style: TextStyle(
-                                    color: Theme.of(context).primaryColor,
+                                    color: WanxSemantic.accentText(Theme.of(context).brightness),
                                     decoration: TextDecoration.underline,
                                   ),
                                 ),
@@ -92,14 +106,14 @@ class FontsSettingPage extends ConsumerWidget {
                                 label: Text(
                                   font.license.name,
                                   style: TextStyle(
-                                    color: Theme.of(context).primaryColor,
+                                    color: WanxSemantic.accentText(Theme.of(context).brightness),
                                     decoration: TextDecoration.underline,
                                   ),
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: WanxSpace.lg),
                           _buildDownloadButton(context, ref, font),
                         ],
                       ),
@@ -110,9 +124,17 @@ class FontsSettingPage extends ConsumerWidget {
             },
           );
         },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stack) => Center(
-          child: Text(L10n.of(context).fontFailedToLoadFonts),
+        loading: () => const WanxStateView(
+          icon: Icons.hourglass_top_outlined,
+          title: '正在加载字体…',
+        ),
+        error: (error, stack) => WanxStateView(
+          icon: Icons.error_outline,
+          title: L10n.of(context).fontFailedToLoadFonts,
+          message: '$error',
+          tone: WanxTone.danger,
+          primaryLabel: L10n.of(context).commonRetry,
+          onPrimary: () => ref.invalidate(fontsProvider),
         ),
       ),
     );
@@ -141,13 +163,16 @@ class FontsSettingPage extends ConsumerWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              LinearProgressIndicator(value: downloadState.progress),
-              const SizedBox(height: 8),
-              Row(
+              WanxProgressBar(
+                value: downloadState.progress,
+                semanticLabel: '下载字体 ${font.name}',
+              ),
+              const SizedBox(height: WanxSpace.sm),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                       '${L10n.of(context).fontDownloading((downloadState.progress * 100).toStringAsFixed(1))}%'),
-                  const Spacer(),
                   TextButton.icon(
                     onPressed: () => ref
                         .read(fontDownloadsProvider.notifier)
@@ -168,11 +193,11 @@ class FontsSettingPage extends ConsumerWidget {
           );
 
         case DownloadStatus.paused:
-          return Row(
+          return Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                   '${L10n.of(context).fontCancelled((downloadState.progress * 100).toStringAsFixed(1))}%'),
-              const Spacer(),
               TextButton.icon(
                 onPressed: () => ref
                     .read(fontDownloadsProvider.notifier)
@@ -196,8 +221,8 @@ class FontsSettingPage extends ConsumerWidget {
             children: [
               Text(
                   '${L10n.of(context).commonDownloadFailed}: ${downloadState.error}',
-                  style: const TextStyle(color: Colors.red)),
-              const SizedBox(height: 8),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              const SizedBox(height: WanxSpace.sm),
               ElevatedButton.icon(
                 onPressed: () => ref
                     .read(fontDownloadsProvider.notifier)

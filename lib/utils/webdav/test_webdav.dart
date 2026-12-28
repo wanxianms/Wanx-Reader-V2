@@ -7,6 +7,7 @@ import 'package:anx_reader/config/shared_preference_provider.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/sync/sync_connection_tester.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -50,7 +51,7 @@ void chooseDirection(WidgetRef ref) {
                     trigger: SyncTrigger.manual);
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(vertical: WanxSpace.md),
                 child: Text(L10n.of(context).webdavUpload),
               ),
             ),
@@ -61,7 +62,7 @@ void chooseDirection(WidgetRef ref) {
                     trigger: SyncTrigger.manual);
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+                padding: const EdgeInsets.symmetric(vertical: WanxSpace.md),
                 child: Text(L10n.of(context).webdavDownload),
               ),
             ),

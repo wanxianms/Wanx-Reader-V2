@@ -1,5 +1,6 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/widgets/ai/ai_chat_stream.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,7 +15,7 @@ class AiChatPage extends ConsumerWidget {
       ),
       body: const SafeArea(
         child: Padding(
-          padding: EdgeInsets.symmetric(vertical: 4.0, horizontal: 8.0),
+          padding: EdgeInsets.symmetric(vertical: WanxSpace.xs, horizontal: WanxSpace.sm),
           child: AiChatStream(),
         ),
       ),

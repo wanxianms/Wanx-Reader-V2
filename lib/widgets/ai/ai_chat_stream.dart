@@ -30,6 +30,7 @@ import 'package:skeletonizer/skeletonizer.dart';
 import 'package:langchain_core/chat_models.dart';
 
 import 'package:anx_reader/models/ai_quick_prompt_chip.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class AiChatStream extends ConsumerStatefulWidget {
   const AiChatStream({
@@ -59,7 +60,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   bool _isStreaming = false;
   late List<String> _suggestedPrompts;
   late List<String> _starterPrompts;
-  double _fontSize = 14.0;
+  double _fontSize = WanxType.subhead;
 
   List<Map<String, String>> _getQuickPrompts(BuildContext context) {
     return [
@@ -103,7 +104,10 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       L10n.of(navigatorKey.currentContext!).quickPrompt11,
       L10n.of(navigatorKey.currentContext!).quickPrompt12,
     ];
-    _fontSize = Prefs().aiChatFontSize;
+    _fontSize = Prefs()
+        .aiChatFontSize
+        .clamp(WanxType.caption2, WanxType.title2)
+        .toDouble();
     inputController.text = widget.initialMessage ?? '';
     _suggestedPrompts = _pickSuggestedPrompts();
     if (widget.sendImmediate) {
@@ -186,23 +190,31 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             child: historyState.when(
               data: (items) {
                 if (items.isEmpty) {
-                  return Center(
-                    child: Text(L10n.of(context).noConversationTip),
+                  return WanxStateView(
+                    icon: Icons.chat_bubble_outline,
+                    title: L10n.of(context).noConversationTip,
+                    compact: true,
                   );
                 }
                 return ListView.separated(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.symmetric(vertical: WanxSpace.sm),
                   itemCount: items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  separatorBuilder: (_, __) => const SizedBox(height: WanxSpace.sm),
                   itemBuilder: (context, index) {
                     final entry = items[index];
                     return _buildHistoryTile(context, entry);
                   },
                 );
               },
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, stack) => Center(
-                child: Text(L10n.of(context).failedToLoadHistoryTip),
+              loading: () => const Semantics(
+                liveRegion: true,
+                child: Center(child: CircularProgressIndicator()),
+              ),
+              error: (error, stack) => WanxStateView(
+                icon: Icons.error_outline,
+                title: L10n.of(context).failedToLoadHistoryTip,
+                tone: WanxTone.danger,
+                compact: true,
               ),
             ),
           ),
@@ -214,55 +226,74 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
   Widget _buildHistoryTile(BuildContext context, AiChatHistoryEntry entry) {
     final allProviders = ref.watch(aiProvidersProvider);
     final provider = _providerById(allProviders, entry.serviceId);
-    final statusColor =
-        entry.completed ? Colors.green : Theme.of(context).colorScheme.tertiary;
     final title = _deriveTitle(entry);
     final subtitle = _buildHistorySubtitle(provider, entry);
 
     return FilledContainer(
-      margin: EdgeInsets.symmetric(horizontal: 8),
-      padding: EdgeInsets.all(8),
-      radius: 15,
-      child: GestureDetector(
-        onTap: () => _handleHistoryTap(context, entry),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+      margin: const EdgeInsets.symmetric(horizontal: WanxSpace.sm),
+      padding: const EdgeInsets.all(WanxSpace.sm),
+      radius: WanxRadius.lg,
+      child: Semantics(
+        button: true,
+        label: '$title, $subtitle',
+        child: Material(
+          color: Theme.of(context).colorScheme.surface.withAlpha(0),
+          borderRadius: BorderRadius.circular(WanxRadius.lg),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(WanxRadius.lg),
+            onTap: () => _handleHistoryTap(context, entry),
+            child: ConstrainedBox(
+              constraints:
+                  const BoxConstraints(minHeight: kWanxMinTouchTarget),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  Theme.of(context).textTheme.labelMedium,
+                            ),
+                            Text(
+                              _formatTimestamp(entry.updatedAt),
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      WanxStatusChip(
+                        label: entry.completed
+                            ? L10n.of(context).completed
+                            : L10n.of(context).aiThinkingHint,
+                        icon: entry.completed
+                            ? Icons.check_circle_outline
+                            : Icons.hourglass_empty,
+                        tone: entry.completed
+                            ? WanxTone.success
+                            : WanxTone.info,
+                      ),
+                      DeleteConfirm(
+                          delete: () =>
+                              _confirmDeleteHistory(context, entry)),
+                    ],
+                  ),
+                ],
+              ),
             ),
-            Row(
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelMedium,
-                    ),
-                    Text(
-                      _formatTimestamp(entry.updatedAt),
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ],
-                ),
-                Spacer(),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.circle, size: 10, color: statusColor),
-                    DeleteConfirm(
-                        delete: () => _confirmDeleteHistory(context, entry)),
-                  ],
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -281,8 +312,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     if (logo == null || logo.isEmpty) return null;
     return Image.asset(
       logo,
-      width: 20,
-      height: 20,
+      width: WanxIconSize.md,
+      height: WanxIconSize.md,
       errorBuilder: (_, __, ___) => const SizedBox(),
     );
   }
@@ -503,7 +534,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       items: [
         PopupMenuItem(
           enabled: false,
-          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: WanxSpace.lg, vertical: WanxSpace.sm),
           child: StatefulBuilder(
             builder: (context, setMenuState) {
               return Column(
@@ -523,9 +554,12 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                       Expanded(
                         child: Slider(
                           value: _fontSize,
-                          min: 10.0,
-                          max: 24.0,
-                          divisions: 14,
+                          min: WanxType.caption2,
+                          max: WanxType.title2,
+                          divisions: 11,
+                          label: '${_fontSize.round()}',
+                          semanticFormatterCallback: (value) =>
+                              '${L10n.of(context).aiChatFontSize} ${value.round()}',
                           onChanged: (value) {
                             setMenuState(() {});
                             setState(() {
@@ -569,6 +603,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     final selectedId = Prefs().selectedAiService;
 
     var aiService = PopupMenuButton<String>(
+      tooltip: L10n.of(context).aiModelSwitchTitle,
       enabled: !_isStreaming,
       onSelected: _onProviderSelected,
       itemBuilder: (context) {
@@ -580,8 +615,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
             value: provider.id,
             child: Row(
               children: [
-                if (logo != null) logo else const SizedBox(width: 20),
-                const SizedBox(width: 8),
+                if (logo != null) logo else const SizedBox(width: WanxIconSize.md),
+                const SizedBox(width: WanxSpace.sm),
                 Expanded(
                   child: Text(
                     label.isNotEmpty
@@ -590,18 +625,21 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                if (isSelected) const Icon(Icons.check, size: 16),
+                if (isSelected) const Icon(Icons.check, size: WanxIconSize.xs),
               ],
             ),
           );
         }).toList(growable: false);
       },
-      child: Row(
+      child: ConstrainedBox(
+        constraints:
+            const BoxConstraints(minHeight: kWanxMinTouchTarget),
+        child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (_providerLogo(currentProvider) != null)
             _providerLogo(currentProvider)!,
-          const SizedBox(width: 6),
+          const SizedBox(width: WanxSpace.sm),
           Flexible(
             child: Text(
               currentProvider != null
@@ -616,14 +654,15 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          const SizedBox(width: 4),
-          const Icon(Icons.expand_more, size: 16),
+          const SizedBox(width: WanxSpace.xs),
+          const Icon(Icons.expand_more, size: WanxIconSize.xs),
         ],
+        ),
       ),
     );
     Widget inputBox = FilledContainer(
-      padding: const EdgeInsets.all(4),
-      radius: 15,
+      padding: const EdgeInsets.all(WanxSpace.xs),
+      radius: WanxRadius.lg,
       child: SafeArea(
         child: Column(
           children: [
@@ -636,10 +675,9 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     scrollDirection: Axis.horizontal,
                     reverse: true,
                     child: Row(
-                      spacing: 8,
+                      spacing: WanxSpace.sm,
                       children: quickPrompts.map((prompt) {
                         return ActionChip(
-                          // labelPadding: EdgeInsets.all(0),
                           label: Text(prompt['label']!),
                           onPressed: () => _useQuickPrompt(prompt['prompt']!),
                         );
@@ -649,7 +687,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                 ),
               ],
             ),
-            SizedBox(height: 4),
+            SizedBox(height: WanxSpace.xs),
             TextField(
               controller: inputController,
               decoration: InputDecoration(
@@ -662,7 +700,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
               textInputAction: TextInputAction.send,
               onSubmitted: (_) => _sendMessage(),
             ),
-            SizedBox(height: 4),
+            SizedBox(height: WanxSpace.xs),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -672,10 +710,13 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                       Flexible(child: aiService),
                       if (currentProvider != null)
                         IconButton(
-                          icon: const Icon(Icons.tune, size: 16),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          visualDensity: VisualDensity.compact,
+                          tooltip: L10n.of(context).aiModelSwitchTitle,
+                          icon: const Icon(Icons.tune, size: WanxIconSize.xs),
+                          padding: const EdgeInsets.all(WanxSpace.sm),
+                          constraints: const BoxConstraints(
+                            minWidth: kWanxMinTouchTarget,
+                            minHeight: kWanxMinTouchTarget,
+                          ),
                           onPressed: () async {
                             final selected = await showModelPickerDialog(
                               context: context,
@@ -696,7 +737,13 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                   ),
                 ),
                 IconButton(
-                  icon: Icon(_isStreaming ? Icons.stop : Icons.send, size: 18),
+                  tooltip: _isStreaming ? 'Stop' : 'Send',
+                  constraints: const BoxConstraints(
+                    minWidth: kWanxMinTouchTarget,
+                    minHeight: kWanxMinTouchTarget,
+                  ),
+                  icon: Icon(_isStreaming ? Icons.stop : Icons.send,
+                      size: WanxIconSize.sm),
                   onPressed: _isStreaming ? _cancelStreaming : _sendMessage,
                 ),
               ],
@@ -719,12 +766,14 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
           final chip = widget.quickPromptChips[i];
           chips.add(
             Padding(
-              padding: EdgeInsets.only(top: i == 0 ? 0 : 8.0),
+              padding: i == 0
+                  ? EdgeInsets.zero
+                  : const EdgeInsets.only(top: WanxSpace.sm),
               child: GestureDetector(
                 onLongPress: () =>
                     _useQuickPrompt(chip.prompt, sendImmediately: true),
                 child: ActionChip(
-                  avatar: Icon(chip.icon, size: 18),
+                  avatar: Icon(chip.icon, size: WanxIconSize.sm),
                   label: Text(chip.label),
                   onPressed: () => _useQuickPrompt(chip.prompt),
                 ),
@@ -760,11 +809,11 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     L10n.of(context).tryAQuickPrompt,
                     style: theme.textTheme.titleMedium,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: WanxSpace.md),
                   Wrap(
                     alignment: WrapAlignment.center,
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: WanxSpace.sm,
+                    runSpacing: WanxSpace.sm,
                     children: _suggestedPrompts
                         .map(
                           (prompt) => GestureDetector(
@@ -790,7 +839,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
     return Scaffold(
       key: _scaffoldKey,
-      backgroundColor: Colors.transparent,
+      backgroundColor: Theme.of(context).colorScheme.surface.withAlpha(0),
       appBar: AppBar(
         title: Text(L10n.of(context).aiChat),
         leading: IconButton(
@@ -800,11 +849,13 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
         ),
         actions: [
           IconButton(
+            tooltip: 'New conversation',
             icon: const Icon(Icons.edit_document),
             onPressed: _clearMessage,
           ),
           Builder(
             builder: (context) => IconButton(
+              tooltip: L10n.of(context).aiChatFontSize,
               icon: const Icon(Icons.more_vert),
               onPressed: () => _showFontSizeMenu(context),
             ),
@@ -847,8 +898,13 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                             },
                             loading: () =>
                                 Skeletonizer.zone(child: Bone.multiText()),
-                            error: (error, stack) =>
-                                Center(child: Text('error: $error')),
+                            error: (error, stack) => WanxStateView(
+                                  icon: Icons.error_outline,
+                                  title: L10n.of(context).commonError,
+                                  message: error.toString(),
+                                  tone: WanxTone.danger,
+                                  compact: true,
+                                ),
                           ),
                 ),
                 inputBox,
@@ -866,21 +922,21 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       color: theme.colorScheme.surface,
       child: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(WanxSpace.xl),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: constrainedWidth),
             child: FilledContainer(
-              padding: const EdgeInsets.all(24),
-              radius: 20,
+              padding: const EdgeInsets.all(WanxSpace.xl),
+              radius: WanxRadius.xl,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
                     Icons.privacy_tip_outlined,
-                    size: 56,
+                    size: WanxIconSize.illustration,
                     color: theme.colorScheme.primary,
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: WanxSpace.xl20),
                   Text(
                     L10n.of(context).aiDataSharingTitle,
                     style: theme.textTheme.titleLarge?.copyWith(
@@ -888,13 +944,13 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                     ),
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: WanxSpace.lg),
                   Text(
                     L10n.of(context).aiDataSharingContent,
                     style: theme.textTheme.bodyMedium,
                     textAlign: TextAlign.center,
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: WanxSpace.xl),
                   AnxButton(
                     onPressed: () {
                       Prefs().setShowHint(HintKey.aiDataSharingConsent, false);
@@ -936,29 +992,27 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     final lastAssistantMessage = _getLastAssistantMessage();
 
     return Padding(
-      padding: EdgeInsets.only(
-        bottom: 8.0,
-        left: isUser ? 8.0 : 0,
-        right: isUser ? 0 : 8.0,
-      ),
+      padding: isUser
+          ? const EdgeInsets.only(bottom: WanxSpace.sm, left: WanxSpace.sm)
+          : const EdgeInsets.only(bottom: WanxSpace.sm, right: WanxSpace.sm),
       child: Row(
         mainAxisAlignment:
             isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const SizedBox(width: 8),
+          const SizedBox(width: WanxSpace.sm),
           Flexible(
             child: Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(WanxSpace.md),
               decoration: BoxDecoration(
                 color: isUser
                     ? Theme.of(context).colorScheme.surfaceContainer
                     : Theme.of(context).colorScheme.surface,
                 borderRadius: BorderRadius.only(
-                  topLeft: isUser ? const Radius.circular(12) : Radius.zero,
-                  topRight: isUser ? Radius.zero : const Radius.circular(12),
-                  bottomLeft: isUser ? Radius.zero : const Radius.circular(12),
-                  bottomRight: isUser ? const Radius.circular(12) : Radius.zero,
+                  topLeft: isUser ? const Radius.circular(WanxRadius.md) : Radius.zero,
+                  topRight: isUser ? Radius.zero : const Radius.circular(WanxRadius.md),
+                  bottomLeft: isUser ? Radius.zero : const Radius.circular(WanxRadius.md),
+                  bottomRight: isUser ? const Radius.circular(WanxRadius.md) : Radius.zero,
                 ),
               ),
               child: Column(
@@ -986,7 +1040,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: WanxSpace.sm),
         ],
       ),
     );
@@ -1049,7 +1103,8 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
     final reasoningWidgets = _buildTimelineWidgets(
       parsed.reasoningTimeline,
-      fontSize: (_fontSize - 1).clamp(11.0, _fontSize).toDouble(),
+      fontSize:
+          (_fontSize - 1).clamp(WanxType.caption2, _fontSize).toDouble(),
     );
     final answerWidgets = _buildTimelineWidgets(
       parsed.answerTimeline,
@@ -1062,7 +1117,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
     }
     if (answerWidgets.isNotEmpty) {
       if (widgets.isNotEmpty) {
-        widgets.add(const SizedBox(height: 8));
+        widgets.add(const SizedBox(height: WanxSpace.sm));
       }
       widgets.addAll(answerWidgets);
     } else if (widgets.isEmpty && isStreaming) {
@@ -1102,7 +1157,7 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
       }
 
       if (i != timeline.length - 1) {
-        widgets.add(const SizedBox(height: 8));
+        widgets.add(const SizedBox(height: WanxSpace.sm));
       }
     }
     return widgets;
@@ -1110,36 +1165,37 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
 
   Widget _buildThinkingPanel(List<Widget> children) {
     final theme = Theme.of(context);
-    final accentColor = theme.colorScheme.secondary.withValues(alpha: 0.82);
-    final subtleColor = theme.colorScheme.secondary.withValues(alpha: 0.68);
+    final accentColor = theme.colorScheme.onSurfaceVariant;
+    final subtleColor = WanxSemantic.secondaryLabel(theme.brightness);
     return Theme(
-      data: theme.copyWith(dividerColor: Colors.transparent),
+      data: theme.copyWith(
+            dividerColor: theme.colorScheme.surface.withAlpha(0)),
       child: ExpansionTile(
         initiallyExpanded: false,
-        dense: true,
-        visualDensity: VisualDensity.compact,
         tilePadding: EdgeInsets.zero,
-        childrenPadding: const EdgeInsets.fromLTRB(28, 2, 0, 8),
+        childrenPadding: const EdgeInsets.only(
+            left: WanxSpace.xl + WanxSpace.xs,
+            top: WanxSpace.xs,
+            bottom: WanxSpace.sm),
         shape: const Border(),
         collapsedShape: const Border(),
         iconColor: subtleColor,
         collapsedIconColor: subtleColor,
         leading: Icon(
           Icons.psychology_alt_outlined,
-          size: 15,
+          size: WanxIconSize.xs,
           color: accentColor,
         ),
         title: Text(
           L10n.of(context).aiThinkingHint,
           style: theme.textTheme.bodySmall?.copyWith(
             color: accentColor,
-            fontSize: 12,
           ),
         ),
         children: [
           Container(
-            margin: const EdgeInsets.only(left: 7),
-            padding: const EdgeInsets.only(left: 12),
+            margin: const EdgeInsets.only(left: WanxSpace.sm),
+            padding: const EdgeInsets.only(left: WanxSpace.md),
             decoration: BoxDecoration(
               border: Border(
                 left: BorderSide(

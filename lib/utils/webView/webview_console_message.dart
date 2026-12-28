@@ -1,6 +1,7 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/utils/platform_utils.dart';
 import 'package:anx_reader/utils/log/common.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -11,14 +12,18 @@ void showUnsupportedWebviewDialog(int version) {
     animationType: SmartAnimationType.fade,
     builder: (context) {
       return AlertDialog(
-        title: const Center(
-          child: Icon(Icons.warning_rounded),
+        title: Center(
+          child: Icon(Icons.warning_rounded,
+              size: WanxIconSize.xl,
+              color: WanxTone.warning
+                  .foreground(Theme.of(context).colorScheme)),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(L10n.of(context).webviewUnsupportedVersion,
                 style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: WanxSpace.sm),
             Text(L10n.of(context)
                 .webviewUnsupportedMessage(minWebviewVersion, version)),
           ],

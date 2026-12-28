@@ -3,6 +3,7 @@ import 'package:anx_reader/models/ai_provider.dart';
 import 'package:anx_reader/service/ai/ai_model_service.dart';
 import 'package:anx_reader/widgets/common/anx_button.dart';
 import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 /// A dialog that lets the user either type a model name manually or pick one
 /// from the auto-fetched list (OpenAI-compatible `/v1/models` endpoint only).
@@ -99,8 +100,12 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
     final theme = Theme.of(context);
 
     return AlertDialog(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(WanxRadius.xl),
+      ),
       title: Text(l10n.aiModelSwitchTitle),
-      contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+      contentPadding: const EdgeInsets.only(
+          left: WanxSpace.xl, top: WanxSpace.lg, right: WanxSpace.xl),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(
@@ -122,7 +127,7 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
                   ),
                 ),
                 if (_canFetch) ...[
-                  const SizedBox(width: 8),
+                  const SizedBox(width: WanxSpace.sm),
                   AnxButton(
                     onPressed: _isFetching ? null : _fetchModels,
                     isLoading: _isFetching,
@@ -135,7 +140,7 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
             // Error message
             if (_fetchError != null)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.only(top: WanxSpace.sm),
                 child: Text(
                   _fetchError!,
                   style: theme.textTheme.bodySmall
@@ -146,7 +151,7 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
             // Fetched model list
             if (_fetchedModels != null && _fetchedModels!.isNotEmpty) ...[
               Padding(
-                padding: const EdgeInsets.only(top: 12, bottom: 4),
+                padding: const EdgeInsets.only(top: WanxSpace.md, bottom: WanxSpace.xs),
                 child: Text(
                   l10n.aiModelOrSelectBelow,
                   style: theme.textTheme.bodySmall,
@@ -163,10 +168,16 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
                     final modelId = _fetchedModels![index];
                     final isSelected = _controller.text == modelId;
                     return ListTile(
-                      dense: true,
-                      title: Text(modelId),
+                      minTileHeight: kWanxMinTouchTarget,
+                      title: Text(modelId,
+                          maxLines: 2, overflow: TextOverflow.ellipsis),
                       selected: isSelected,
-                      selectedColor: theme.colorScheme.primary,
+                      selectedColor:
+                          WanxSemantic.accentText(theme.brightness),
+                      trailing: isSelected
+                          ? const Icon(Icons.check,
+                              size: WanxIconSize.md)
+                          : null,
                       onTap: () {
                         setState(() => _controller.text = modelId);
                       },
@@ -183,7 +194,7 @@ class _ModelPickerDialogState extends State<_ModelPickerDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(l10n.commonCancel),
         ),
-        TextButton(
+        FilledButton(
           onPressed: () {
             final text = _controller.text.trim();
             Navigator.pop(context, text.isEmpty ? null : text);

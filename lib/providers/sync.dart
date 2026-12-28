@@ -24,6 +24,7 @@ import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/get_path/get_base_path.dart';
 import 'package:anx_reader/config/shared_preference_provider.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/dao/book.dart';
 import 'package:anx_reader/service/notes/notes_json.dart';
 import 'package:flutter/material.dart';
@@ -221,7 +222,7 @@ class Sync extends _$Sync {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(L10n.of(context).webdavSyncDirection),
-              SizedBox(height: 10),
+              const SizedBox(height: WanxSpace.md),
               Text(
                   '${L10n.of(context).bookSyncStatusLocalUpdateTime} ${localDb.lastModifiedSync()}'),
               Text(
@@ -230,7 +231,7 @@ class Sync extends _$Sync {
           ),
           actionsOverflowDirection: VerticalDirection.up,
           actionsOverflowAlignment: OverflowBarAlignment.center,
-          actionsOverflowButtonSpacing: 10,
+          actionsOverflowButtonSpacing: WanxSpace.md,
           actions: [
             TextButton(
               onPressed: () {
@@ -770,11 +771,13 @@ class Sync extends _$Sync {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(L10n.of(context).availableBackups),
-                const SizedBox(height: 12),
+                const SizedBox(height: WanxSpace.md),
                 if (backups.isEmpty)
                   Text(
                     L10n.of(context).noBackupsAvailable,
-                    style: const TextStyle(color: Colors.grey),
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color:
+                            Theme.of(context).colorScheme.onSurfaceVariant),
                   )
                 else
                   SizedBox(
@@ -791,7 +794,11 @@ class Sync extends _$Sync {
                         return ListTile(
                           title: Text('Backup ${index + 1}'),
                           subtitle: Text(timestamp),
-                          trailing: ElevatedButton(
+                          trailing: FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              minimumSize:
+                                  const Size(0, kWanxMinTouchTarget),
+                            ),
                             onPressed: () async {
                               // Navigator.of(context).pop();
                               await _restoreFromBackup(backup);

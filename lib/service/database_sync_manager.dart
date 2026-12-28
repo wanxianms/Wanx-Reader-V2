@@ -7,6 +7,7 @@ import 'package:anx_reader/utils/get_path/databases_path.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/main.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:path/path.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter/material.dart';
@@ -319,9 +320,11 @@ class DatabaseSyncManager {
       builder: (context) => AlertDialog(
         title: Row(
           children: [
-            const Icon(Icons.error, color: Colors.red),
-            const SizedBox(width: 8),
-            Text(title),
+            Icon(Icons.error,
+                size: WanxIconSize.standard,
+                color: Theme.of(context).colorScheme.error),
+            const SizedBox(width: WanxSpace.sm),
+            Flexible(child: Text(title)),
           ],
         ),
         content: Column(
@@ -329,10 +332,11 @@ class DatabaseSyncManager {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(content),
-            const SizedBox(height: 12),
-            Text(
+            const SizedBox(height: WanxSpace.md),
+            SelectableText(
               'Details: ${result.message}',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ],
         ),

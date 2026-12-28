@@ -11,6 +11,7 @@ import 'package:anx_reader/widgets/ai/tool_tiles/tool_tile_base.dart';
 import 'package:anx_reader/widgets/common/container/filled_container.dart';
 import 'package:anx_reader/widgets/common/tag_chip.dart';
 import 'package:flutter/material.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class ApplyBookTagsStepTile extends StatefulWidget {
   const ApplyBookTagsStepTile({super.key, required this.step});
@@ -96,11 +97,12 @@ class _ApplyBookTagsStepTileState extends State<ApplyBookTagsStepTile> {
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = ToolTileBase.statusColorFor(widget.step.status);
+    final tone = ToolTileBase.toneFor(widget.step.status);
     return ToolTileBase(
       title: widget.step.name,
       leadingIcon: Icons.label_important,
-      statusColor: statusColor,
+      tone: tone,
+      statusLabel: widget.step.status,
       initiallyExpanded: true,
       contentBuilder: (_) => _buildContent(context),
     );
@@ -129,8 +131,8 @@ class _ApplyBookTagsStepTileState extends State<ApplyBookTagsStepTile> {
                   : null,
               child: _isApplying
                   ? const SizedBox(
-                      height: 16,
-                      width: 16,
+                      height: WanxSpace.lg,
+                      width: WanxSpace.lg,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : Text(_applied ? 'Applied' : 'Apply'),
@@ -147,11 +149,11 @@ class _ApplyBookTagsStepTileState extends State<ApplyBookTagsStepTile> {
       children: _books
           .map(
             (book) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: WanxSpace.sm),
               child: FilledContainer(
                 width: double.infinity,
-                padding: const EdgeInsets.all(8),
-                radius: 10,
+                padding: const EdgeInsets.all(WanxSpace.sm),
+                radius: WanxRadius.control,
                 color: theme.colorScheme.surfaceContainer,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -160,10 +162,10 @@ class _ApplyBookTagsStepTileState extends State<ApplyBookTagsStepTile> {
                       book['bookTitle']?.toString() ?? '',
                       style: theme.textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: WanxSpace.sm),
                     Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
+                      spacing: WanxSpace.sm,
+                      runSpacing: WanxSpace.xs,
                       children: (book['finalTags'] as List? ?? [])
                           .map((tag) {
                             final name = tag['name']?.toString() ?? '';
@@ -190,19 +192,19 @@ class _ApplyBookTagsStepTileState extends State<ApplyBookTagsStepTile> {
 
   Widget _buildConflicts(ThemeData theme) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8.0),
+      padding: const EdgeInsets.only(bottom: WanxSpace.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('Conflicts', style: theme.textTheme.titleSmall),
-          const SizedBox(height: 4),
+          const SizedBox(height: WanxSpace.xs),
           ..._conflicts.map(
             (c) => Text(
               c.toString(),
               style: theme.textTheme.bodySmall,
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: WanxSpace.sm),
         ],
       ),
     );

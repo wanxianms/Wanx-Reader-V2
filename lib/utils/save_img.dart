@@ -26,6 +26,10 @@ class SaveImg {
             content: Text(L10n.of(context).storagePermissionDenied),
             actions: [
               TextButton(
+                onPressed: () => SmartDialog.dismiss(),
+                child: Text(L10n.of(context).commonCancel),
+              ),
+              FilledButton(
                 onPressed: () async {
                   openAppSettings();
                 },
@@ -55,6 +59,10 @@ class SaveImg {
             content: Text(L10n.of(context).galleryPermissionDenied),
             actions: [
               TextButton(
+                onPressed: () => SmartDialog.dismiss(),
+                child: Text(L10n.of(context).commonCancel),
+              ),
+              FilledButton(
                 onPressed: () async {
                   openAppSettings();
                 },

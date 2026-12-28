@@ -31,6 +31,7 @@ import 'package:anx_reader/utils/import_book.dart';
 import 'package:anx_reader/utils/log/common.dart';
 import 'package:anx_reader/utils/toast/common.dart';
 import 'package:anx_reader/utils/webView/gererate_url.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -80,13 +81,19 @@ void _checkDuplicatesAndShowDialog(
     barrierDismissible: false,
     builder: (context) => AlertDialog(
       title: Text(L10n.of(context).md5Calculating),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const CircularProgressIndicator(),
-          const SizedBox(height: 16),
-          Text(L10n.of(context).md5Calculating),
-        ],
+      content: Semantics(
+        liveRegion: true,
+        label: L10n.of(context).md5Calculating,
+        child: ExcludeSemantics(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: WanxSpace.lg),
+              Text(L10n.of(context).md5Calculating),
+            ],
+          ),
+        ),
       ),
     ),
   );
@@ -192,30 +199,37 @@ void _showImportDialog(
     String? sha256,
   }) {
     final format = formatInfo[filePath];
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    // Meta lines align under the filename: icon slot + gap.
+    const metaIndent = WanxIconSize.standard + WanxSpace.xs;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
             SizedBox(
-              width: 24,
-              height: 24,
+              width: WanxIconSize.standard,
+              height: WanxIconSize.standard,
               child: icon,
             ),
             Expanded(
               child: Text(
                 path.basename(filePath),
-                style: TextStyle(
-                  fontWeight: FontWeight.w300,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                // No light weight for small text (typography.md).
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(overflow: TextOverflow.ellipsis),
               ),
             ),
             if (errorMessage != null)
               IconButton(
-                icon: const Icon(Icons.info_outline, size: 16),
+                tooltip: L10n.of(context).commonError,
+                icon: const Icon(Icons.info_outline, size: WanxIconSize.xs),
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                constraints: const BoxConstraints(
+                  minWidth: kWanxMinTouchTarget,
+                  minHeight: kWanxMinTouchTarget,
+                ),
                 onPressed: () {
                   showDialog(
                     context: context,
@@ -236,44 +250,46 @@ void _showImportDialog(
         ),
         if (format != null)
           Padding(
-            padding: const EdgeInsets.only(left: 28, top: 2),
+            padding: const EdgeInsets.only(
+                left: metaIndent, top: WanxSpace.xs / 2),
             child: Text(
               '识别格式：${format.label}'
               '${format.warning != null ? ' · ${format.warning}' : ''}',
-              style: TextStyle(
-                fontSize: 12,
-                color: format.warning != null ? Colors.orange : Colors.grey,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: format.warning != null
+                    ? WanxTone.warning.foreground(scheme)
+                    : scheme.onSurfaceVariant,
               ),
             ),
           ),
         if (isDuplicate && duplicateTitle != null)
           Padding(
-            padding: const EdgeInsets.only(left: 28, top: 2),
+            padding: const EdgeInsets.only(
+                left: metaIndent, top: WanxSpace.xs / 2),
             child: Text(
               L10n.of(context).duplicateOf(duplicateTitle),
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
-              ),
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ),
         if (isDuplicate && sha256 != null)
           Padding(
-            padding: const EdgeInsets.only(left: 28, top: 2),
+            padding: const EdgeInsets.only(
+                left: metaIndent, top: WanxSpace.xs / 2),
             child: Text(
               'SHA256: ${sha256.substring(0, 16)}…（文件内容相同）',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ),
         if (errorMessage != null)
           Padding(
-            padding: const EdgeInsets.only(left: 28, top: 2),
+            padding: const EdgeInsets.only(
+                left: metaIndent, top: WanxSpace.xs / 2),
             child: Text(
               'Error: ${errorMessage.length > 50 ? "${errorMessage.substring(0, 50)}..." : errorMessage}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.red,
-              ),
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(color: scheme.error),
             ),
           ),
       ],
@@ -294,7 +310,7 @@ void _showImportDialog(
         return StatefulBuilder(builder: (context, setState) {
           return AlertDialog(
             title: Text(L10n.of(context).importNBooksSelected(fileList.length)),
-            contentPadding: const EdgeInsets.all(16),
+            contentPadding: const EdgeInsets.all(WanxSpace.lg),
             content: SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,24 +318,36 @@ void _showImportDialog(
                   Text(L10n.of(context)
                       .importSupportTypes(allowBookExtensions.join(' / '))),
 
-                  const SizedBox(height: 10),
+                  const SizedBox(height: WanxSpace.md),
 
                   // show unique files
                   for (var file in uniqueFiles)
                     file.path == currentHandlingFile
                         ? bookItem(
                             file.path,
-                            Container(
-                              padding: const EdgeInsets.all(3),
-                              width: 20,
-                              height: 20,
-                              child: const CircularProgressIndicator(),
+                            Semantics(
+                              liveRegion: true,
+                              label: 'Importing',
+                              child: ExcludeSemantics(
+                                child: SizedBox(
+                                  width: WanxIconSize.md,
+                                  height: WanxIconSize.md,
+                                  child: CircularProgressIndicator(),
+                                ),
+                              ),
                             ))
                         : bookItem(
                             file.path,
                             errorFiles.contains(file.path)
-                                ? const Icon(Icons.error)
-                                : const Icon(Icons.done),
+                                ? Icon(Icons.error,
+                                    size: WanxIconSize.standard,
+                                    color: Theme.of(context).colorScheme.error,
+                                    semanticLabel: L10n.of(context).commonError)
+                                : Icon(Icons.done,
+                                    size: WanxIconSize.standard,
+                                    color: WanxTone.success
+                                        .foreground(Theme.of(context).colorScheme),
+                                    semanticLabel: L10n.of(context).commonSuccess),
                             errorMessage: errorFiles.contains(file.path)
                                 ? errorMessages[file.path]
                                 : null,
@@ -328,24 +356,37 @@ void _showImportDialog(
                   // show unsupported files
                   if (unsupportedFiles.isNotEmpty) ...[
                     Divider(),
-                    SizedBox(height: 10),
-                    Text(L10n.of(context)
-                        .importNBooksNotSupport(unsupportedFiles.length))
+                    const SizedBox(height: WanxSpace.md),
+                    Text(
+                        L10n.of(context).importNBooksNotSupport(
+                            unsupportedFiles.length),
+                        style: Theme.of(context).textTheme.titleSmall)
                   ],
                   for (var file in unsupportedFiles)
-                    bookItem(file.path, const Icon(Icons.error)),
+                    bookItem(
+                        file.path,
+                        Icon(Icons.error,
+                            size: WanxIconSize.standard,
+                            color: Theme.of(context).colorScheme.error,
+                            semanticLabel: L10n.of(context).commonError)),
 
                   // show duplicate files
                   if (duplicateFiles.isNotEmpty) ...[
                     Divider(),
-                    const SizedBox(height: 10),
-                    Text(L10n.of(context).duplicateFile),
+                    const SizedBox(height: WanxSpace.md),
+                    Text(L10n.of(context).duplicateFile,
+                        style: Theme.of(context).textTheme.titleSmall),
                   ],
                   for (var file in duplicateFiles)
                     if (skipDuplicates)
                       bookItem(
                         file.path,
-                        const Icon(Icons.double_arrow_rounded),
+                        Icon(Icons.double_arrow_rounded,
+                            size: WanxIconSize.standard,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                            semanticLabel: L10n.of(context).duplicateFile),
                         isDuplicate: true,
                         duplicateTitle: duplicateInfo[file.path]?.title ?? batchDuplicateOf[file.path],
                             sha256: sha256Info[file.path],
@@ -354,11 +395,16 @@ void _showImportDialog(
                       file.path == currentHandlingFile
                           ? bookItem(
                               file.path,
-                              Container(
-                                padding: const EdgeInsets.all(3),
-                                width: 20,
-                                height: 20,
-                                child: const CircularProgressIndicator(),
+                              Semantics(
+                                liveRegion: true,
+                                label: 'Importing',
+                                child: ExcludeSemantics(
+                                  child: SizedBox(
+                                    width: WanxIconSize.md,
+                                    height: WanxIconSize.md,
+                                    child: CircularProgressIndicator(),
+                                  ),
+                                ),
                               ),
                               isDuplicate: true,
                               duplicateTitle: duplicateInfo[file.path]?.title ?? batchDuplicateOf[file.path],
@@ -367,8 +413,15 @@ void _showImportDialog(
                           : bookItem(
                               file.path,
                               errorFiles.contains(file.path)
-                                  ? const Icon(Icons.error)
-                                  : const Icon(Icons.done),
+                                  ? Icon(Icons.error,
+                                      size: WanxIconSize.standard,
+                                      color: Theme.of(context).colorScheme.error,
+                                      semanticLabel: L10n.of(context).commonError)
+                                  : Icon(Icons.done,
+                                      size: WanxIconSize.standard,
+                                      color: WanxTone.success
+                                          .foreground(Theme.of(context).colorScheme),
+                                      semanticLabel: L10n.of(context).commonSuccess),
                               isDuplicate: true,
                               duplicateTitle: duplicateInfo[file.path]?.title ?? batchDuplicateOf[file.path],
                             sha256: sha256Info[file.path],
@@ -379,21 +432,33 @@ void _showImportDialog(
 
                   // select skip duplicates
                   if (duplicateFiles.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Checkbox(
-                          value: skipDuplicates,
-                          onChanged: (value) {
-                            setState(() {
-                              skipDuplicates = value ?? true;
-                            });
-                          },
+                    const SizedBox(height: WanxSpace.md),
+                    InkWell(
+                      onTap: () {
+                        setState(() {
+                          skipDuplicates = !skipDuplicates;
+                        });
+                      },
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                            minHeight: kWanxMinTouchTarget),
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: skipDuplicates,
+                              onChanged: (value) {
+                                setState(() {
+                                  skipDuplicates = value ?? true;
+                                });
+                              },
+                            ),
+                            Expanded(
+                              child:
+                                  Text(L10n.of(context).skipDuplicateFiles),
+                            ),
+                          ],
                         ),
-                        Expanded(
-                          child: Text(L10n.of(context).skipDuplicateFiles),
-                        ),
-                      ],
+                      ),
                     ),
                   ],
                 ],

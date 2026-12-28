@@ -2,6 +2,7 @@ import 'package:anx_reader/enums/sync_protocol.dart';
 import 'package:anx_reader/main.dart';
 import 'package:anx_reader/service/sync/sync_connection_tester.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/material.dart';
 
 class SyncTestHelper {
@@ -17,12 +18,18 @@ class SyncTestHelper {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        content: Row(
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(width: 20),
-            Text(L10n.of(context).testingConnection),
-          ],
+        content: Semantics(
+          liveRegion: true,
+          label: L10n.of(context).testingConnection,
+          child: ExcludeSemantics(
+            child: Row(
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(width: WanxSpace.xl20),
+                Flexible(child: Text(L10n.of(context).testingConnection)),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -69,12 +76,18 @@ class SyncTestHelper {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
-        content: Row(
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(width: 20),
-            Text(L10n.of(context).testingConnection),
-          ],
+        content: Semantics(
+          liveRegion: true,
+          label: L10n.of(context).testingConnection,
+          child: ExcludeSemantics(
+            child: Row(
+              children: [
+                const CircularProgressIndicator(),
+                const SizedBox(width: WanxSpace.xl20),
+                Flexible(child: Text(L10n.of(context).testingConnection)),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -116,9 +129,12 @@ class SyncTestHelper {
         builder: (context) => AlertDialog(
           title: Row(
             children: [
-              const Icon(Icons.check_circle, color: Colors.green),
-              const SizedBox(width: 8),
-              Text(L10n.of(context).commonSuccess),
+              Icon(Icons.check_circle,
+                  size: WanxIconSize.standard,
+                  color: WanxTone.success
+                      .foreground(Theme.of(context).colorScheme)),
+              const SizedBox(width: WanxSpace.sm),
+              Flexible(child: Text(L10n.of(context).commonSuccess)),
             ],
           ),
           content: Text(result.message),
@@ -136,9 +152,11 @@ class SyncTestHelper {
         builder: (context) => AlertDialog(
           title: Row(
             children: [
-              const Icon(Icons.error, color: Colors.red),
-              const SizedBox(width: 8),
-              Text(L10n.of(context).commonFailed),
+              Icon(Icons.error,
+                  size: WanxIconSize.standard,
+                  color: Theme.of(context).colorScheme.error),
+              const SizedBox(width: WanxSpace.sm),
+              Flexible(child: Text(L10n.of(context).commonFailed)),
             ],
           ),
           content: Text(result.message),

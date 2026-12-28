@@ -1,6 +1,7 @@
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/enums/lang_list.dart';
 import 'package:anx_reader/service/translate/index.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -41,15 +42,24 @@ abstract class WebViewTranslateProvider extends TranslateServiceProvider {
             },
           ),
           Positioned(
-            right: 10,
-            top: 10,
+            right: WanxSpace.md,
+            top: WanxSpace.md,
             child: Builder(
               builder: (context) {
                 return Material(
-                  color: Theme.of(context).cardColor.withAlpha(200),
+                  // Floating functional layer over web content:
+                  // translucent glass fill, monochrome glyph.
+                  color: WanxSemantic.glassFill(
+                      Theme.of(context).brightness),
                   shape: const CircleBorder(),
                   child: IconButton(
-                    icon: const Icon(Icons.open_in_new, size: 20),
+                    tooltip: L10n.of(context).searchDisplayModeExternal,
+                    constraints: const BoxConstraints(
+                      minWidth: kWanxMinTouchTarget,
+                      minHeight: kWanxMinTouchTarget,
+                    ),
+                    icon: const Icon(Icons.open_in_new,
+                        size: WanxIconSize.md),
                     onPressed: () {
                       launchUrl(Uri.parse(url),
                           mode: LaunchMode.externalApplication);

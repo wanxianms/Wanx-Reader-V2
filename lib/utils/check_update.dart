@@ -67,10 +67,7 @@ Future<void> checkUpdate(bool manualCheck) async {
         final rawBody = (response.data['body'] ?? '').toString().trim();
         final body = rawBody.isEmpty ? '本次更新内容见 GitHub Release。' : rawBody;
         return AlertDialog(
-          title: Text(L10n.of(context).commonNewVersion,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-              )),
+          title: Text(L10n.of(context).commonNewVersion),
           content: SizedBox(
             width: double.maxFinite,
             child: ConstrainedBox(
@@ -92,7 +89,7 @@ Future<void> checkUpdate(bool manualCheck) async {
               },
               child: Text(L10n.of(context).commonCancel),
             ),
-            TextButton(
+            FilledButton(
               onPressed: () {
                 launchUrl(
                     Uri.parse(

@@ -30,30 +30,30 @@ ThemeData colorSchema(
   final darkGroupedBackground =
       trueDark ? const Color(0xFF000000) : const Color(0xFF1C1C1E);
   final groupedBackgroundColor = isEinkMode
-      ? Colors.white
+      ? Color(0xFFFFFFFF)
       : isDark
           ? darkGroupedBackground
           : lightGroupedBackground;
 
   final colorScheme = isEinkMode
       ? const ColorScheme.light(
-          primary: Colors.black,
-          onPrimary: Colors.white,
-          primaryContainer: Colors.grey,
-          onPrimaryContainer: Colors.black,
-          secondary: Colors.grey,
-          onSecondary: Colors.white,
-          secondaryContainer: Colors.black12,
-          onSecondaryContainer: Colors.black,
-          surface: Colors.white,
-          onSurface: Colors.black,
-          surfaceContainerLowest: Colors.white,
-          surfaceContainerLow: Colors.white,
-          surfaceContainer: Colors.white,
+          primary: Color(0xFF000000),
+          onPrimary: Color(0xFFFFFFFF),
+          primaryContainer: Color(0xFF9E9E9E),
+          onPrimaryContainer: Color(0xFF000000),
+          secondary: Color(0xFF9E9E9E),
+          onSecondary: Color(0xFFFFFFFF),
+          secondaryContainer: Color(0x1F000000),
+          onSecondaryContainer: Color(0xFF000000),
+          surface: Color(0xFFFFFFFF),
+          onSurface: Color(0xFF000000),
+          surfaceContainerLowest: Color(0xFFFFFFFF),
+          surfaceContainerLow: Color(0xFFFFFFFF),
+          surfaceContainer: Color(0xFFFFFFFF),
           surfaceContainerHigh: Color(0xFFF2F2F2),
           surfaceContainerHighest: Color(0xFFE5E5E5),
-          outline: Colors.black54,
-          outlineVariant: Colors.black26,
+          outline: Color(0x8A000000),
+          outlineVariant: Color(0x42000000),
         )
       : switch (brightness) {
           Brightness.light => ColorScheme.fromSeed(
@@ -112,7 +112,7 @@ ThemeData colorSchema(
 
   final scheme = colorScheme;
   const buttonPadding =
-      EdgeInsets.symmetric(horizontal: 20, vertical: 12);
+      EdgeInsets.symmetric(horizontal: WanxSpace.xl20, vertical: WanxSpace.md);
   final buttonShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(WanxRadius.pill),
   );
@@ -135,7 +135,7 @@ ThemeData colorSchema(
           appBarTheme: AppBarTheme(
             backgroundColor: groupedBackgroundColor,
             foregroundColor: scheme.onSurface,
-            surfaceTintColor: Colors.transparent,
+            surfaceTintColor: Color(0x00000000),
             elevation: 0,
             scrolledUnderElevation: 0,
             centerTitle: false,
@@ -146,7 +146,7 @@ ThemeData colorSchema(
           ),
           cardTheme: CardThemeData(
             color: scheme.surfaceContainer,
-            surfaceTintColor: Colors.transparent,
+            surfaceTintColor: Color(0x00000000),
             elevation: 0,
             margin: EdgeInsets.zero,
             shape: RoundedRectangleBorder(
@@ -166,7 +166,7 @@ ThemeData colorSchema(
               borderRadius: BorderRadius.circular(WanxRadius.pill),
             ),
             padding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                const EdgeInsets.symmetric(horizontal: WanxSpace.md, vertical: WanxSpace.sm),
           ),
           inputDecorationTheme: InputDecorationTheme(
             filled: true,
@@ -181,7 +181,7 @@ ThemeData colorSchema(
             prefixIconColor: scheme.onSurfaceVariant,
             suffixIconColor: scheme.onSurfaceVariant,
             contentPadding: const EdgeInsets.symmetric(
-                horizontal: WanxSpace.lg, vertical: 14),
+                horizontal: WanxSpace.lg, vertical: WanxSpace.md),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(WanxRadius.control),
               borderSide: BorderSide.none,
@@ -290,7 +290,7 @@ ThemeData colorSchema(
           ),
           bottomSheetTheme: BottomSheetThemeData(
             backgroundColor: scheme.surfaceContainerLow,
-            surfaceTintColor: Colors.transparent,
+            surfaceTintColor: Color(0x00000000),
             showDragHandle: true,
             shape: const RoundedRectangleBorder(
               borderRadius: BorderRadius.vertical(
@@ -301,7 +301,7 @@ ThemeData colorSchema(
               DrawerThemeData(backgroundColor: groupedBackgroundColor),
           dialogTheme: DialogThemeData(
             backgroundColor: scheme.surfaceContainerLow,
-            surfaceTintColor: Colors.transparent,
+            surfaceTintColor: Color(0x00000000),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(WanxRadius.xl),
             ),
@@ -316,7 +316,7 @@ ThemeData colorSchema(
           ),
           popupMenuTheme: PopupMenuThemeData(
             color: scheme.surfaceContainer,
-            surfaceTintColor: Colors.transparent,
+            surfaceTintColor: Color(0x00000000),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(WanxRadius.md),
             ),
@@ -353,7 +353,7 @@ ThemeData colorSchema(
           ),
           // #986: strip Material motion on e-ink to avoid ghosting / extra refreshes
           splashFactory: isEinkMode ? NoSplash.splashFactory : null,
-          highlightColor: isEinkMode ? Colors.transparent : null,
+          highlightColor: isEinkMode ? Color(0x00000000) : null,
           pageTransitionsTheme: isEinkMode
               ? PageTransitionsTheme(
                   builders: {

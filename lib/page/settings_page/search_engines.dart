@@ -3,6 +3,7 @@ import 'package:anx_reader/enums/search_display_mode.dart';
 import 'package:anx_reader/l10n/generated/L10n.dart';
 import 'package:anx_reader/service/search/search_engine.dart';
 import 'package:anx_reader/utils/toast/common.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 import 'package:anx_reader/widgets/settings/settings_section.dart';
 import 'package:anx_reader/widgets/settings/settings_tile.dart';
 import 'package:anx_reader/widgets/settings/settings_title.dart';
@@ -58,7 +59,8 @@ class _SearchEnginesSettingState extends State<SearchEnginesSetting> {
                   items: Prefs().allSearchEngines.map((engine) {
                     return DropdownMenuItem<String>(
                       value: engine.id,
-                      child: Text(engine.name),
+                      child: Text(engine.name,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
                     );
                   }).toList(),
                   onChanged: (value) {
@@ -82,10 +84,33 @@ class _SearchEnginesSettingState extends State<SearchEnginesSetting> {
                   description: Text(engine.urlTemplate),
                   trailing: IconButton(
                     icon: const Icon(Icons.delete_outline),
-                    onPressed: () {
-                      setState(() {
-                        Prefs().deleteCustomSearchEngine(engine.id);
-                      });
+                    tooltip: '删除搜索引擎 ${engine.name}',
+                    onPressed: () async {
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: Text('删除搜索引擎 ${engine.name}？'),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, false),
+                              child: Text(L10n.of(context).commonCancel),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, true),
+                              style: TextButton.styleFrom(
+                                foregroundColor:
+                                    Theme.of(context).colorScheme.error,
+                              ),
+                              child: Text(L10n.of(context).commonDelete),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed == true) {
+                        setState(() {
+                          Prefs().deleteCustomSearchEngine(engine.id);
+                        });
+                      }
                     },
                   ),
                 );
@@ -140,7 +165,7 @@ class _SearchEnginesSettingState extends State<SearchEnginesSetting> {
                     return null;
                   },
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: WanxSpace.lg),
                 TextFormField(
                   controller: urlController,
                   decoration: InputDecoration(

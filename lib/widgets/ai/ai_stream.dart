@@ -12,6 +12,7 @@ import 'package:anx_reader/widgets/ai/tool_step_tile.dart';
 import 'package:anx_reader/widgets/ai/tool_tiles/mindmap_step_tile.dart';
 import 'package:anx_reader/widgets/ai/tool_tiles/organize_bookshelf_step_tile.dart';
 import 'package:anx_reader/widgets/ai/tool_tiles/apply_book_tags_step_tile.dart';
+import 'package:anx_reader/widgets/common/wanx_ui.dart';
 
 class AiStream extends ConsumerStatefulWidget {
   const AiStream({
@@ -62,7 +63,13 @@ class AiStreamState extends ConsumerState<AiStream> {
       stream: stream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Text(snapshot.error.toString());
+          return WanxStateView(
+            icon: Icons.error_outline,
+            title: L10n.of(context).commonError,
+            message: snapshot.error.toString(),
+            tone: WanxTone.danger,
+            compact: true,
+          );
         }
 
         if (!snapshot.hasData) {
@@ -80,7 +87,7 @@ class AiStreamState extends ConsumerState<AiStream> {
         final answerWidgets = _buildTimeline(parsed.answerTimeline);
         final reasoningWidgets = _buildTimeline(
           parsed.reasoningTimeline,
-          fontSize: 13,
+          fontSize: WanxType.footnote,
         );
         final isCompleted = snapshot.connectionState == ConnectionState.done;
 
@@ -91,7 +98,7 @@ class AiStreamState extends ConsumerState<AiStream> {
               if (reasoningWidgets.isNotEmpty)
                 _buildThinkingPanel(reasoningWidgets),
               if (reasoningWidgets.isNotEmpty && answerWidgets.isNotEmpty)
-                const SizedBox(height: 8),
+                const SizedBox(height: WanxSpace.sm),
               if (answerWidgets.isNotEmpty)
                 ...answerWidgets
               else if (!isCompleted)
@@ -138,7 +145,7 @@ class AiStreamState extends ConsumerState<AiStream> {
           if (entry.text != null && entry.text!.trim().isNotEmpty) {
             widgets.add(
               Padding(
-                padding: const EdgeInsets.only(bottom: 8.0),
+                padding: const EdgeInsets.only(bottom: WanxSpace.sm),
                 child: StyledMarkdown(
                   data: entry.text!,
                   selectable: true,
@@ -152,7 +159,7 @@ class AiStreamState extends ConsumerState<AiStream> {
           if (entry.toolStep != null) {
             widgets.add(
               Padding(
-                padding: const EdgeInsets.only(bottom: 8.0),
+                padding: const EdgeInsets.only(bottom: WanxSpace.sm),
                 child: _buildToolTile(entry.toolStep!),
               ),
             );
@@ -160,7 +167,7 @@ class AiStreamState extends ConsumerState<AiStream> {
           break;
       }
       if (i != timeline.length - 1) {
-        widgets.add(const SizedBox(height: 4));
+        widgets.add(const SizedBox(height: WanxSpace.xs));
       }
     }
     return widgets;
@@ -168,36 +175,37 @@ class AiStreamState extends ConsumerState<AiStream> {
 
   Widget _buildThinkingPanel(List<Widget> children) {
     final theme = Theme.of(context);
-    final accentColor = theme.colorScheme.secondary.withValues(alpha: 0.82);
-    final subtleColor = theme.colorScheme.secondary.withValues(alpha: 0.68);
+    final accentColor = theme.colorScheme.onSurfaceVariant;
+    final subtleColor = WanxSemantic.secondaryLabel(theme.brightness);
     return Theme(
-      data: theme.copyWith(dividerColor: Colors.transparent),
+      data: theme.copyWith(
+            dividerColor: theme.colorScheme.surface.withAlpha(0)),
       child: ExpansionTile(
         initiallyExpanded: false,
-        dense: true,
-        visualDensity: VisualDensity.compact,
         tilePadding: EdgeInsets.zero,
-        childrenPadding: const EdgeInsets.fromLTRB(28, 2, 0, 8),
+        childrenPadding: const EdgeInsets.only(
+          left: WanxSpace.xl + WanxSpace.xs,
+          top: WanxSpace.xs,
+          bottom: WanxSpace.sm),
         shape: const Border(),
         collapsedShape: const Border(),
         iconColor: subtleColor,
         collapsedIconColor: subtleColor,
         leading: Icon(
           Icons.psychology_alt_outlined,
-          size: 15,
+          size: WanxIconSize.xs,
           color: accentColor,
         ),
         title: Text(
           L10n.of(context).aiThinkingHint,
           style: theme.textTheme.bodySmall?.copyWith(
             color: accentColor,
-            fontSize: 12,
           ),
         ),
         children: [
           Container(
-            margin: const EdgeInsets.only(left: 7),
-            padding: const EdgeInsets.only(left: 12),
+            margin: const EdgeInsets.only(left: WanxSpace.sm),
+            padding: const EdgeInsets.only(left: WanxSpace.md),
             decoration: BoxDecoration(
               border: Border(
                 left: BorderSide(
