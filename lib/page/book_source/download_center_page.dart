@@ -251,12 +251,12 @@ class _DownloadCenterPageState extends ConsumerState<DownloadCenterPage> {
                     );
                   }
                   if (!snapshot.hasData) {
-                    return const Padding(
-                      padding: EdgeInsets.all(WanxSpace.xl),
+                    return Padding(
+                      padding: const EdgeInsets.all(WanxSpace.xl),
                       child: Semantics(
                         liveRegion: true,
                         label: '正在加载下载空间',
-                        child: Center(
+                        child: const Center(
                           child: ExcludeSemantics(
                               child: CircularProgressIndicator()),
                         ),

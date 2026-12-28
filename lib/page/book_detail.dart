@@ -531,12 +531,12 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                 ),
               );
             } else {
-              return const Padding(
-                padding: EdgeInsets.symmetric(horizontal: WanxSpace.xl20),
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: WanxSpace.xl20),
                 child: Semantics(
                   liveRegion: true,
                   label: '正在加载阅读时长',
-                  child: ExcludeSemantics(
+                  child: const ExcludeSemantics(
                       child: CircularProgressIndicator()),
                 ),
               );
@@ -875,10 +875,10 @@ class _BookDetailState extends ConsumerState<BookDetail> {
                 ],
               );
             } else {
-              return const Semantics(
+              return Semantics(
                 liveRegion: true,
                 label: '正在加载阅读记录',
-                child: ExcludeSemantics(
+                child: const ExcludeSemantics(
                     child: CircularProgressIndicator()),
               );
             }

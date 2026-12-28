@@ -216,7 +216,7 @@ class _BookNotesPageState extends ConsumerState<BookNotesPage> {
                       ),
                     );
                   },
-                  loading: () => const SizedBox(
+                  loading: () => SizedBox(
                     height: WanxSpace.xxl * 3 + WanxSpace.xl,
                     child: Center(
                       child: Semantics(

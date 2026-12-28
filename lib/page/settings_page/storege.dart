@@ -166,9 +166,9 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
 
     Widget fileSizeTriling(String? size) {
       if (size == null) {
-        return const Semantics(
+        return Semantics(
           label: '正在计算大小',
-          child: SizedBox(
+          child: const SizedBox(
             width: WanxIconSize.md,
             height: WanxIconSize.md,
             child: CircularProgressIndicator.adaptive(strokeWidth: 2),
@@ -183,9 +183,9 @@ class _StorageSettingsState extends ConsumerState<StorageSettings>
 
     Widget cacheSizeTriling(String? size) {
       if (size == null) {
-        return const Semantics(
+        return Semantics(
           label: '正在计算大小',
-          child: SizedBox(
+          child: const SizedBox(
             width: WanxIconSize.md,
             height: WanxIconSize.md,
             child: CircularProgressIndicator.adaptive(strokeWidth: 2),

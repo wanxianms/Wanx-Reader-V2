@@ -716,7 +716,7 @@ class TocItemWidget extends StatelessWidget {
                     tooltip: isExpanded
                         ? MaterialLocalizations.of(context)
                             .expandedIconTapHint
-                        : MaterialLocalizations.of(context).expandIconTapHint,
+                        : MaterialLocalizations.of(context).collapsedIconTapHint,
                     constraints: const BoxConstraints(
                       minWidth: WanxSpace.xxl + WanxSpace.md,
                       minHeight: WanxSpace.xxl + WanxSpace.md,

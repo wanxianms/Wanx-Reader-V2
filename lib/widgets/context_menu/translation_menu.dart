@@ -167,12 +167,12 @@ class _TranslationMenuState extends State<TranslationMenu> {
                   children: [
                     // Show translation widget if initialized, otherwise show loading placeholder
                     _translationWidget ??
-                        const SizedBox(
+                        SizedBox(
                           height: WanxSpace.xl20,
                           child: Center(
                             child: Semantics(
                               liveRegion: true,
-                              child: CircularProgressIndicator(),
+                              child: const CircularProgressIndicator(),
                             ),
                           ),
                         ),

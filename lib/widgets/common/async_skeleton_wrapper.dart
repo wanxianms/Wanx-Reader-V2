@@ -56,9 +56,9 @@ class AsyncSkeletonWrapper<T> extends StatelessWidget {
       data: (data) => builder(data, true),
       loading: () {
         if (!enabled) {
-          return const Semantics(
+          return Semantics(
             liveRegion: true,
-            child: Center(child: CircularProgressIndicator()),
+            child: const Center(child: CircularProgressIndicator()),
           );
         }
 
@@ -79,9 +79,9 @@ class AsyncSkeletonWrapper<T> extends StatelessWidget {
           );
         } catch (e) {
           // Fallback to circular progress if mock generation fails
-          return const Semantics(
+          return Semantics(
             liveRegion: true,
-            child: Center(child: CircularProgressIndicator()),
+            child: const Center(child: CircularProgressIndicator()),
           );
         }
       },

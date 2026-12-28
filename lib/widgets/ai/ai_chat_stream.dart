@@ -206,9 +206,9 @@ class AiChatStreamState extends ConsumerState<AiChatStream> {
                   },
                 );
               },
-              loading: () => const Semantics(
+              loading: () => Semantics(
                 liveRegion: true,
-                child: Center(child: CircularProgressIndicator()),
+                child: const Center(child: CircularProgressIndicator()),
               ),
               error: (error, stack) => WanxStateView(
                 icon: Icons.error_outline,
